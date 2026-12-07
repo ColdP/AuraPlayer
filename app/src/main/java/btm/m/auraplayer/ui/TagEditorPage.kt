@@ -34,7 +34,8 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.*
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** The shell asks this guard before committing either toolbar or predictive back. */
@@ -168,7 +169,7 @@ internal fun TagEditorPage(model: AuraViewModel, song: Song, back: () -> Unit, i
                     InteractiveToolbarGlass(Modifier.size(60.dp).semantics { if (busy) disabled() },
                         LocalToolbarBackdrop.current, MiuixTheme.colorScheme.primary.copy(alpha = .80f),
                         onClick = { if (!busy) saveConfirm = true }) {
-                        Image(MiuixIcons.Basic.Check, tr("save", "保存"), Modifier.size(24.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onPrimary))
+                        Image(MiuixIcons.Symbol.Ok.toImageVector(), tr("save", "保存"), Modifier.size(24.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onPrimary))
                     }
                 }
             }

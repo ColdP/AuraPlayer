@@ -19,6 +19,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.compose.runtime.*
 import btm.m.auraplayer.data.*
+import btm.m.auraplayer.lyrics.LlmTranslationConfig
+import btm.m.auraplayer.lyrics.LlmTranslator
 import btm.m.auraplayer.playback.PlaybackService
 import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
@@ -164,11 +166,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var lyricShareInitialIndex by mutableIntStateOf(-1); private set
     fun prepareLyricShare(index: Int) { lyricShareInitialIndex = index }
     var lyricsLoading by mutableStateOf(false); private set
-    private val lyricRepository = btm.m.auraplayer.lyrics.LyricsRepository(
-        context = application,
-        llmConfigProvider = { app.llmTranslation.current },
-        llmApiKeyProvider = { app.llmTranslation.apiKeyFor() },
-    )
+    private val lyricRepository get() = app.lyricsRepository
     private var lyricJob: Job? = null
     private var lyricKey: String? = null
     var buffering by mutableStateOf(false); private set
@@ -848,9 +846,44 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         lyricTranslationSource = source
         playbackPreferences.translationSource = source
         resolvedLyricsVariant?.let { lyrics = it.select(source) }
+        app.floatingLyricsController.notifyTranslationSourceChanged()
+        app.hyperIslandLyricsController.notifyTranslationSourceChanged()
     }
+    internal suspend fun generateCurrentLlmTranslation(
+        song: Song,
+        config: LlmTranslationConfig,
+        additionalStylePrompt: String,
+    ): Boolean {
+        if (current?.key != song.key || lyricKey != song.key) return false
+        val resolved = resolvedLyricsVariant ?: return false
+        val translated = LlmTranslator.translate(
+            songKey = song.key,
+            songTitle = song.title,
+            artist = song.artist,
+            albumTitle = song.album,
+            lines = resolved.primaryLines,
+            config = config,
+            apiKey = app.llmTranslation.apiKeyFor(config.provider),
+            cacheRoot = app.cacheDir,
+            forceRefresh = true,
+            additionalStylePrompt = additionalStylePrompt,
+        ) ?: return false
+        val updated = resolved.copy(llmLines = translated)
+        if (current?.key == song.key && lyricKey == song.key) {
+            lyricJob?.cancel()
+            resolvedLyricsVariant = updated
+            hasDualTranslationSources = updated.hasDualTranslationSources
+            lyrics = updated.select(lyricTranslationSource)
+            lyricsLoading = false
+        }
+        app.floatingLyricsController.updateResolvedLyrics(song.key, updated)
+        app.hyperIslandLyricsController.updateResolvedLyrics(song.key, updated)
+        lyricRepository.updateResolvedLyrics(song.key, updated)
+        return true
+    }
+
     fun notifyLlmTranslationCacheChanged(songKey: String? = null) {
-        btm.m.auraplayer.lyrics.LlmTranslator.clearMemoryCache()
+        LlmTranslator.clearMemoryCache()
         if (songKey == null) lyricRepository.clear() else lyricRepository.invalidate(songKey)
         current?.let { activeSong ->
             if (songKey == null || activeSong.key == songKey) {

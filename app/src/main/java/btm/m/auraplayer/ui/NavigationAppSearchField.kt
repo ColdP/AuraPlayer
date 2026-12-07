@@ -42,9 +42,10 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Lives in AppPage's floating slot, outside the content layer it samples. */
@@ -76,7 +77,9 @@ internal fun NavigationAppSearchField(
         if (light) Color(0xFFF5F5F5) else Color(0xFF242424)
     } else (if (light) Color(0xFFF8F8F8) else surface)
         .copy(alpha = if (glassAvailable && colorStyle) .62f else if (glassAvailable) .30f else .90f)
-    val glass = if (!drawSurface) Modifier else if (glassAvailable) {
+    val glass = if (!drawSurface) Modifier else if (usesHyperGlass()) {
+        Modifier.hyperGlassSurface(backdrop, shape, fill = surface)
+    } else if (glassAvailable) {
         Modifier.drawBackdrop(
             backdrop = requireNotNull(backdrop),
             shape = { shape },
@@ -133,7 +136,7 @@ internal fun NavigationAppSearchField(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                MiuixIcons.Regular.Search, contentDescription = null, modifier = Modifier.size(22.dp),
+                MiuixIcons.Symbol.Search.toImageVector(), contentDescription = null, modifier = Modifier.size(22.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
             Spacer(Modifier.width(12.dp))
@@ -167,7 +170,7 @@ internal fun NavigationAppSearchField(
             if (query.isNotEmpty()) {
                 IconButton(onClick = { if (enabled) onQueryChange("") }, modifier = Modifier.size(40.dp)) {
                     Icon(
-                        MiuixIcons.Regular.Close, tr("category_search_clear", "清除"), Modifier.size(20.dp),
+                        MiuixIcons.Symbol.Close1.toImageVector(), tr("category_search_clear", "清除"), Modifier.size(20.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }

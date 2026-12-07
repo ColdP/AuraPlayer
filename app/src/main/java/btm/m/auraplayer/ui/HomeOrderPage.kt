@@ -54,7 +54,6 @@ import btm.m.auraplayer.data.HomeSectionLayoutConfig
 import btm.m.auraplayer.data.HomeSectionTarget
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.launch
@@ -62,7 +61,8 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -409,7 +409,7 @@ internal fun HomeOrderPage(
             val slotWidthDp = with(density) { activeSlotWidthPx.toDp() }
             val glassTint = cardContainerColor.copy(alpha = if (advancedMaterial) (if (dark) 0.62f else 0.72f) else 0.94f)
             val blurSurfaceModifier = if (advancedMaterial) {
-                Modifier.drawPlainBackdrop(
+                Modifier.drawAppGlassPlainBackdrop(
                     backdrop = listBackdrop,
                     shape = { cardShape },
                     effects = {
@@ -514,7 +514,7 @@ private fun HomeOrderCardRow(
                     modifier = Modifier.size(36.dp).clip(CircleShape),
                 ) {
                     Image(
-                        imageVector = MiuixIcons.Regular.Hide,
+                        imageVector = MiuixIcons.Symbol.Hide.toImageVector(),
                         contentDescription = tr("hide", "隐藏"),
                         modifier = Modifier.size(20.dp),
                         colorFilter = ColorFilter.tint(hideIconColor),

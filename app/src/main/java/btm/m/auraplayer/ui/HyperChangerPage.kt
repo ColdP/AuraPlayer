@@ -47,7 +47,8 @@ import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixLayerBackdrop
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 internal val LocalAuraCouiBackdrop = staticCompositionLocalOf<CouiBackdrop?> { null }
@@ -500,7 +501,7 @@ private val MaterialArrowBackIcon: ImageVector by lazy {
 private fun GlassBackButton(backdrop: LayerBackdrop, collapsedFraction: Float, onClick: () -> Unit) {
     val useArrowBack = LocalAppUiStyle.current == AppUiStyle.MATERIAL
     GlassToolbarIconButton(
-        icon = if (useArrowBack) MaterialArrowBackIcon else MiuixIcons.Regular.ChevronBackward,
+        icon = if (useArrowBack) MaterialArrowBackIcon else MiuixIcons.Symbol.ChevronBackward.toImageVector(),
         description = tr("\u8fd4\u56de", "\u8fd4\u56de"),
         onClick = onClick,
         backdrop = backdrop,

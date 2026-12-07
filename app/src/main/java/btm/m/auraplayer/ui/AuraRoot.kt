@@ -73,8 +73,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop as miuixLayerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.*
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.*
 
 internal val colorPresets = listOf(
@@ -212,6 +218,17 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         if (mediaPlayerRequest > handledMediaPlayerRequest && model.current != null) {
             handledMediaPlayerRequest = mediaPlayerRequest
             if (model.app.nowPlaying.state.value.openFromNotification) playerOpen = true
+        }
+    }
+    val floatingLyricsSettingsRequest = mainActivity.floatingLyricsSettingsRequest
+    var handledFloatingLyricsRequest by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(floatingLyricsSettingsRequest) {
+        if (floatingLyricsSettingsRequest > handledFloatingLyricsRequest) {
+            handledFloatingLyricsRequest = floatingLyricsSettingsRequest
+            playerOpen = false
+            if (pages.lastOrNull() != "floating_lyrics") {
+                pages.add("floating_lyrics")
+            }
         }
     }
     var songActions by remember { mutableStateOf<SongActionRequest?>(null) }
@@ -377,6 +394,12 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         settings.maxBackProgress, dismissPage)
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+    val navigationBackdrop = if (
+        settings.navigation == NavigationStyle.HYPER_OS.preferenceValue &&
+        LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()
+    ) {
+        rememberMiuixLayerBackdrop { drawRect(surface); drawContent() }
+    } else null
     val topEntry = seamless.entries[pages.lastIndex]
     val gestureBlur = if (topEntry != null) 12f * topEntry.progress.value
         else 12f - 8f * (backState.gestureProgress / settings.maxBackProgress).coerceIn(0f, 1f)
@@ -445,6 +468,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     Modifier.fillMaxSize()
                 } else {
                     Modifier.fillMaxSize().layerBackdrop(backdrop)
+                        .then(if (navigationBackdrop != null) Modifier.miuixLayerBackdrop(navigationBackdrop) else Modifier)
                 }
                 Box(pageBlurModifier) {
                 Box(pageBackdropModifier) {
@@ -509,7 +533,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         null
                                     },
                                     actions = {
-                                        if (tab == 0) GlassToolbarIconButton(MiuixIcons.Regular.Settings, tr("settings", "设置")) { open("settings") }
+                                        if (tab == 0) GlassToolbarIconButton(MiuixIcons.Symbol.Settings.toImageVector(), tr("settings", "设置")) { open("settings") }
                                         else if (tab == 2) SongsToolbarMenu(model) {
                                             localSelectionMode = true
                                             localSelectedKeys = emptySet()
@@ -655,7 +679,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     searchVisible, searchProgress, secondaryProgress,
                     { if (searchAnchor.width > 0f) { searchVisible = true; searchOpen = true } },
                     { if (!searchVisible && materialChromeExit < .01f) searchAnchor = it },
-                    searchExitProgress = materialChromeExit)
+                    searchExitProgress = materialChromeExit, miuixBackdrop = navigationBackdrop)
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
                         val radius = (bannerOverviewProgress * 18f).dp.toPx()
@@ -664,6 +688,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     },
                 ) {
                     btm.m.auraplayer.ui.player.PlayerHost(model, backdrop, miniVisible = !searchVisible,
+                        navigationBackdrop = navigationBackdrop,
                         secondaryProgress = secondaryProgress,
                         chromeExitProgress = materialChromeExit,
                         restoreLyricsRequest = restoreLyricsRequest,
@@ -681,6 +706,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             }) }.toMutableList()
                         if (model.searchHasMore) results += HomeSearchResult("more", tr("load_more", "加载更多"), "", "", requiresService = false, onClick = model::loadMoreSearch)
                         HomeSearchOverlay(searchOpen, navigationStyle = settings.navigation, anchorInWindow = searchAnchor,
+                            miuixBackdrop = navigationBackdrop,
                             query = model.searchQuery, onQueryChange = model::search, results = results, searching = model.searching,
                             filterContent = { SearchFilters(model) },
                             enabled = true, onDismiss = { searchOpen = false }, onClosed = { searchVisible = false; searchProgress = 0f }, onProgress = { searchProgress = it })
@@ -766,9 +792,18 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 val activeThemePrimaryArgb = MiuixTheme.colorScheme.primary.toArgb()
                 LaunchedEffect(activeThemePrimaryArgb) {
                     model.app.cutoutRingController.updateThemePrimaryColor(activeThemePrimaryArgb)
+                    model.app.floatingLyricsController.updateThemePrimaryColor(activeThemePrimaryArgb)
+                    model.app.hyperIslandLyricsController.updateThemePrimaryColor(activeThemePrimaryArgb)
                 }
                 LaunchedEffect(model.current?.key, model.current?.artwork, model.playing, model.position, model.duration, model.playbackSpeed) {
                     val song = model.current
+                    val lyricsSnapshot = if (song == null) null else FloatingLyricsPlaybackSnapshot(
+                        song = song,
+                        positionMs = model.position,
+                        durationMs = model.duration,
+                        isPlaying = model.playing,
+                        playbackSpeed = model.playbackSpeed,
+                    )
                     model.app.cutoutRingController.updateUiPlaybackFallback(
                         if (song == null) null else CutoutRingPlaybackSnapshot(
                             positionMs = model.position,
@@ -778,6 +813,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             artworkUri = song.artwork,
                         ),
                     )
+                    model.app.floatingLyricsController.updateUiPlaybackFallback(lyricsSnapshot)
+                    model.app.hyperIslandLyricsController.updateUiPlaybackFallback(lyricsSnapshot)
                 }
                 InAppCutoutRingOverlay()
             }
@@ -794,6 +831,9 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     var presetTab by rememberSaveable { mutableIntStateOf(0) }
     var materialTab by rememberSaveable {
         mutableIntStateOf(NavigationMaterialSettings.styles.indexOf(NavigationStyle.fromPreference(model.settings.value.navigation)).coerceAtLeast(0))
+    }
+    var floatingLyricsMaterialTab by rememberSaveable {
+        mutableIntStateOf(model.app.floatingLyrics.state.value.backgroundMaterial.ordinal)
     }
     var cloudTab by rememberSaveable { mutableIntStateOf(0) }
     var reportTab by rememberSaveable { mutableIntStateOf(0) }
@@ -886,6 +926,9 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "llm_auto_language_rules" -> tr("llm_auto_rules_title", "自动翻译语言规则")
         "song_credits" -> tr("production_team", "制作团队")
         "now_playing_settings" -> tr("now_playing_page", "正在播放界面")
+        "floating_lyrics" -> tr("floating_lyrics_title", "悬浮歌词")
+        "floating_lyrics_material" -> tr("floating_lyrics_material_title", "背景材质参数调整")
+        "island_lyrics" -> tr("island_lyrics_title", "超级岛歌词")
         "aura_sing" -> tr("aura_sing_title", "Aura Sing")
         "aura_sing_downloads" -> tr("spatial_model_downloads", "模型下载")
         "aura_sing_cache" -> tr("aura_sing_cache_title", "伴奏与人声分离缓存")
@@ -1035,9 +1078,9 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     AppPage(title, back, showLargeTitle = page != "about" && page != "collection" && (!catalog || page in setOf("artistSongs", "artistAlbums", "artistSingles")),
         actions = {
             if (page == "cloud_report") {
-                GlassToolbarIconButton(MiuixIcons.Regular.Refresh, tr("refresh", "刷新")) { reportRefreshNonce++ }
+                GlassToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { reportRefreshNonce++ }
             } else if (page == "cloud_charts") {
-                GlassToolbarIconButton(MiuixIcons.Regular.Refresh, tr("refresh", "刷新")) { model.refreshCloudCharts(force = true) }
+                GlassToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshCloudCharts(force = true) }
             } else if (playlistPage && effectiveCollection != null) {
                 PlaylistToolbarMenu(
                     model = model,
@@ -1105,6 +1148,13 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             when (page) {
                 "effect_library" -> SoftGlassHeaderTabs(listOf(tr("builtin_presets", "内置预设"), tr("user_presets", "用户预设")), presetTab) { presetTab = it }
                 "navigation_material" -> SoftGlassHeaderTabs(listOf(tr("nav_material_hyper", "HyperOS"), tr("nav_material_harmony", "HarmonyOS"), tr("nav_material_liquid", "液态玻璃")), materialTab) { materialTab = it }
+                "floating_lyrics_material" -> SoftGlassHeaderTabs(
+                    listOf(
+                        tr("floating_lyrics_material_solid", "纯色"),
+                        tr("floating_lyrics_material_blur", "模糊"),
+                    ),
+                    floatingLyricsMaterialTab.coerceIn(0, btm.m.auraplayer.data.FloatingLyricsBackgroundMaterial.entries.lastIndex),
+                ) { floatingLyricsMaterialTab = it }
                 "cloud_settings" -> SoftGlassHeaderTabs(
                     listOf(tr("cloud_tab_general", "通用"), tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")),
                     cloudTab,
@@ -1275,6 +1325,18 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 SongCreditsPage(songId, model, contentPadding)
             }
             "now_playing_settings" -> NowPlayingSettingsPage(contentPadding, open)
+            "floating_lyrics" -> FloatingLyricsSettingsPage(contentPadding, open)
+            "island_lyrics" -> HyperIslandLyricsSettingsPage(contentPadding)
+            "floating_lyrics_material" -> FloatingLyricsMaterialPage(
+                model = model,
+                padding = contentPadding,
+                material = btm.m.auraplayer.data.FloatingLyricsBackgroundMaterial.entries[
+                    floatingLyricsMaterialTab.coerceIn(
+                        0,
+                        btm.m.auraplayer.data.FloatingLyricsBackgroundMaterial.entries.lastIndex,
+                    ),
+                ],
+            )
             "spatial_cover_downloads" -> SpatialCoverDownloadsPage(contentPadding)
             "spatial_cover_cache" -> SpatialCoverCachePage(contentPadding, open)
             "cutout_ring" -> CutoutRingSettingsPage(contentPadding)
@@ -1362,7 +1424,7 @@ internal fun shouldHideStatusBar(
     btm.m.auraplayer.playback.StatusBarHideMode.LANDSCAPE_ONLY -> isLandscape
 }
 
-private val CHROME_HIDDEN_ROUTES = setOf("navigation_material", "lyricShare", "about", "spatial_cover_preview")
+private val CHROME_HIDDEN_ROUTES = setOf("navigation_material", "floating_lyrics_material", "lyricShare", "about", "spatial_cover_preview")
 
 internal fun shouldHideBottomChrome(pages: List<String>, closingIndex: Int): Boolean {
     val topIndex = pages.lastIndex
@@ -1378,9 +1440,11 @@ internal fun shouldHideBottomChrome(pages: List<String>, closingIndex: Int): Boo
 internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, backdrop: com.kyant.backdrop.Backdrop,
     modifier: Modifier, searchMounted: Boolean, searchProgress: Float, secondaryProgress: Float,
     onSearch: () -> Unit, onPositioned: (Rect) -> Unit,
-    navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f) {
+    navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
+    miuixBackdrop: MiuixBackdrop? = null) {
     val settings = model.settings.value
     val liquid = navigationStyle == "liquid_glass"
+    val hyperGlass = navigationStyle == NavigationStyle.HYPER_OS.preferenceValue
     val view = LocalView.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.barHeight
@@ -1389,6 +1453,9 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     val tabIds = if (model.cloudEnabled) listOf(0, 1, 2) else listOf(0, 2)
     val allLabels = listOf(tr("home", "首页"), tr("cloud", "云端"), tr("local", "本地"))
     val labels = tabIds.map { allLabels[it] }
+    val onSelect: (Int) -> Unit = { index ->
+        if (!searchMounted && secondaryProgress < .01f) selected.intValue = tabIds[index]
+    }
     val navSelected = remember { mutableIntStateOf(0) }
     navSelected.intValue = tabIds.indexOf(selected.intValue).coerceAtLeast(0)
     BoxWithConstraints(Modifier.offset(y = -settings.navigationOffsetDp.dp).then(modifier).fillMaxWidth().height(100.dp + navInset)) {
@@ -1413,16 +1480,33 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         }.blur(if (navExit < .999f) (navExit * 10f).dp else 0.dp).drawWithContent {
             if (navExit < .999f) drawContent()
         }) {
-            CustomNavigation(view, tabs = labels.mapIndexed { index, label -> HostTab(label, "aura.${tabIds[index]}") {
-                if (!searchMounted && secondaryProgress < .01f) selected.intValue = tabIds[index]
-            } }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
-                navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
-                accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
-                dimensionScale = dimensions, liquidBottomSpacingDp = 7, onHostPreDraw = {}, backdropOverride = backdrop,
-                tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+            if (hyperGlass) {
+                HyperOsGlassNavigation(
+                    tabIds = tabIds,
+                    labels = labels,
+                    selectedIndex = navSelected.intValue,
+                    labelMode = LabelMode.fromPreference(settings.labels),
+                    height = barHeight,
+                    backdrop = miuixBackdrop,
+                    accent = accent,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = navInset + PlayerNavigationGeometry.bottomSpacing)
+                        .width(barWidth),
+                    onSelect = onSelect,
+                )
+            } else {
+                CustomNavigation(view, tabs = labels.mapIndexed { index, label ->
+                    HostTab(label, "aura.${tabIds[index]}") { onSelect(index) }
+                }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
+                    navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
+                    accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
+                    dimensionScale = dimensions, liquidBottomSpacingDp = 7, onHostPreDraw = {}, backdropOverride = backdrop,
+                    tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+            }
         }
         if (!searchMounted) SearchRoundButton(backdrop, buttonSize, false, 0f, navigationStyle,
             icon = appleMusicTabIcon(4),
+            miuixBackdrop = miuixBackdrop,
             // The button's padded motion layer leaves room for glass deformation and
             // shadows. A blur on this fixed-size anchor clips them even at radius zero.
             motionAlpha = 1f - searchExitProgress,

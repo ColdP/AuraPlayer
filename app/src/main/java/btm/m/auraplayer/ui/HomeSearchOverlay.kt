@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
+import btm.m.auraplayer.ui.navigation.NavigationStyle
+import btm.m.auraplayer.ui.navigation.HyperOsGlassSearchButton
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -64,11 +66,13 @@ import btm.m.auraplayer.ui.SeamlessCard as Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
 import kotlin.math.sin
@@ -107,6 +111,7 @@ internal fun HomeSearchOverlay(
     onDismiss: () -> Unit,
     onClosed: () -> Unit,
     onProgress: (Float) -> Unit,
+    miuixBackdrop: MiuixBackdrop? = null,
 ) {
     val motion = remember { Animatable(0f) }
     val latestOnClosed by rememberUpdatedState(onClosed)
@@ -232,10 +237,12 @@ internal fun HomeSearchOverlay(
         }
         // Unmasked cards remain available to the field and progressive header material.
         if (LocalAdvancedMaterialEnabled.current) {
+            val headerHeight = fieldTop + 112.dp + filtersHeight
+            val header = Modifier.fillMaxWidth().height(headerHeight).graphicsLayer { alpha = contentAlpha }
             Box(
-                Modifier.fillMaxWidth().height(fieldTop + 112.dp + filtersHeight)
-                    .graphicsLayer { alpha = contentAlpha }
-                    .drawPlainBackdrop(
+                if (usesHyperGlass()) header.hyperGlassProgressiveBlur(
+                    foregroundBackdrop, 3.6.dp, ((headerHeight - 104.dp) / headerHeight).coerceIn(0f, 1f),
+                ) else header.drawPlainBackdrop(
                         backdrop = foregroundBackdrop, shape = { RectangleShape },
                         effects = {
                             blur(3.6.dp.toPx())
@@ -270,6 +277,7 @@ internal fun HomeSearchOverlay(
         val transitionBlur = sin(PI.toFloat() * progress).coerceAtLeast(0f)
         SearchRoundButton(
             backdrop = foregroundBackdrop, size = buttonSize, primary = primaryButton, navigationStyle = navigationStyle,
+            miuixBackdrop = miuixBackdrop,
             closeProgress = searchPhase(progress, .15f, .85f),
             motionAlpha = 1f - .25f * transitionBlur,
             motionBlur = (transitionBlur * 4f).dp,
@@ -346,7 +354,7 @@ private fun SearchResultPreference(result: HomeSearchResult, enabled: Boolean, o
                 color = colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f),
             )
             androidx.compose.foundation.Image(
-                imageVector = MiuixIcons.Regular.ChevronForward,
+                imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.padding(start = 12.dp).size(18.dp),
                 colorFilter = ColorFilter.tint(colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f)),
@@ -373,9 +381,23 @@ internal fun SearchRoundButton(
     enabled: Boolean = true,
     motionAlpha: Float = 1f,
     motionBlur: Dp = 0.dp,
+    miuixBackdrop: MiuixBackdrop? = null,
     onClick: () -> Unit,
 ) {
-    val chromeStyle = resolveBottomBarChromeUiStyle(navigationStyle)
+    if (navigationStyle == NavigationStyle.HYPER_OS.preferenceValue) {
+        HyperOsGlassSearchButton(
+            backdrop = miuixBackdrop,
+            size = size,
+            closeProgress = closeProgress,
+            modifier = modifier,
+            enabled = enabled,
+            motionAlpha = motionAlpha,
+            motionBlur = motionBlur,
+            onClick = onClick,
+        )
+        return
+    }
+    val chromeStyle = if (usesHyperGlass()) AppUiStyle.HYPER else resolveBottomBarChromeUiStyle(navigationStyle)
     if (iconRes == null && chromeStyle == AppUiStyle.ONE) {
         OneUiSearchButton(
             size = size,
@@ -441,7 +463,7 @@ internal fun SearchRoundButton(
             .copy(alpha = if (harmony) { if (dark) .36f else .48f } else { if (dark) .30f else .42f })
     }
     val tint = if (advancedMaterial) baseTint.copy(alpha = material.alpha(baseTint.alpha)) else baseTint
-    val surface = if (useEffects) Modifier.drawBackdrop(
+    val surface = if (useEffects) Modifier.drawAppGlassBackdrop(
         backdrop = backdrop, shape = { CircleShape },
         effects = {
             vibrancy()
@@ -487,10 +509,10 @@ internal fun SearchRoundButton(
                     Modifier.size(24.dp).graphicsLayer { alpha = 1f - closeProgress }.contentBlur(iconBlur.dp),
                     colorFilter = ColorFilter.tint(iconColor))
             } else {
-                Icon(icon ?: MiuixIcons.Regular.Search, if (closeProgress < .5f) tr("category_search_open", "搜索音乐") else null,
+                Icon(icon ?: MiuixIcons.Symbol.Search.toImageVector(), if (closeProgress < .5f) tr("category_search_open", "搜索音乐") else null,
                     Modifier.size(24.dp).graphicsLayer { alpha = 1f - closeProgress }.contentBlur(iconBlur.dp), tint = iconColor)
             }
-            Icon(MiuixIcons.Regular.Close, if (closeProgress >= .5f) tr("category_search_close", "关闭搜索") else null,
+            Icon(MiuixIcons.Symbol.Close1.toImageVector(), if (closeProgress >= .5f) tr("category_search_close", "关闭搜索") else null,
                 Modifier.size(24.dp).graphicsLayer { alpha = closeProgress }.contentBlur(iconBlur.dp), tint = iconColor)
         }
     }
@@ -506,6 +528,7 @@ private fun Modifier.searchGlass(
     dark: Boolean,
     colorStyle: Boolean,
 ): Modifier {
+    if (usesHyperGlass()) return hyperGlassSurface(backdrop, shape)
     if (navigationStyle == "material") {
         val tone = if (dark) Color(0xFF282430) else Color(0xFFECE6F0)
         return shadow(6.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = if (dark) .4f else .15f), spotColor = Color.Black.copy(alpha = if (dark) .4f else .15f))
@@ -544,7 +567,7 @@ private fun SearchGlassCard(
     colorStyle: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (navigationStyle == "one" || LocalAppUiStyle.current == AppUiStyle.ONE) {
+    if (!usesHyperGlass() && (navigationStyle == "one" || LocalAppUiStyle.current == AppUiStyle.ONE)) {
         val palette = rememberActiveOneUiPalette()
         val oneShape = RoundedCornerShape(OneUiCardRadius)
         Card(
@@ -557,7 +580,7 @@ private fun SearchGlassCard(
         )
         return
     }
-    if (navigationStyle == "material" || LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
+    if (!usesHyperGlass() && (navigationStyle == "material" || LocalAppUiStyle.current == AppUiStyle.MATERIAL)) {
         val scheme = rememberActiveExpressiveScheme()
         val m3Shape = RoundedCornerShape(24.dp)
         Card(

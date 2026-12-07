@@ -41,7 +41,8 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Music
+import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import java.nio.ByteBuffer
@@ -651,7 +652,7 @@ private fun LocalProfileImagePreview(
             )
         } else {
             Image(
-                imageVector = MiuixIcons.Regular.Music,
+                imageVector = MiuixIcons.Symbol.Music1.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.size(36.dp),
                 colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary),

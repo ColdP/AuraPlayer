@@ -15,6 +15,8 @@ import btm.m.auraplayer.ui.DEFAULT_MATERIAL_EXPRESSIVE_SEED
 import btm.m.auraplayer.ui.LocalAuraExpressiveScheme
 import btm.m.auraplayer.ui.rememberAuraExpressiveScheme
 import btm.m.auraplayer.ui.rememberModuleNavigationMaterial
+import btm.m.auraplayer.ui.miuixHyperGlassSurface
+import btm.m.auraplayer.ui.navigation.NavigationStyle
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
@@ -22,6 +24,9 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
+import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** One recipe for the real mini player and the material settings preview. */
@@ -32,8 +37,24 @@ internal fun Modifier.miniPlayerMaterial(
     shape: Shape,
     expansion: Float = 0f,
     settledBaseColor: Color? = null,
+    navigationBackdrop: MiuixBackdrop? = null,
 ): Modifier {
     val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
+    if (style == NavigationStyle.HYPER_OS.preferenceValue) {
+        val progress = (expansion / .24f).coerceIn(0f, 1f)
+        val base = settledBaseColor ?: MiuixTheme.colorScheme.surfaceContainer
+        if (progress >= 1f && settledBaseColor != null) return background(base, shape)
+        val backing = if (settledBaseColor == null) Modifier else Modifier.background(base.copy(alpha = progress), shape)
+        return miuixHyperGlassSurface(
+            backdrop = navigationBackdrop,
+            shape = shape,
+            material = GlassNavigationBarDefaults.material(),
+            stroke = GlassNavigationBarDefaults.stroke(),
+            shadow = GlassShadows.Float,
+            fill = MiuixTheme.colorScheme.surfaceContainer,
+            alpha = 1f - progress,
+        ).then(backing)
+    }
     val chromeStyle = btm.m.auraplayer.ui.resolveBottomBarChromeUiStyle(style)
     if (chromeStyle == btm.m.auraplayer.ui.AppUiStyle.MATERIAL) {
         val expressive = LocalAuraExpressiveScheme.current ?: rememberAuraExpressiveScheme(DEFAULT_MATERIAL_EXPRESSIVE_SEED, dark)

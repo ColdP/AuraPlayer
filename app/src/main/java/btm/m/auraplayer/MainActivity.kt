@@ -14,8 +14,12 @@ import androidx.activity.viewModels
 import btm.m.auraplayer.ui.AuraRoot
 
 class MainActivity : ComponentActivity() {
-    companion object { const val ACTION_MEDIA_PLAYER = "btm.m.auraplayer.OPEN_PLAYER" }
+    companion object {
+        const val ACTION_MEDIA_PLAYER = "btm.m.auraplayer.OPEN_PLAYER"
+        const val ACTION_FLOATING_LYRICS_SETTINGS = "btm.m.auraplayer.OPEN_FLOATING_LYRICS_SETTINGS"
+    }
     var mediaPlayerRequest by mutableIntStateOf(0); private set
+    var floatingLyricsSettingsRequest by mutableIntStateOf(0); private set
     private val model by viewModels<AuraViewModel>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,6 +28,7 @@ class MainActivity : ComponentActivity() {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         mediaPlayerRequest = savedInstanceState?.getInt("mediaPlayerRequest", 0) ?: 0
+        floatingLyricsSettingsRequest = savedInstanceState?.getInt("floatingLyricsSettingsRequest", 0) ?: 0
         if (savedInstanceState == null) acceptMediaIntent(intent)
         setContent { AuraRoot(model) }
     }
@@ -34,6 +39,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("mediaPlayerRequest", mediaPlayerRequest)
+        outState.putInt("floatingLyricsSettingsRequest", floatingLyricsSettingsRequest)
         super.onSaveInstanceState(outState)
     }
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -62,6 +68,9 @@ class MainActivity : ComponentActivity() {
         return super.onKeyUp(keyCode, event)
     }
     private fun acceptMediaIntent(intent: Intent?) {
-        if (intent?.action == ACTION_MEDIA_PLAYER) mediaPlayerRequest++
+        when (intent?.action) {
+            ACTION_MEDIA_PLAYER -> mediaPlayerRequest++
+            ACTION_FLOATING_LYRICS_SETTINGS -> floatingLyricsSettingsRequest++
+        }
     }
 }

@@ -41,7 +41,6 @@ import coil3.compose.AsyncImage
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
@@ -54,8 +53,15 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop as miuixLayerBackdrop
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.*
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ConvertFile
+import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.icon.symbol.Recent
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.TopDownloads
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Calendar
 
@@ -124,12 +130,12 @@ fun HomePage(
         item("shortcuts") {
             Column(Modifier.padding(horizontal = itemHorizontalPadding).padding(top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HomeAction(historyTitle, MiuixIcons.Regular.Recent, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("recent", historyTitle, library.history) }
-                    HomeAction(addedTitle, MiuixIcons.Regular.Add, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("added", addedTitle, library.added) }
+                    HomeAction(historyTitle, MiuixIcons.Symbol.Recent.toImageVector(), Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("recent", historyTitle, library.history) }
+                    HomeAction(addedTitle, MiuixIcons.Symbol.Add.toImageVector(), Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("added", addedTitle, library.added) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HomeAction(mostTitle, MiuixIcons.Regular.TopDownloads, Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("most", mostTitle, library.mostPlayed) }
-                    HomeAction(tr("shuffle", "随机播放"), MiuixIcons.Regular.ConvertFile, Modifier.weight(1f), activeHomeTheme, isBlurBg) { model.play(songs, shuffle = true) }
+                    HomeAction(mostTitle, MiuixIcons.Symbol.TopDownloads.toImageVector(), Modifier.weight(1f), activeHomeTheme, isBlurBg) { openTracks("most", mostTitle, library.mostPlayed) }
+                    HomeAction(tr("shuffle", "随机播放"), MiuixIcons.Symbol.ConvertFile.toImageVector(), Modifier.weight(1f), activeHomeTheme, isBlurBg) { model.play(songs, shuffle = true) }
                 }
             }
         }
@@ -138,7 +144,7 @@ fun HomePage(
                 Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("suggestion_songs", "建议"), Modifier.weight(1f), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
                     IconButton(onClick = { suggestionSeed++ }, modifier = Modifier.size(44.dp)) {
-                        Image(MiuixIcons.Regular.Refresh, tr("refresh", "刷新"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(activeHomeTheme?.accent ?: MiuixTheme.colorScheme.primary))
+                        Image(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(activeHomeTheme?.accent ?: MiuixTheme.colorScheme.primary))
                     }
                 }
                 // Original 2:1:2 mosaic: a large mix tile, two small covers, one large cover, five bottom covers.
@@ -696,7 +702,7 @@ private fun homeLiquidGlassModifier(
     val refractionAmountDp = (28f * config.glassRefraction / 100f).dp
     val surfaceAlpha = (0.42f * config.glassOpacity / 100f).coerceIn(0f, 1f)
     val highlightAlpha = ((if (dark) 0.56f else 0.72f) * config.glassHighlight / 100f).coerceIn(0f, 1f)
-    return Modifier.drawBackdrop(
+    return Modifier.drawAppGlassBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
@@ -738,7 +744,7 @@ private fun HomeProfileRow(
             if (avatarUri.isNotBlank()) {
                 Artwork(avatarUri, Modifier.fillMaxSize(), circular = true)
             } else {
-                Image(MiuixIcons.Regular.Music, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
+                Image(MiuixIcons.Symbol.Music1.toImageVector(), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
             }
         }
         Column(Modifier.padding(start = 16.dp)) {
@@ -883,7 +889,7 @@ private fun HomeSectionHeader(title: String, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, Modifier.weight(1f), color = Color(palette.text), fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color(palette.accentDeep)))
+            Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color(palette.accentDeep)))
         }
         return
     }
@@ -898,14 +904,14 @@ private fun HomeSectionHeader(title: String, onClick: () -> Unit) {
                 modifier = Modifier.size(30.dp).clip(CircleShape).background(scheme.secondaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(scheme.onSecondaryContainer))
+                Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(scheme.onSecondaryContainer))
             }
         }
         return
     }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-        Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
+        Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
     }
 }
 

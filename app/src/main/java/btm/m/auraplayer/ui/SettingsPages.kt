@@ -26,7 +26,10 @@ import btm.m.auraplayer.data.CloudAccount
 import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.LibraryFilter
 import btm.m.auraplayer.data.NAVIGATION_OFFSET_DP_RANGE
+import btm.m.auraplayer.data.AppGlassMaterial
 import btm.m.auraplayer.data.homeContentSources
+import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
+import btm.m.auraplayer.ui.navigation.NavigationStyle
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
@@ -38,19 +41,28 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
         item {
             Group(tr("appearance", "外观")) {
                 Preference(tr("theme_color", "主题与颜色")) { open("theme") }
+                GlassDropdownPreference(
+                    tr("app_glass_material", "材质"),
+                    listOf(tr("app_glass_material_glass", "Glass"), tr("app_glass_material_hyper", "Hyper Glass")),
+                    value.appGlassMaterial.ordinal,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index -> model.updateSettings { it.copy(appGlassMaterial = AppGlassMaterial.entries[index]) } }
                 val navOptions = listOf(
-                    tr("nav_hyper", "HyperOS 悬浮导航栏"),
-                    tr("nav_harmony", "HarmonyOS 悬浮导航栏"),
-                    tr("nav_liquid", "液态玻璃导航栏"),
-                    tr("nav_material", "Material 导航栏"),
-                    tr("nav_one", "One UI 导航栏"),
+                    NavigationStyle.HYPER_OS_FLOATING to tr("nav_hyper", "HyperOS 悬浮导航栏"),
+                    NavigationStyle.HYPER_OS to tr("nav_hyper_glass", "HyperOS 底部导航栏"),
+                    NavigationStyle.HARMONY_OS_FLOATING to tr("nav_harmony", "HarmonyOS 悬浮导航栏"),
+                    NavigationStyle.LIQUID_GLASS to tr("nav_liquid", "液态玻璃导航栏"),
+                    NavigationStyle.MATERIAL to tr("nav_material", "Material 导航栏"),
+                    NavigationStyle.ONE to tr("nav_one", "One UI 导航栏"),
                 )
-                val navValues = listOf("hyper_os_floating", "harmony_os_floating", "liquid_glass", "material", "one")
+                val navigation = NavigationStyle.fromPreference(value.navigation)
                 GlassDropdownPreference(tr("navigation_style", "底部导航栏样式"),
-                    navOptions,
-                    navValues.indexOf(value.navigation).coerceAtLeast(0),
-                    backdrop = LocalToolbarBackdrop.current) { index -> model.updateSettings { it.copy(navigation = navValues[index]) } }
-                BlurAnimatedVisibility(visible = value.navigation !in setOf("material", "one"), label = "nav-material-setting") {
+                    navOptions.map { it.second },
+                    navOptions.indexOfFirst { it.first == navigation },
+                    backdrop = LocalToolbarBackdrop.current) { index ->
+                    model.updateSettings { it.copy(navigation = navOptions[index].first.preferenceValue) }
+                }
+                BlurAnimatedVisibility(visible = navigation in NavigationMaterialSettings.styles, label = "nav-material-setting") {
                     Preference(tr("nav_material_title", "底部导航栏材质参数调整")) { open("navigation_material") }
                 }
                 SliderPreference(tr("nav_vertical_offset", "底部导航栏垂直偏移"), value.navigationOffsetDp.toFloat(),

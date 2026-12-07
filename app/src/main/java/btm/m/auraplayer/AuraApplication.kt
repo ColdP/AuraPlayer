@@ -23,6 +23,11 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var settings: AuraSettings; private set
     lateinit var cutoutRing: CutoutRingSettings; private set
     lateinit var cutoutRingController: btm.m.auraplayer.ui.CutoutRingOverlayController; private set
+    lateinit var lyricsRepository: btm.m.auraplayer.lyrics.LyricsRepository; private set
+    lateinit var floatingLyrics: FloatingLyricsSettings; private set
+    lateinit var floatingLyricsController: btm.m.auraplayer.ui.FloatingLyricsOverlayController; private set
+    lateinit var hyperIslandLyrics: HyperIslandLyricsSettings; private set
+    lateinit var hyperIslandLyricsController: btm.m.auraplayer.playback.HyperIslandLyricsController; private set
     internal lateinit var navigationMaterial: btm.m.auraplayer.ui.navigation.NavigationMaterialStore; private set
     lateinit var history: LibraryHistory; private set
     lateinit var neteaseListenStore: NeteaseListenStore; private set
@@ -73,6 +78,15 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         I18n.initialize(this, settings.value.language)
         cutoutRing = CutoutRingSettings(this)
         cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
+        lyricsRepository = btm.m.auraplayer.lyrics.LyricsRepository(
+            context = this,
+            llmConfigProvider = { llmTranslation.current },
+            llmApiKeyProvider = { llmTranslation.apiKeyFor() },
+        )
+        floatingLyrics = FloatingLyricsSettings(this)
+        floatingLyricsController = btm.m.auraplayer.ui.FloatingLyricsOverlayController(this, floatingLyrics)
+        hyperIslandLyrics = HyperIslandLyricsSettings(this)
+        hyperIslandLyricsController = btm.m.auraplayer.playback.HyperIslandLyricsController(this, hyperIslandLyrics)
         btm.m.auraplayer.download.MusicDownloads.resume(this)
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
             btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(this)
@@ -81,6 +95,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         cutoutRingController.onConfigurationChanged()
+        floatingLyricsController.onConfigurationChanged()
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
             btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(this)
         }

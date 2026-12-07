@@ -69,13 +69,13 @@ import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.*
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
+import btm.m.auraplayer.ui.drawAppGlassBackdrop
+import btm.m.auraplayer.ui.drawAppGlassPlainBackdrop
 import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
-import com.materialkolor.palettes.CorePalette
+import com.materialkolor.palettes.CorePalettes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -86,9 +86,10 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.extended.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
 import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixBackdrop
@@ -128,6 +129,7 @@ internal object PlayerNavigationGeometry {
 
 @Composable
 internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: Boolean,
+                        navigationBackdrop: MiuixBackdrop?,
                         secondaryProgress: Float = 0f,
                         chromeExitProgress: Float = 0f,
                         restoreLyricsRequest: Int = 0,
@@ -212,7 +214,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     val lyricThemeActiveOnScreen = appearance.lyricTheme != btm.m.auraplayer.playback.LyricTheme.BLUR && lyricsOpen && !queueOpen
     val effectivePlayerDark = appearance.resolveDarkTheme(dark) || lyricThemeActiveOnScreen
     val coverSeed = rememberPlayerArtworkColorSeed(song.artwork, useOklab = colorStyle.isOklab)
-    val coverPalette = remember(coverSeed) { CorePalette.of(coverSeed) }
+    val coverPalette = remember(coverSeed) { monetCorePalettes(coverSeed) }
     val oklabAmbient = remember(colorStyle, coverSeed, effectivePlayerDark) {
         if (colorStyle.isOklab) {
             OklabThemeEngine.generatePlayerAmbient(coverSeed, effectivePlayerDark, colorStyle.palette)
@@ -232,9 +234,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         paletteIndex = colorStyle.palette,
     )
     val activeOneUi = if (isOneTheme) oneUiColors else null
-    val resolvedMenuTint = oklabAmbient?.menuTint ?: Color(coverPalette.a2.tone(if (effectivePlayerDark) 20 else 95))
-    val baseActiveInk = oklabAmbient?.activeInk ?: if (effectivePlayerDark) Color.White else Color(coverPalette.n1.tone(10))
-    val baseSecondaryInk = oklabAmbient?.secondaryInk ?: if (effectivePlayerDark) Color.White.copy(alpha = .85f) else Color(coverPalette.n1.tone(32)).copy(alpha = .88f)
+    val resolvedMenuTint = oklabAmbient?.menuTint ?: Color(coverPalette.secondary.tone(if (effectivePlayerDark) 20 else 95))
+    val baseActiveInk = oklabAmbient?.activeInk ?: if (effectivePlayerDark) Color.White else Color(coverPalette.neutral.tone(10))
+    val baseSecondaryInk = oklabAmbient?.secondaryInk ?: if (effectivePlayerDark) Color.White.copy(alpha = .85f) else Color(coverPalette.neutral.tone(32)).copy(alpha = .88f)
     val surfaceStyle = PlayerSurfaceStyle(
         isDark = effectivePlayerDark,
         activeInk = activeExpressive?.activeInk ?: activeOneUi?.text ?: baseActiveInk,
@@ -420,7 +422,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         val playerBaseColor = when {
             isMaterialTheme && appearance.materialBackground == MaterialPlayerBackground.MATERIAL && activeExpressive != null -> activeExpressive.surface
             isOneTheme && activeOneUi != null -> activeOneUi.background
-            else -> Color(coverPalette.a2.tone(14))
+            else -> Color(coverPalette.secondary.tone(14))
         }
         val settledFullScreen = open && !playerSwipeGesturing && !backExiting && !settlingSwipe &&
             !expansion.isRunning && miniDrag.axis != MiniPlayerDragAxis.EXPAND && e >= .999f
@@ -434,7 +436,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
             .then(when {
                 shareActive && e > .995f -> Modifier
                 settledFullScreen -> Modifier.background(playerBaseColor, shape)
-                else -> Modifier.miniPlayerMaterial(backdrop, style, shape, e, playerBaseColor)
+                else -> Modifier.miniPlayerMaterial(
+                    backdrop, style, shape, e, playerBaseColor, navigationBackdrop = navigationBackdrop,
+                )
             })
             .clip(shape)
             .playerMiniDragGesture(enabled = !open && !settlingSwipe && !shareOpening && e < .34f,
@@ -648,7 +652,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                        onSwipeRelease: (Float) -> Unit, onSwipeCancel: () -> Unit,
                        onClose: () -> Unit, onLyrics: () -> Unit, queueOpen: Boolean,
                        lyricsOpen: Boolean, queueBlend: Float, backdrop: Backdrop, menuTint: Color,
-                       coverPalette: com.materialkolor.palettes.CorePalette,
+                       coverPalette: CorePalettes,
                        onLyricMenuExpanded: (Boolean) -> Unit,
                        miuixBackdrop: top.yukonga.miuix.kmp.blur.Backdrop, onMore: () -> Unit,
                        spatialCoverRequested: Boolean,
@@ -999,7 +1003,7 @@ private fun rememberFullPlayerMetrics(
     secondaryInk: Color,
     expressive: PlayerExpressiveColors?,
     oneUi: PlayerOneUiColors?,
-    coverPalette: com.materialkolor.palettes.CorePalette,
+    coverPalette: CorePalettes,
     sharedClick: () -> Unit,
 ): FullPlayerMetrics {
     val fullscreen = appearance.theme == PlayerTheme.FULLSCREEN
@@ -1303,7 +1307,7 @@ private fun FullPlayerGlassCardLayer(
         label = "playerCardTouchLight",
     )
     val cardMaterial = if (useFullscreenGlass) {
-        Modifier.drawBackdrop(
+        Modifier.drawAppGlassBackdrop(
             backdrop = backdrop,
             shape = { RoundedCornerShape(30.dp) },
             effects = {
@@ -1354,7 +1358,7 @@ private fun FullPlayerArtworkLayer(
     m: FullPlayerMetrics,
     song: btm.m.auraplayer.data.Song,
     appearance: NowPlayingConfig,
-    coverPalette: com.materialkolor.palettes.CorePalette,
+    coverPalette: CorePalettes,
     expressive: PlayerExpressiveColors?,
     oneUi: PlayerOneUiColors?,
     active: Boolean,
@@ -1442,7 +1446,7 @@ private fun FullPlayerArtworkLayer(
             val scrimTone = when {
                 expressive != null -> expressive.surface
                 oneUi != null -> oneUi.background
-                else -> Color(coverPalette.a2.tone(if (isLightPlayer) 94 else 14))
+                else -> Color(coverPalette.secondary.tone(if (isLightPlayer) 94 else 14))
             }
             if (landscapeGeom != null) {
                 val scrimLeft = immGeom.coverWidth * 0.46f
@@ -1546,7 +1550,7 @@ private fun FullPlayerCoverThemeStageLayer(
     model: AuraViewModel,
     song: btm.m.auraplayer.data.Song,
     appearance: NowPlayingConfig,
-    coverPalette: com.materialkolor.palettes.CorePalette,
+    coverPalette: CorePalettes,
     expressive: PlayerExpressiveColors?,
     oneUi: PlayerOneUiColors?,
     backdrop: Backdrop,
@@ -1643,7 +1647,7 @@ private fun FullPlayerChromeAndLyricsLayer(
     model: AuraViewModel,
     song: btm.m.auraplayer.data.Song,
     appearance: NowPlayingConfig,
-    coverPalette: com.materialkolor.palettes.CorePalette,
+    coverPalette: CorePalettes,
     expressive: PlayerExpressiveColors?,
     oneUi: PlayerOneUiColors?,
     backdrop: Backdrop,
@@ -2455,7 +2459,7 @@ internal fun PlayerProgressSection(
     model: AuraViewModel,
     song: btm.m.auraplayer.data.Song,
     appearance: NowPlayingConfig,
-    coverPalette: com.materialkolor.palettes.CorePalette,
+    coverPalette: CorePalettes,
     expressive: PlayerExpressiveColors?,
     oneUi: PlayerOneUiColors?,
     backdrop: Backdrop,
@@ -3292,7 +3296,7 @@ private fun QueueSwipeRow(
         else -> ink
     }
     val rowBgModifier = if ((dragging || current) && backdrop != null && advancedMaterial) {
-        Modifier.drawPlainBackdrop(
+        Modifier.drawAppGlassPlainBackdrop(
             backdrop = backdrop,
             shape = { rowShape },
             effects = {
@@ -3322,7 +3326,7 @@ private fun QueueSwipeRow(
                 scaleX = .72f + .28f * progress; scaleY = .72f + .28f * progress
                 alpha = progress; this.alpha = progress
             }.blur(((1f - progress) * 8f).dp).clip(CircleShape).background(ink.copy(alpha = .22f)), contentAlignment = Alignment.Center) {
-                Image(MiuixIcons.Regular.Delete, tr("delete", "删除"), Modifier.size(21.dp), colorFilter = ColorFilter.tint(ink))
+                Image(MiuixIcons.Symbol.Delete.toImageVector(), tr("delete", "删除"), Modifier.size(21.dp), colorFilter = ColorFilter.tint(ink))
             }
         }
         Row(Modifier.fillMaxWidth().graphicsLayer { translationX = offset.value }

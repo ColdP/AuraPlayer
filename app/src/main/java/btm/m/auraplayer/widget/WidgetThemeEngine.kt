@@ -16,11 +16,12 @@ import androidx.compose.ui.graphics.toArgb
 import btm.m.auraplayer.playback.MaterialPlayerBackground
 import btm.m.auraplayer.playback.NowPlayingConfig
 import btm.m.auraplayer.playback.PlayerTheme
+import btm.m.auraplayer.ui.monetCorePalettes
 import btm.m.auraplayer.ui.OklabThemeEngine
 import btm.m.auraplayer.ui.toOneUiMonetTones
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.hct.Hct
-import com.materialkolor.palettes.CorePalette
+import com.materialkolor.palettes.CorePalettes
 import com.materialkolor.quantize.QuantizerCelebi
 import com.materialkolor.scheme.SchemeExpressive
 import com.materialkolor.score.Score
@@ -84,7 +85,7 @@ internal object WidgetThemeEngine {
         useOklab: Boolean = false,
         paletteIndex: Int = 0,
     ): WidgetThemeColors {
-        val palette = CorePalette.of(seedArgb)
+        val palette = monetCorePalettes(seedArgb)
         val effectiveDark = config.resolveDarkTheme(appDark)
         val oklabScheme = if (useOklab) OklabThemeEngine.generateScheme(seedArgb, effectiveDark, paletteIndex) else null
         val oklabAmbient = if (useOklab) OklabThemeEngine.generatePlayerAmbient(seedArgb, effectiveDark, paletteIndex) else null
@@ -170,7 +171,7 @@ internal object WidgetThemeEngine {
 
             PlayerTheme.FULLSCREEN -> {
                 val fg = oklabAmbient?.activeInk?.toArgb()
-                    ?: if (effectiveDark) COLOR_WHITE else palette.n1.tone(10)
+                    ?: if (effectiveDark) COLOR_WHITE else palette.neutral.tone(10)
                 val sub = oklabAmbient?.secondaryInk?.toArgb()
                     ?: if (effectiveDark) withAlpha(COLOR_WHITE, 0.82f) else withAlpha(fg, 0.78f)
                 val muted = if (effectiveDark) withAlpha(fg, 0.68f) else withAlpha(fg, 0.64f)
@@ -187,7 +188,7 @@ internal object WidgetThemeEngine {
                     secondaryBgColor = 0,
                     secondaryIconColor = fg,
                     queueCardBgColor = withAlpha(cardBase, cardAlpha + 0.14f),
-                    placeholderBgColor = oklabAmbient?.surface?.toArgb() ?: palette.a2.tone(if (effectiveDark) 24 else 88),
+                    placeholderBgColor = oklabAmbient?.surface?.toArgb() ?: palette.secondary.tone(if (effectiveDark) 24 else 88),
                     placeholderIconColor = withAlpha(fg, 0.72f),
                     coverCornerDp = 12f,
                     isDarkSurface = effectiveDark,
@@ -200,7 +201,7 @@ internal object WidgetThemeEngine {
             PlayerTheme.COLOR,
             -> {
                 val fg = oklabAmbient?.activeInk?.toArgb()
-                    ?: if (effectiveDark) COLOR_WHITE else palette.n1.tone(10)
+                    ?: if (effectiveDark) COLOR_WHITE else palette.neutral.tone(10)
                 val sub = oklabAmbient?.secondaryInk?.toArgb()
                     ?: if (effectiveDark) withAlpha(COLOR_WHITE, 0.78f) else withAlpha(fg, 0.76f)
                 val muted = if (effectiveDark) withAlpha(fg, 0.64f) else withAlpha(fg, 0.62f)
@@ -215,7 +216,7 @@ internal object WidgetThemeEngine {
                     secondaryBgColor = 0,
                     secondaryIconColor = fg,
                     queueCardBgColor = withAlpha(fg, if (effectiveDark) 0.13f else 0.08f),
-                    placeholderBgColor = oklabAmbient?.surface?.toArgb() ?: palette.a2.tone(if (effectiveDark) 24 else 88),
+                    placeholderBgColor = oklabAmbient?.surface?.toArgb() ?: palette.secondary.tone(if (effectiveDark) 24 else 88),
                     placeholderIconColor = withAlpha(fg, 0.72f),
                     coverCornerDp = 12f,
                     isDarkSurface = effectiveDark,
@@ -239,7 +240,7 @@ internal object WidgetThemeEngine {
         val h = heightPx.coerceAtLeast(32)
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val palette = CorePalette.of(seedArgb)
+        val palette = monetCorePalettes(seedArgb)
 
         val isMaterial = config.theme == PlayerTheme.MATERIAL
         val isOne = config.theme == PlayerTheme.ONE
@@ -261,7 +262,7 @@ internal object WidgetThemeEngine {
             isMaterial && config.materialBackground == MaterialPlayerBackground.MATERIAL && expressiveSurface != null -> expressiveSurface
             isOne && oneUi != null -> oneUi.background
             oklabAmbient != null -> oklabAmbient.surface.toArgb()
-            else -> palette.a2.tone(if (effectiveDark) 14 else 93)
+            else -> palette.secondary.tone(if (effectiveDark) 14 else 93)
         }
         canvas.drawColor(baseColor)
 
@@ -303,10 +304,10 @@ internal object WidgetThemeEngine {
                 drawRadialOrb(canvas, w * 0.78f, h * 0.50f, w * 0.85f, withAlpha(oklabAmbient.orbSecondary.toArgb(), 0.72f))
                 drawRadialOrb(canvas, w * 0.38f, h * 0.84f, w * 0.85f, withAlpha(oklabAmbient.orbTertiary.toArgb(), 0.72f))
             } else if (!effectiveDark) {
-                canvas.drawColor(palette.n1.tone(96))
-                drawRadialOrb(canvas, w * 0.24f, h * 0.24f, w * 0.85f, withAlpha(palette.a1.tone(84), 0.76f))
-                drawRadialOrb(canvas, w * 0.78f, h * 0.50f, w * 0.85f, withAlpha(palette.a2.tone(86), 0.76f))
-                drawRadialOrb(canvas, w * 0.38f, h * 0.84f, w * 0.85f, withAlpha(palette.a3.tone(84), 0.76f))
+                canvas.drawColor(palette.neutral.tone(96))
+                drawRadialOrb(canvas, w * 0.24f, h * 0.24f, w * 0.85f, withAlpha(palette.primary.tone(84), 0.76f))
+                drawRadialOrb(canvas, w * 0.78f, h * 0.50f, w * 0.85f, withAlpha(palette.secondary.tone(86), 0.76f))
+                drawRadialOrb(canvas, w * 0.38f, h * 0.84f, w * 0.85f, withAlpha(palette.tertiary.tone(84), 0.76f))
             } else {
                 drawAuroraBackground(canvas, w, h, palette)
             }
@@ -339,7 +340,7 @@ internal object WidgetThemeEngine {
 
             val mix = (config.materialColorMix / 100f).coerceIn(0f, 1f)
             val scrimScale = if (isMaterial) 1f - mix * 0.6f else 1f
-            val veilBase = if (effectiveDark) COLOR_BLACK else (expressiveSurface ?: oklabAmbient?.base?.toArgb() ?: palette.n1.tone(96))
+            val veilBase = if (effectiveDark) COLOR_BLACK else (expressiveSurface ?: oklabAmbient?.base?.toArgb() ?: palette.neutral.tone(96))
             if (fullscreen) {
                 val gradientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = LinearGradient(
@@ -390,7 +391,7 @@ internal object WidgetThemeEngine {
             }
         } else if (config.theme == PlayerTheme.COLOR) {
             val orbTint = oklabAmbient?.orbPrimary?.toArgb()
-                ?: palette.a1.tone(if (effectiveDark) 24 else 86)
+                ?: palette.primary.tone(if (effectiveDark) 24 else 86)
             drawRadialOrb(canvas, w * 0.28f, h * 0.24f, max(w, h) * 0.78f, withAlpha(orbTint, 0.32f))
         }
 
@@ -444,12 +445,12 @@ internal object WidgetThemeEngine {
         return out
     }
 
-    private fun drawAuroraBackground(canvas: Canvas, w: Int, h: Int, palette: CorePalette) {
-        canvas.drawColor(palette.n1.tone(8))
+    private fun drawAuroraBackground(canvas: Canvas, w: Int, h: Int, palette: CorePalettes) {
+        canvas.drawColor(palette.neutral.tone(8))
         val orbRadius = max(w, h) * 0.85f
-        drawRadialOrb(canvas, w * 0.22f, h * 0.25f, orbRadius, withAlpha(palette.a1.tone(70), 0.72f))
-        drawRadialOrb(canvas, w * 0.78f, h * 0.50f, orbRadius, withAlpha(palette.a2.tone(70), 0.72f))
-        drawRadialOrb(canvas, w * 0.38f, h * 0.85f, orbRadius, withAlpha(palette.a3.tone(70), 0.72f))
+        drawRadialOrb(canvas, w * 0.22f, h * 0.25f, orbRadius, withAlpha(palette.primary.tone(70), 0.72f))
+        drawRadialOrb(canvas, w * 0.78f, h * 0.50f, orbRadius, withAlpha(palette.secondary.tone(70), 0.72f))
+        drawRadialOrb(canvas, w * 0.38f, h * 0.85f, orbRadius, withAlpha(palette.tertiary.tone(70), 0.72f))
     }
 
     private fun drawRadialOrb(canvas: Canvas, cx: Float, cy: Float, radius: Float, centerColor: Int) {

@@ -74,7 +74,6 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.itos.coui.search.CouiSearchBarDefaults
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
@@ -84,8 +83,10 @@ import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedCornerStyle
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.*
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import btm.m.auraplayer.ui.navigation.appleMusicTabIcon
 import btm.m.auraplayer.ui.player.LocalSongActions
@@ -100,12 +101,13 @@ import kotlin.math.roundToInt
 
 @Composable
 fun AuraTabIcon(index: Int, color: Color) {
-    val icon = when (index) {
-        0 -> appleMusicTabIcon(0)
-        1 -> appleMusicTabIcon(1)
-        else -> appleMusicTabIcon(3)
-    }
-    androidx.compose.foundation.Image(icon, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(color))
+    androidx.compose.foundation.Image(auraTabImageVector(index), null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(color))
+}
+
+internal fun auraTabImageVector(index: Int) = when (index) {
+    0 -> appleMusicTabIcon(0)
+    1 -> appleMusicTabIcon(1)
+    else -> appleMusicTabIcon(3)
 }
 
 // Slightly tighter than the mini player's 13.dp artwork corners.
@@ -733,7 +735,7 @@ internal fun PlaylistHeaderSearchBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    MiuixIcons.Regular.Search,
+                    MiuixIcons.Symbol.Search.toImageVector(),
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = Color(palette.subText),
@@ -771,7 +773,7 @@ internal fun PlaylistHeaderSearchBar(
                 )
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(32.dp)) {
-                        Icon(MiuixIcons.Regular.Close, tr("clear", "清空"), Modifier.size(18.dp), tint = Color(palette.subText))
+                        Icon(MiuixIcons.Symbol.Close1.toImageVector(), tr("clear", "清空"), Modifier.size(18.dp), tint = Color(palette.subText))
                     }
                 }
             }
@@ -811,7 +813,7 @@ internal fun PlaylistHeaderSearchBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    MiuixIcons.Regular.Search,
+                    MiuixIcons.Symbol.Search.toImageVector(),
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = scheme.onSurfaceVariant,
@@ -849,7 +851,7 @@ internal fun PlaylistHeaderSearchBar(
                 )
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(32.dp)) {
-                        Icon(MiuixIcons.Regular.Close, tr("clear", "清空"), Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+                        Icon(MiuixIcons.Symbol.Close1.toImageVector(), tr("clear", "清空"), Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
                     }
                 }
             }
@@ -881,7 +883,7 @@ internal fun PlaylistHeaderSearchBar(
     val glassModifier: Modifier = if (glassAvailable) {
         val activeBackdrop = requireNotNull(backdrop)
         val drawTint = surfaceTint.copy(alpha = if (colorStyle) .62f else .58f)
-        Modifier.drawBackdrop(
+        Modifier.drawAppGlassBackdrop(
             backdrop = activeBackdrop,
             shape = { shape },
             effects = {
@@ -943,7 +945,7 @@ internal fun PlaylistHeaderSearchBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = MiuixIcons.Regular.Search,
+                imageVector = MiuixIcons.Symbol.Search.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.size(CouiSearchBarDefaults.iconSize),
                 tint = scheme.onSurfaceVariantSummary,
@@ -988,7 +990,7 @@ internal fun PlaylistHeaderSearchBar(
                     modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Close,
+                        imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
                         contentDescription = tr("clear", "清空"),
                         modifier = Modifier.size(18.dp),
                         tint = scheme.onSurfaceVariantSummary,

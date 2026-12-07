@@ -43,19 +43,24 @@ class LyricsRepository(
     }
     private val diskCacheDir by lazy { context.cacheDir.resolve("cloud-lyrics") }
     private data class Answer(val rank: Int, val lines: List<LyricLine>)
+
+    internal fun updateResolvedLyrics(songKey: String, resolved: ResolvedLyrics) {
+        synchronized(cache) { cache[songKey] = resolved }
+    }
+
     fun invalidate(songKey: String) {
-        cache.remove(songKey)
+        synchronized(cache) { cache.remove(songKey) }
         runCatching { diskCacheFile(songKey).delete() }
     }
     fun clear() {
-        cache.clear()
+        synchronized(cache) { cache.clear() }
         runCatching { diskCacheDir.listFiles().orEmpty().filter(File::isFile).forEach { it.delete() } }
     }
 
     fun lyrics(song: Song): Flow<List<LyricLine>> = resolveLyrics(song).map { it.select(LyricTranslationSource.LLM) }
 
     fun resolveLyrics(song: Song): Flow<ResolvedLyrics> = flow {
-        cache[song.key]?.let { emit(it); return@flow }
+        synchronized(cache) { cache[song.key] }?.let { emit(it); return@flow }
         var own = withContext(Dispatchers.IO) {
             if (song.cloud) readDiskLyrics(song.key) else local(song)
         }
@@ -70,7 +75,7 @@ class LyricsRepository(
                 networkLines = networkVersion ?: own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } },
             )
             if (own.isNotEmpty()) {
-                cache[song.key] = resolved
+                updateResolvedLyrics(song.key, resolved)
                 if (persistCloud && song.cloud) {
                     withContext(Dispatchers.IO) { writeDiskLyrics(song.key, own) }
                 }

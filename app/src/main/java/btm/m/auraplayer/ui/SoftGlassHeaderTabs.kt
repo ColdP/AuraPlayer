@@ -19,13 +19,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.*
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.shapes.Capsule
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 
 internal data class SoftGlassHeaderTabsColors(
     val surfaceTint: Color,
@@ -73,7 +72,7 @@ internal fun SoftGlassHeaderTabs(
     material: NavigationMaterial? = null,
     onSelected: (Int) -> Unit,
 ) {
-    when (LocalAppUiStyle.current) {
+    when (if (usesHyperGlass() && material != null) AppUiStyle.HYPER else LocalAppUiStyle.current) {
         AppUiStyle.MATERIAL -> {
             MaterialExpressiveSegmentedTabs(
                 tabs = tabs,
@@ -112,7 +111,7 @@ internal fun SoftGlassHeaderTabs(
     val surfaceTint by animateColorAsState(colors.surfaceTint, tween(320, easing = FastOutSlowInEasing), label = "tabsSurfaceTint")
     val shape = remember { Capsule() }
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
-    val glass = if (advancedMaterial && backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
+    val glass = if (advancedMaterial && backdrop != null && isRuntimeShaderSupported()) Modifier.drawAppGlassBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {

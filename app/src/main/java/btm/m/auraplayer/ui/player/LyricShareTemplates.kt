@@ -43,10 +43,11 @@ import btm.m.auraplayer.playback.TokyoSceneLandmark
 import btm.m.auraplayer.playback.TokyoSceneTime
 import btm.m.auraplayer.ui.lyricThemeLabels
 import btm.m.auraplayer.ui.tr
-import com.materialkolor.palettes.CorePalette
+import com.materialkolor.palettes.CorePalettes
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.*
+import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -325,7 +326,7 @@ private data class PosterRenderProps(
     val title: String,
     val artist: String,
     val coverBitmap: ImageBitmap?,
-    val coverPalette: CorePalette,
+    val coverPalette: CorePalettes,
     val lines: List<LyricLine>,
     val showTranslation: Boolean,
     val showPronunciation: Boolean,
@@ -343,13 +344,13 @@ private data class PosterRenderProps(
 private const val SHARE_THEME_STATIC_PHASE = 2.4f
 
 @Composable
-private fun posterPalette(id: LyricShareTemplateId, palette: CorePalette, paperDarkMode: Boolean): PosterPalette {
+private fun posterPalette(id: LyricShareTemplateId, palette: CorePalettes, paperDarkMode: Boolean): PosterPalette {
     lyricThemeForShareTemplate(id)?.let { theme ->
         val spec = lyricThemeSpec(theme)
         return PosterPalette(
             ink = spec.inkColor,
             secondaryInk = spec.secondaryInkColor,
-            accent = if (theme == LyricTheme.BLUR) Color(palette.a1.tone(82)) else Color(spec.accentArgb),
+            accent = if (theme == LyricTheme.BLUR) Color(palette.primary.tone(82)) else Color(spec.accentArgb),
         )
     }
     return when (id) {
@@ -357,19 +358,19 @@ private fun posterPalette(id: LyricShareTemplateId, palette: CorePalette, paperD
             if (paperDarkMode) PosterPalette(Color(0xFFF2EDE3), Color(0xFFA79F93), Color(0xFFE37C62))
             else PosterPalette(Color(0xFF1F1B18), Color(0xFF6B6257), Color(0xFFC2593F))
         LyricShareTemplateId.SWISS_GRID ->
-            if (paperDarkMode) PosterPalette(Color(0xFFF4F4F1), Color(0xFF9B9BA3), Color(palette.a1.tone(72)))
-            else PosterPalette(Color(0xFF121214), Color(0xFF5A5A60), Color(palette.a1.tone(44)))
-        LyricShareTemplateId.POLAROID -> PosterPalette(Color(0xFFF9FAFB), Color(0xFFD0D5DD), Color(palette.a1.tone(75)))
-        LyricShareTemplateId.AURA_MESH -> PosterPalette(Color.White, Color.White.copy(alpha = .74f), Color(palette.a1.tone(82)))
+            if (paperDarkMode) PosterPalette(Color(0xFFF4F4F1), Color(0xFF9B9BA3), Color(palette.primary.tone(72)))
+            else PosterPalette(Color(0xFF121214), Color(0xFF5A5A60), Color(palette.primary.tone(44)))
+        LyricShareTemplateId.POLAROID -> PosterPalette(Color(0xFFF9FAFB), Color(0xFFD0D5DD), Color(palette.primary.tone(75)))
+        LyricShareTemplateId.AURA_MESH -> PosterPalette(Color.White, Color.White.copy(alpha = .74f), Color(palette.primary.tone(82)))
         LyricShareTemplateId.MIST_COVER -> PosterPalette(Color.White, Color.White.copy(alpha = .78f), Color.White.copy(alpha = .90f))
         LyricShareTemplateId.VINYL_SLEEVE -> PosterPalette(Color(0xFFF6F4EE), Color(0xFFB5B1A8), Color(0xFFDDBA73))
-        LyricShareTemplateId.STAGE_SPOTLIGHT -> PosterPalette(Color.White, Color.White.copy(alpha = .74f), Color(palette.a1.tone(82)))
+        LyricShareTemplateId.STAGE_SPOTLIGHT -> PosterPalette(Color.White, Color.White.copy(alpha = .74f), Color(palette.primary.tone(82)))
         LyricShareTemplateId.MIDNIGHT_INK -> PosterPalette(Color(0xFFF2F5FA), Color(0xFF99A4B8), Color(0xFFE07368))
         LyricShareTemplateId.SUNSET_CINEMA -> PosterPalette(Color(0xFFFFF5EC), Color(0xFFF3C6B4), Color(0xFFFFA56B))
         LyricShareTemplateId.FOREST_MIST -> PosterPalette(Color(0xFFF2F8F4), Color(0xFFB4CFC0), Color(0xFF8BE0B5))
         LyricShareTemplateId.ABYSSAL_TIDE -> PosterPalette(Color(0xFFECF7FF), Color(0xFF9EC9E2), Color(0xFF5CD6EE))
         LyricShareTemplateId.NEON_PULSE -> PosterPalette(Color(0xFFF7F4FF), Color(0xFFC4B6E8), Color(0xFF3BF0E8))
-        else -> PosterPalette(Color.White, Color.White.copy(alpha = .74f), Color(palette.a1.tone(82)))
+        else -> PosterPalette(Color.White, Color.White.copy(alpha = .74f), Color(palette.primary.tone(82)))
     }
 }
 
@@ -379,7 +380,7 @@ internal fun SharePosterCard(
     title: String,
     artist: String,
     coverBitmap: ImageBitmap?,
-    coverPalette: CorePalette,
+    coverPalette: CorePalettes,
     lines: List<LyricLine>,
     showTranslation: Boolean,
     showPronunciation: Boolean,
@@ -587,7 +588,7 @@ private fun MistCoverPosterLayout(props: PosterRenderProps) {
                 if (props.coverBitmap != null) {
                     Image(props.coverBitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
-                    Image(MiuixIcons.Regular.Music, null, Modifier.size(36.dp), colorFilter = ColorFilter.tint(props.colors.ink))
+                    Image(MiuixIcons.Symbol.Music1.toImageVector(), null, Modifier.size(36.dp), colorFilter = ColorFilter.tint(props.colors.ink))
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -621,7 +622,7 @@ private fun VinylSleevePosterLayout(props: PosterRenderProps) {
                         drawCircle(Color.White.copy(alpha = .10f), radius = r * .86f, style = Stroke(1f))
                         drawCircle(Color.White.copy(alpha = .08f), radius = r * .72f, style = Stroke(1f))
                         drawCircle(Color.White.copy(alpha = .07f), radius = r * .58f, style = Stroke(1f))
-                        drawCircle(Color(props.coverPalette.a1.tone(62)), radius = r * .36f)
+                        drawCircle(Color(props.coverPalette.primary.tone(62)), radius = r * .36f)
                         drawCircle(Color(0xFF17181E), radius = r * .10f)
                     }
                     CoverThumb(props.coverBitmap, props.coverPalette, Modifier.size(76.dp), 6.dp, Color.White.copy(alpha = .20f))
@@ -757,7 +758,7 @@ private fun PolaroidPosterLayout(props: PosterRenderProps) {
                 if (props.coverBitmap != null) {
                     Image(props.coverBitmap, null, Modifier.matchParentSize().blur(22.dp), contentScale = ContentScale.Crop)
                 } else {
-                    Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color(props.coverPalette.a1.tone(30)), Color(props.coverPalette.a2.tone(18))))))
+                    Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color(props.coverPalette.primary.tone(30)), Color(props.coverPalette.secondary.tone(18))))))
                 }
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .44f)))
             }
@@ -1064,7 +1065,7 @@ private fun NeonPulsePosterLayout(props: PosterRenderProps) {
 @Composable
 private fun CoverThumb(
     coverBitmap: ImageBitmap?,
-    coverPalette: CorePalette,
+    coverPalette: CorePalettes,
     modifier: Modifier,
     radius: Dp,
     borderColor: Color,
@@ -1072,14 +1073,14 @@ private fun CoverThumb(
     val shape = RoundedCornerShape(radius)
     Box(
         modifier.clip(shape)
-            .background(Color(coverPalette.a1.tone(36)).copy(alpha = .35f))
+            .background(Color(coverPalette.primary.tone(36)).copy(alpha = .35f))
             .then(if (borderColor != Color.Transparent) Modifier.border(.8.dp, borderColor, shape) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         if (coverBitmap != null) {
             Image(coverBitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
-            Image(MiuixIcons.Regular.Music, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color.White.copy(alpha = .85f)))
+            Image(MiuixIcons.Symbol.Music1.toImageVector(), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color.White.copy(alpha = .85f)))
         }
     }
 }
@@ -1153,7 +1154,7 @@ private fun LyricsColumn(props: PosterRenderProps, align: TextAlign) {
 private fun PosterBackgroundLayer(
     id: LyricShareTemplateId,
     coverBitmap: ImageBitmap?,
-    coverPalette: CorePalette,
+    coverPalette: CorePalettes,
     customBackground: ImageBitmap?,
     customBackgroundBlur: Float,
     roundedCorners: Boolean,
@@ -1186,11 +1187,11 @@ private fun PosterBackgroundLayer(
     }
     when (id) {
         LyricShareTemplateId.AURA_MESH -> Canvas(modifier) {
-            drawRect(Color(coverPalette.n1.tone(8)))
+            drawRect(Color(coverPalette.neutral.tone(8)))
             val orbs = listOf(
-                Triple(Offset(size.width * .18f, size.height * .22f), Color(coverPalette.a1.tone(66)), .85f),
-                Triple(Offset(size.width * .86f, size.height * .46f), Color(coverPalette.a2.tone(64)), .80f),
-                Triple(Offset(size.width * .34f, size.height * .88f), Color(coverPalette.a3.tone(68)), .78f),
+                Triple(Offset(size.width * .18f, size.height * .22f), Color(coverPalette.primary.tone(66)), .85f),
+                Triple(Offset(size.width * .86f, size.height * .46f), Color(coverPalette.secondary.tone(64)), .80f),
+                Triple(Offset(size.width * .34f, size.height * .88f), Color(coverPalette.tertiary.tone(68)), .78f),
             )
             orbs.forEach { (center, color, scale) ->
                 val radius = size.width * scale
@@ -1207,7 +1208,7 @@ private fun PosterBackgroundLayer(
                 Image(coverBitmap, null, Modifier.fillMaxSize().blur(38.dp), contentScale = ContentScale.Crop)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .28f), Color.Black.copy(alpha = .54f)))))
             } else {
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(coverPalette.a2.tone(24)), Color(coverPalette.n1.tone(10))))))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(coverPalette.secondary.tone(24)), Color(coverPalette.neutral.tone(10))))))
             }
         }
 
@@ -1244,9 +1245,9 @@ private fun PosterBackgroundLayer(
         }
 
         LyricShareTemplateId.STAGE_SPOTLIGHT -> Canvas(modifier) {
-            drawRect(Brush.verticalGradient(listOf(Color(coverPalette.a1.tone(28)), Color(coverPalette.a2.tone(14)), Color(coverPalette.n1.tone(7)))))
+            drawRect(Brush.verticalGradient(listOf(Color(coverPalette.primary.tone(28)), Color(coverPalette.secondary.tone(14)), Color(coverPalette.neutral.tone(7)))))
             drawCircle(
-                Brush.radialGradient(listOf(Color(coverPalette.a1.tone(68)).copy(alpha = .38f), Color.Transparent), center = Offset(size.width * .5f, 0f), radius = size.width * .95f),
+                Brush.radialGradient(listOf(Color(coverPalette.primary.tone(68)).copy(alpha = .38f), Color.Transparent), center = Offset(size.width * .5f, 0f), radius = size.width * .95f),
                 radius = size.width * .95f,
                 center = Offset(size.width * .5f, 0f),
             )
@@ -1322,7 +1323,7 @@ private fun PosterBackgroundLayer(
                             Modifier.fillMaxSize().background(
                                 Brush.verticalGradient(
                                     listOf(
-                                        Color(coverPalette.a1.tone(24)).copy(alpha = .40f),
+                                        Color(coverPalette.primary.tone(24)).copy(alpha = .40f),
                                         Color.Black.copy(alpha = .60f),
                                     ),
                                 ),
@@ -1331,7 +1332,7 @@ private fun PosterBackgroundLayer(
                     } else {
                         Box(
                             Modifier.fillMaxSize().background(
-                                Brush.verticalGradient(listOf(Color(coverPalette.a2.tone(24)), Color(coverPalette.n1.tone(10)))),
+                                Brush.verticalGradient(listOf(Color(coverPalette.secondary.tone(24)), Color(coverPalette.neutral.tone(10)))),
                             ),
                         )
                     }
@@ -1339,7 +1340,7 @@ private fun PosterBackgroundLayer(
             } else {
                 Box(
                     modifier.background(
-                        Brush.verticalGradient(listOf(Color(coverPalette.a2.tone(18)), Color(coverPalette.n1.tone(8)))),
+                        Brush.verticalGradient(listOf(Color(coverPalette.secondary.tone(18)), Color(coverPalette.neutral.tone(8)))),
                     ),
                 ) {
                     PlayerLyricThemeBackdrop(
@@ -1368,7 +1369,7 @@ private fun PosterBackgroundLayer(
 internal fun ShareTemplateThumbnail(
     template: LyricShareTemplate,
     coverBitmap: ImageBitmap?,
-    coverPalette: CorePalette,
+    coverPalette: CorePalettes,
     tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
     tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
     tokyoWeather: PlayerWeather = PlayerWeather.NONE,

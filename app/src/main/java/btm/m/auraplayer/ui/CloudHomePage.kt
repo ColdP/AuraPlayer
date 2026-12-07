@@ -58,7 +58,6 @@ import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.cloudSection
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.async
@@ -69,7 +68,10 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.*
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Notes
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** NetEase home arranged as lightweight, horizontally scrolling sections. */
@@ -273,7 +275,7 @@ internal fun CloudHomePage(
                                 Box(Modifier.weight(1f)) { CloudHomeHeader(tr("discover_albums", "发现专辑")) }
                                 IconButton(onClick = { if (!refreshing) model.refreshCloudDiscoverAlbums() }, modifier = Modifier.size(44.dp)) {
                                     Image(
-                                        MiuixIcons.Regular.Refresh,
+                                        MiuixIcons.Symbol.Refresh.toImageVector(),
                                         tr("refresh", "刷新"),
                                         Modifier.size(22.dp),
                                         colorFilter = ColorFilter.tint(refreshTint.copy(alpha = if (refreshing) .45f else 1f)),
@@ -341,7 +343,7 @@ private fun CloudSinglesSection(
             Row(Modifier.padding(horizontal = horizontalPadding), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { CloudHomeHeader(tr("recommended_singles", "为你推荐的单曲")) }
                 IconButton(onClick = { if (!loading) state.refresh++ }, modifier = Modifier.size(44.dp)) {
-                    Image(MiuixIcons.Regular.Refresh, tr("refresh", "刷新"), Modifier.size(22.dp),
+                    Image(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新"), Modifier.size(22.dp),
                         colorFilter = ColorFilter.tint(refreshTint.copy(alpha = if (loading) .45f else 1f)))
                 }
             }
@@ -477,7 +479,7 @@ private fun ListeningReportCapsuleButton(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Image(
-            imageVector = MiuixIcons.Regular.Notes,
+            imageVector = MiuixIcons.Symbol.Notes.toImageVector(),
             contentDescription = null,
             modifier = Modifier.size(15.dp),
             colorFilter = ColorFilter.tint(pillFg),
@@ -509,7 +511,7 @@ private fun CloudHomeHeader(
         ) {
             Text(title, Modifier.weight(1f), color = Color(palette.text), fontSize = 19.sp, fontWeight = FontWeight.Bold)
             trailing?.invoke()
-            if (arrow) Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(accentOverride ?: Color(palette.accentDeep)))
+            if (arrow) Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(accentOverride ?: Color(palette.accentDeep)))
         }
         return
     }
@@ -526,7 +528,7 @@ private fun CloudHomeHeader(
                 modifier = Modifier.size(30.dp).clip(CircleShape).background(scheme.secondaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(accentOverride ?: scheme.onSecondaryContainer))
+                Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(accentOverride ?: scheme.onSecondaryContainer))
             }
         }
         return
@@ -538,7 +540,7 @@ private fun CloudHomeHeader(
     ) {
         Text(title, Modifier.weight(1f), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
         trailing?.invoke()
-        if (arrow) Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(accentOverride ?: MiuixTheme.colorScheme.primary))
+        if (arrow) Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(accentOverride ?: MiuixTheme.colorScheme.primary))
     }
 }
 
@@ -554,7 +556,7 @@ internal fun CloudRecommendedPage(model: AuraViewModel, padding: PaddingValues) 
                     Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     if (item.subtitle.isNotBlank()) Text(item.subtitle, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
                 }
-                Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
+                Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
             }
         }
     }
@@ -1160,7 +1162,7 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
         if (tag != null) {
             val tagShape = RoundedCornerShape(999.dp)
             val tagBgModifier = if (LocalAdvancedMaterialEnabled.current) {
-                Modifier.drawPlainBackdrop(
+                Modifier.drawAppGlassPlainBackdrop(
                     backdrop = tagBackdrop,
                     shape = { tagShape },
                     effects = {

@@ -50,7 +50,6 @@ import btm.m.auraplayer.audio.EffectsStore
 import btm.m.auraplayer.audio.usb.UsbExclusiveStatus
 import btm.m.auraplayer.ui.navigation.NavigationStyle
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
@@ -58,7 +57,7 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 
@@ -205,7 +204,7 @@ internal fun IosUsbVolumeHud(
         val pillHeightPx = with(density) { pillHeight.toPx().coerceAtLeast(1f) }
 
         val backdropModifier = if (useEffects) {
-            Modifier.drawBackdrop(
+            Modifier.drawAppGlassBackdrop(
                 backdrop = backdrop,
                 shape = { CircleShape },
                 effects = {

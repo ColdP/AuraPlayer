@@ -49,8 +49,9 @@ import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixLayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop as miuixLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal const val ArtistTopSongMinCardWidthDp = 220
@@ -422,7 +423,7 @@ internal fun AlbumInfoBackground(collection: MusicCollection, modifier: Modifier
             OklabThemeEngine.generatePlayerAmbient(seed, isDark = true, paletteIndex = colorStyle.palette).surface
         }
     } else {
-        Color(palette.a2.tone(14))
+        Color(palette.secondary.tone(14))
     }
     if (!LocalAdvancedMaterialEnabled.current) {
         Box(modifier.background(base))
@@ -1069,7 +1070,7 @@ private fun CatalogInfoArtworkCard(
         if (showDownloadButton) {
             Box(Modifier.align(Alignment.BottomEnd).padding(14.dp)) {
                 GlassToolbarIconButton(
-                    icon = MiuixIcons.Regular.Download,
+                    icon = MiuixIcons.Symbol.Download.toImageVector(),
                     description = downloadDescription,
                     backdrop = coverBackdrop,
                     collapsedFraction = 1f,
@@ -1370,7 +1371,7 @@ private fun dateText(value: Long) = java.text.DateFormat.getDateInstance(java.te
 private fun CatalogSectionLink(title: String, margin: Dp, foreground: Color, onClick: () -> Unit) {
     Row(Modifier.padding(horizontal = margin, vertical = 16.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = foreground, fontWeight = FontWeight.SemiBold, style = MiuixTheme.textStyles.title3)
-        Image(MiuixIcons.Regular.ChevronForward, title, Modifier.padding(start = 4.dp).size(18.dp),
+        Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), title, Modifier.padding(start = 4.dp).size(18.dp),
             colorFilter = ColorFilter.tint(foreground.copy(alpha = .66f)))
     }
 }

@@ -64,7 +64,6 @@ import btm.m.auraplayer.data.NeteaseChartItem
 import btm.m.auraplayer.data.NeteaseChartSource
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.delay
@@ -73,7 +72,8 @@ import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -489,7 +489,7 @@ private fun CloudChartFeaturedCard(
                 }
                 val playShape = SmoothRoundedCornerShape(10.dp)
                 val playBg = if (LocalAdvancedMaterialEnabled.current) {
-                    Modifier.drawPlainBackdrop(
+                    Modifier.drawAppGlassPlainBackdrop(
                         backdrop = thumbBackdrop,
                         shape = { playShape },
                         effects = {
@@ -590,7 +590,7 @@ private fun CloudChartFeaturedCard(
                 }
             }
             Image(
-                imageVector = MiuixIcons.Regular.ChevronForward,
+                imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 colorFilter = ColorFilter.tint(summaryColor.copy(alpha = 0.65f)),
@@ -684,7 +684,7 @@ private fun CloudChartGridCard(
             if (frequency.isNotBlank()) {
                 val pillShape = RoundedCornerShape(999.dp)
                 val pillBg = if (LocalAdvancedMaterialEnabled.current) {
-                    Modifier.drawPlainBackdrop(
+                    Modifier.drawAppGlassPlainBackdrop(
                         backdrop = tagBackdrop,
                         shape = { pillShape },
                         effects = {
@@ -715,7 +715,7 @@ private fun CloudChartGridCard(
             }
             val playShape = SmoothRoundedCornerShape(12.dp)
             val playBg = if (LocalAdvancedMaterialEnabled.current) {
-                Modifier.drawPlainBackdrop(
+                Modifier.drawAppGlassPlainBackdrop(
                     backdrop = tagBackdrop,
                     shape = { playShape },
                     effects = {

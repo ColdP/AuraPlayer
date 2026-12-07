@@ -87,7 +87,7 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.materialkolor.palettes.CorePalette
+import com.materialkolor.palettes.CorePalettes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -98,8 +98,11 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.ToolbarPosition
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.extended.*
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Remove1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import kotlin.math.abs
@@ -365,7 +368,7 @@ internal fun LyricShareRoute(model: AuraViewModel, onBack: () -> Unit, isActive:
         onBack = { if (generated) generated = false else onBack() },
         actions = {
             if (generated) {
-                GlassToolbarIconButton(MiuixIcons.Regular.Remove, tr("export", "导出")) {
+                GlassToolbarIconButton(MiuixIcons.Symbol.Remove1.toImageVector(), tr("export", "导出")) {
                     if (busy || posterLayer.size.width <= 0 || posterLayer.size.height <= 0) return@GlassToolbarIconButton
                     scope.launch {
                         busy = true
@@ -418,7 +421,7 @@ internal fun LyricShareRoute(model: AuraViewModel, onBack: () -> Unit, isActive:
                             },
                         ) {
                             Image(
-                                MiuixIcons.Regular.Copy,
+                                MiuixIcons.Symbol.Copy.toImageVector(),
                                 tr("copy_lyrics", "复制歌词"),
                                 Modifier.size(24.dp),
                                 colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onPrimary),
@@ -431,7 +434,7 @@ internal fun LyricShareRoute(model: AuraViewModel, onBack: () -> Unit, isActive:
                             onClick = { generated = true },
                         ) {
                             Image(
-                                MiuixIcons.Basic.Check,
+                                MiuixIcons.Symbol.Ok.toImageVector(),
                                 tr("generate_share_image", "生成分享图片"),
                                 Modifier.size(24.dp),
                                 colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onPrimary),
@@ -983,7 +986,7 @@ private fun SelectLyricsStep(
                             if (coverBitmap != null) {
                                 Image(coverBitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             } else {
-                                Image(MiuixIcons.Regular.Music, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
+                                Image(MiuixIcons.Symbol.Music1.toImageVector(), null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
                             }
                         }
                         Spacer(Modifier.width(12.dp))
@@ -1148,7 +1151,7 @@ private fun SelectLyricsStep(
                                     ) {
                                         if (checked) {
                                             Image(
-                                                MiuixIcons.Basic.Check,
+                                                MiuixIcons.Symbol.Ok.toImageVector(),
                                                 null,
                                                 Modifier.size((14 * checkScale).dp),
                                                 colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onPrimary),
@@ -1170,7 +1173,7 @@ private fun SharePosterStep(
     title: String,
     artist: String,
     coverBitmap: ImageBitmap?,
-    coverPalette: CorePalette,
+    coverPalette: CorePalettes,
     lines: List<LyricLine>,
     templates: List<LyricShareTemplate>,
     activeTemplate: LyricShareTemplate,

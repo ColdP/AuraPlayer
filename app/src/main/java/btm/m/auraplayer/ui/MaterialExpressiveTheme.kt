@@ -134,9 +134,10 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Search
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.TextStyles
@@ -548,6 +549,7 @@ internal fun ProvideAuraAppTheme(
     val colorTransitionMs = if (previewColor != null) THEME_COLOR_PREVIEW_MS else THEME_COLOR_TRANSITION_MS
     CompositionLocalProvider(
         LocalAdvancedMaterialEnabled provides !settings.disableAdvancedMaterial,
+        LocalAppGlassMaterial provides settings.appGlassMaterial,
         LocalAdaptIrregularCovers provides settings.adaptIrregularCovers,
         LocalAuraColorStyle provides colorStyle,
     ) {
@@ -805,7 +807,7 @@ internal fun MaterialExpressivePreferenceRow(
     trailing: (@Composable () -> Unit)? = {
         val scheme = rememberActiveExpressiveScheme()
         Image(
-            imageVector = MiuixIcons.Basic.ArrowRight,
+            imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
             contentDescription = null,
             modifier = Modifier.size(18.dp),
             colorFilter = ColorFilter.tint(scheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .38f)),
@@ -1564,13 +1566,13 @@ internal fun MaterialExpressiveSearchButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            icon ?: MiuixIcons.Regular.Search,
+            icon ?: MiuixIcons.Symbol.Search.toImageVector(),
             if (closeProgress < .5f) tr("category_search_open", "搜索音乐") else null,
             Modifier.size(23.dp).graphicsLayer { alpha = 1f - closeProgress },
             tint = contentColor,
         )
         Icon(
-            MiuixIcons.Regular.Close,
+            MiuixIcons.Symbol.Close1.toImageVector(),
             if (closeProgress >= .5f) tr("category_search_close", "关闭搜索") else null,
             Modifier.size(23.dp).graphicsLayer { alpha = closeProgress },
             tint = contentColor,

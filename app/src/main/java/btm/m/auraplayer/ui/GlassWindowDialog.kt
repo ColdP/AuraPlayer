@@ -74,6 +74,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.layout.DialogDefaults
 import top.yukonga.miuix.kmp.theme.LocalDismissState
+import top.yukonga.miuix.kmp.glass.GlassDialogDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.DialogLayout
 
@@ -259,7 +260,14 @@ fun WindowDialog(
             }
             .pointerInput(Unit) { detectTapGestures { /* Consume taps inside the dialog. */ } }
             .then(
-                if (materialUi && expressiveScheme != null) {
+                if (usesHyperGlass()) {
+                    Modifier.hyperGlassSurface(
+                        activeBackdrop, dialogShape,
+                        material = GlassDialogDefaults.material(),
+                        stroke = GlassDialogDefaults.stroke(),
+                        fill = GlassDialogDefaults.containerColor(),
+                    )
+                } else if (materialUi && expressiveScheme != null) {
                     Modifier
                         .shadow(16.dp, dialogShape, clip = false)
                         .clip(dialogShape)
