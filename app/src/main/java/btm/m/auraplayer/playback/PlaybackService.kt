@@ -317,6 +317,20 @@ class PlaybackService : MediaSessionService() {
         app.floatingLyricsController.notifyPlaybackChanged()
         app.hyperIslandLyricsController.notifyPlaybackChanged()
         WidgetUpdateCoordinator.requestUpdate(this)
+        serviceScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(15_000L)
+                val p = playerInstance ?: continue
+                val playing = p.isPlaying || (transportInstance?.isPlayRequested == true && p.playbackState == androidx.media3.common.Player.STATE_BUFFERING)
+                if (playing &&
+                    app.desktopWidget.current.showProgress &&
+                    app.desktopWidget.current.periodicProgressRefresh &&
+                    WidgetUpdateCoordinator.hasActiveWidgets(this@PlaybackService)
+                ) {
+                    WidgetUpdateCoordinator.requestUpdate(this@PlaybackService)
+                }
+            }
+        }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
@@ -447,7 +461,7 @@ class PlaybackService : MediaSessionService() {
     internal fun currentWidgetSnapshot(): WidgetPlaybackSnapshot? {
         val player = playerInstance ?: return null
         val playRequested = transportInstance?.isPlayRequested ?: player.playWhenReady
-        return WidgetPlaybackState.fromLivePlayer(player, playRequested)
+        return WidgetPlaybackState.fromLivePlayer(this, player, playRequested)
     }
 
     internal fun currentCutoutRingPlayback(): btm.m.auraplayer.ui.CutoutRingPlaybackSnapshot? {
@@ -571,6 +585,30 @@ class PlaybackService : MediaSessionService() {
                     player.prepare()
                     transport.play()
                 }
+            }
+            WidgetActionReceiver.ACTION_TOGGLE_FAVORITE -> {
+                val item = player.currentMediaItem
+                if (item != null) {
+                    val app = application as? AuraApplication
+                    app?.history?.toggle(mediaItemToSong(item))
+                }
+            }
+            WidgetActionReceiver.ACTION_CYCLE_PLAYBACK_MODE -> {
+                when {
+                    player.shuffleModeEnabled -> {
+                        player.shuffleModeEnabled = false
+                        player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+                    }
+                    player.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE -> {
+                        player.shuffleModeEnabled = true
+                        player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+                    }
+                    else -> {
+                        player.shuffleModeEnabled = false
+                        player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                    }
+                }
+                saveState(player)
             }
         }
         WidgetUpdateCoordinator.requestUpdate(this)

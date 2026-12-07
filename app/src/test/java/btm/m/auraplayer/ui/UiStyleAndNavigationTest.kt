@@ -2,6 +2,7 @@ package btm.m.auraplayer.ui
 
 import btm.m.auraplayer.data.Appearance
 import btm.m.auraplayer.data.AuraSettings
+import btm.m.auraplayer.data.BottomNavigationTab
 import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
 import btm.m.auraplayer.ui.navigation.NavigationStyle
 import dev.pascal.oneuikit.MonetTones
@@ -35,6 +36,23 @@ class UiStyleAndNavigationTest {
         assertEquals(NavigationStyle.ONE, NavigationStyle.fromPreference("one"))
         assertEquals("one", NavigationStyle.ONE.preferenceValue)
         assertFalse(NavigationStyle.ONE in NavigationMaterialSettings.styles)
+    }
+
+    @Test
+    fun bottomNavigationUsesConfiguredTabsInDisplayOrder() {
+        val defaults = Appearance()
+        assertEquals(BottomNavigationTab.entries.toList(), defaults.visibleBottomNavigationTabs())
+
+        val configured = defaults.copy(bottomNavigationTabs = setOf(BottomNavigationTab.LOCAL, BottomNavigationTab.CLOUD))
+        assertEquals(listOf(BottomNavigationTab.CLOUD, BottomNavigationTab.LOCAL), configured.visibleBottomNavigationTabs())
+        assertEquals(listOf(BottomNavigationTab.LOCAL), configured.copy(cloudDisabled = true).visibleBottomNavigationTabs())
+    }
+
+    @Test
+    fun cloudOnlyNavigationFallsBackToHomeInLocalMode() {
+        val configured = Appearance(bottomNavigationTabs = setOf(BottomNavigationTab.CLOUD))
+        assertEquals(listOf(BottomNavigationTab.CLOUD), configured.visibleBottomNavigationTabs())
+        assertEquals(listOf(BottomNavigationTab.HOME), configured.copy(cloudDisabled = true).visibleBottomNavigationTabs())
     }
 
     @Test

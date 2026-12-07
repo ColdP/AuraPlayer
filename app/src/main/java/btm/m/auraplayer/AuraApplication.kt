@@ -22,6 +22,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var auraMix: btm.m.auraplayer.auramix.AuraMixSettings; private set
     lateinit var settings: AuraSettings; private set
     lateinit var cutoutRing: CutoutRingSettings; private set
+    lateinit var desktopWidget: DesktopWidgetSettings; private set
     lateinit var cutoutRingController: btm.m.auraplayer.ui.CutoutRingOverlayController; private set
     lateinit var lyricsRepository: btm.m.auraplayer.lyrics.LyricsRepository; private set
     lateinit var floatingLyrics: FloatingLyricsSettings; private set
@@ -79,6 +80,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         qq = QqMusicApi({ qqEndpoint }, { qqUin }, { qqCookie }, metadataCache = sharedMetadataCache)
         I18n.initialize(this, settings.value.language)
         cutoutRing = CutoutRingSettings(this)
+        desktopWidget = DesktopWidgetSettings(this)
         cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
         lyricsRepository = btm.m.auraplayer.lyrics.LyricsRepository(
             context = this,

@@ -880,21 +880,27 @@ internal fun searchCategoryLabel(category: SearchCategory): String = when (categ
 
 @Composable
 internal fun SearchFilters(model: AuraViewModel) {
+    val settings = model.settings.value
+    val searchConfig = settings.search
+    val allowedScopes = searchConfig.effectiveSources(settings.cloudDisabled)
+    val showScopeTabs = model.cloudEnabled && allowedScopes.size > 1
+    val showCategoryTabs = searchConfig.showCategoryTabs
+    if (!showScopeTabs && !showCategoryTabs) return
     val types = when {
         !model.searchCloud -> SearchCategory.entries.take(4)
-        model.settings.value.cloudSearchSource == "qq" -> QQ_SEARCH_CATEGORIES
+        settings.cloudSearchSource == "qq" -> QQ_SEARCH_CATEGORIES
         else -> SearchCategory.entries
     }
-    val navigationStyle = model.settings.value.navigation
+    val navigationStyle = settings.navigation
     val material = rememberModuleNavigationMaterial(navigationStyle)
     Column {
-        if (model.cloudEnabled) SoftGlassHeaderTabs(
+        if (showScopeTabs) SoftGlassHeaderTabs(
             listOf(tr("local", "本地"), tr("cloud", "云端")),
             if (model.searchCloud) 1 else 0,
             navigationStyle = navigationStyle,
             material = material,
         ) { model.changeSearchScope(it == 1) }
-        SoftGlassHeaderTabs(
+        if (showCategoryTabs) SoftGlassHeaderTabs(
             types.map { searchCategoryLabel(it) },
             types.indexOf(model.searchCategory).coerceAtLeast(0),
             widthScale = 1f,

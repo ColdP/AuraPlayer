@@ -59,6 +59,7 @@ internal fun NavigationAppSearchField(
     drawSurface: Boolean = true,
     requestFocus: Boolean = false,
     enabled: Boolean = true,
+    onSubmit: () -> Unit = {},
 ) {
     val backdrop = LocalToolbarBackdrop.current
     val uiStyle = LocalAppUiStyle.current
@@ -153,6 +154,7 @@ internal fun NavigationAppSearchField(
                 keyboardActions = KeyboardActions(onSearch = {
                     focusManager.clearFocus()
                     keyboard?.hide()
+                    onSubmit()
                 }),
                 decorationBox = { input ->
                     Box(contentAlignment = Alignment.CenterStart) {

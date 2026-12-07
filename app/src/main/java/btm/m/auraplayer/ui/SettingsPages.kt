@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.data.BottomNavigationTab
 import btm.m.auraplayer.data.CloudAccount
 import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.LibraryFilter
@@ -89,6 +90,22 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
         }
         item {
             Group(tr("features", "功能")) {
+                val tabs = BottomNavigationTab.entries
+                val tabLabels = tabs.map { bottomNavigationTabLabel(it) }
+                val selectedTabs = tabs.filter { it in value.bottomNavigationTabs }
+                GlassMultiSelectDropdownPreference(
+                    title = tr("bottom_navigation_content", "底部导航栏内容"),
+                    items = tabLabels,
+                    selectedIndices = selectedTabs.mapTo(mutableSetOf()) { it.ordinal },
+                    summaryText = selectedTabs.joinToString(" / ") { tabLabels[it.ordinal] },
+                    backdrop = LocalToolbarBackdrop.current,
+                    requireSelection = true,
+                ) { index ->
+                    val tab = tabs[index]
+                    val current = model.settings.value.bottomNavigationTabs
+                    val next = if (tab in current) current - tab else current + tab
+                    if (next.isNotEmpty()) model.updateSettings { it.copy(bottomNavigationTabs = next) }
+                }
                 SwitchPreference(tr("disable_cloud", "关闭所有云端功能"),
                     tr("disable_cloud_summary", "开启后隐藏并关闭网易云音乐、QQ音乐等所有云端功能，成为纯本地播放器"),
                     checked = value.cloudDisabled, onCheckedChange = { checked -> model.updateSettings { it.copy(cloudDisabled = checked) } })
@@ -96,6 +113,10 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                     Preference(tr("cloud", "云端")) { open("cloud_settings") }
                 }
                 Preference(tr("local", "本地")) { open("local_settings") }
+                Preference(
+                    title = tr("category_search_title", "搜索"),
+                    summary = formatSearchSourcesSummary(value.search.sources, value.cloudDisabled),
+                ) { open("search_settings") }
                 Preference(
                     title = tr("home_sidebar", "首页侧边栏"),
                     summary = if (value.homeSidebar.enabled) {
@@ -105,6 +126,11 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                     },
                 ) { open("home_sidebar_settings") }
                 Preference(tr("artist_and_album", "艺术家与专辑")) { open("artist_album_settings") }
+                val widgetState by model.app.desktopWidget.state.collectAsState()
+                Preference(
+                    title = tr("desktop_widgets", "桌面小组件"),
+                    summary = formatDesktopWidgetEntrySummary(widgetState),
+                ) { open("desktop_widget_settings") }
                 GlassDropdownPreference(tr("select_language", "选择语言"), listOf(tr("chinese", "简体中文"), tr("english", "English")),
                     if (value.language == "en") 1 else 0, backdrop = LocalToolbarBackdrop.current) { index ->
                     model.updateSettings { it.copy(language = if (index == 0) "zh" else "en") }; I18n.language = model.settings.value.language

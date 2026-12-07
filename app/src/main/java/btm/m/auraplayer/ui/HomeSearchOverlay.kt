@@ -107,6 +107,15 @@ internal fun HomeSearchOverlay(
     onQueryChange: (String) -> Unit,
     results: List<HomeSearchResult>,
     searching: Boolean,
+    showScopeTabs: Boolean = true,
+    showCategoryTabs: Boolean = true,
+    autoFocus: Boolean = true,
+    emptyHint: String? = null,
+    searchHistory: List<String> = emptyList(),
+    onSubmitQuery: () -> Unit = {},
+    onSelectHistory: (String) -> Unit = {},
+    onRemoveHistory: (String) -> Unit = {},
+    onClearHistory: () -> Unit = {},
     filterContent: (@Composable () -> Unit)? = null,
     enabled: Boolean,
     onDismiss: () -> Unit,
@@ -146,7 +155,12 @@ internal fun HomeSearchOverlay(
         val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val fieldTop = topInset + 64.dp
-        val filtersHeight = if (filterContent != null) 116.dp else 0.dp
+        val filterRows = (if (showScopeTabs) 1 else 0) + (if (showCategoryTabs) 1 else 0)
+        val filtersHeight = when {
+            filterContent == null || filterRows == 0 -> 0.dp
+            filterRows == 1 -> 58.dp
+            else -> 116.dp
+        }
         val resultsTop = fieldTop + 76.dp + filtersHeight
         val resultsFadeEnd = resultsTop - 4.dp
         val fieldWidth = minOf(maxWidth - 32.dp, 560.dp)
@@ -215,16 +229,30 @@ internal fun HomeSearchOverlay(
                             }
                         }
                     } else if (snapshot.query.isBlank() || (!snapshot.searching && snapshot.results.isEmpty())) {
-                        item("message") {
-                            SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
-                                Text(
-                                    when {
-                                        snapshot.query.isBlank() -> tr("category_search_start", "搜索本地与网易云歌曲、歌手或专辑")
-                                        else -> tr("category_search_no_results", "没有找到匹配的音乐")
-                                    }, modifier = Modifier.padding(20.dp),
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                )
+                        if (snapshot.query.isBlank() && searchHistory.isNotEmpty()) {
+                            item("history") {
+                                SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
+                                    SearchHistorySection(
+                                        history = searchHistory,
+                                        enabled = interactionEnabled && expanded && contentAlpha > .98f,
+                                        onSelect = onSelectHistory,
+                                        onRemove = onRemoveHistory,
+                                        onClear = onClearHistory,
+                                    )
+                                }
+                            }
+                        } else {
+                            item("message") {
+                                SearchGlassCard(base, navigationStyle, material, dark, colorStyle) {
+                                    Text(
+                                        when {
+                                            snapshot.query.isBlank() -> emptyHint ?: tr("category_search_start", "搜索本地与网易云歌曲、歌手或专辑")
+                                            else -> tr("category_search_no_results", "没有找到匹配的音乐")
+                                        }, modifier = Modifier.padding(20.dp),
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    )
+                                }
                             }
                         }
                     } else if (!snapshot.searching) items(snapshot.results, key = { it.key }) { result ->
@@ -288,9 +316,11 @@ internal fun HomeSearchOverlay(
                 .searchGlass(foregroundBackdrop, RoundedCornerShape(50), surface, navigationStyle, material, dark, colorStyle),
             hint = tr("category_search_placeholder", "搜索歌曲、艺术家或专辑"),
             floating = false, drawSurface = false,
-            requestFocus = interactionEnabled && expanded && progress > .96f, enabled = interactionEnabled && expanded && progress > .96f,
+            requestFocus = autoFocus && interactionEnabled && expanded && progress > .96f,
+            enabled = interactionEnabled && expanded && progress > .96f,
+            onSubmit = onSubmitQuery,
         )
-        if (filterContent != null) Box(Modifier.offset(y = fieldTop + 64.dp).fillMaxWidth().searchContentMotion(contentAlpha)) {
+        if (filterContent != null && filterRows > 0) Box(Modifier.offset(y = fieldTop + 64.dp).fillMaxWidth().searchContentMotion(contentAlpha)) {
             CompositionLocalProvider(LocalToolbarBackdrop provides foregroundBackdrop) { filterContent() }
         }
         // One fixed circle moves between the two anchors; it never stretches or fuses.
@@ -309,6 +339,76 @@ internal fun HomeSearchOverlay(
             ),
             enabled = interactionEnabled && expanded, onClick = onDismiss,
         )
+    }
+}
+
+@Composable
+private fun SearchHistorySection(
+    history: List<String>,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                tr("search_history_title", "搜索历史"),
+                modifier = Modifier.weight(1f),
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+            )
+            Text(
+                tr("clear", "清空"),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = enabled, onClick = onClear)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.primary.copy(alpha = if (enabled) 1f else .38f),
+            )
+        }
+        history.forEach { term ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = enabled) { onSelect(term) }
+                    .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    MiuixIcons.Symbol.Search.toImageVector(),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = colors.onSurfaceVariantSummary.copy(alpha = if (enabled) .8f else .38f),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    term,
+                    modifier = Modifier.weight(1f),
+                    style = MiuixTheme.textStyles.body2,
+                    color = colors.onSurface.copy(alpha = if (enabled) 1f else .38f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                top.yukonga.miuix.kmp.basic.IconButton(
+                    onClick = { onRemove(term) },
+                    enabled = enabled,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        MiuixIcons.Symbol.Close1.toImageVector(),
+                        contentDescription = tr("remove", "移除"),
+                        modifier = Modifier.size(16.dp),
+                        tint = colors.onSurfaceVariantSummary.copy(alpha = if (enabled) .75f else .38f),
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -23,6 +23,73 @@ internal val HOME_SIDEBAR_CORNER_DP_RANGE = 0..48
 internal val HOME_SIDEBAR_BLUR_OFFSET_RANGE = -64..72
 internal val HOME_SIDEBAR_TOP_SONG_LIMITS = listOf(3, 6, 10)
 internal val HOME_SIDEBAR_TOP_ALBUM_LIMITS = listOf(2, 4, 6)
+internal val SEARCH_DEBOUNCE_MS_RANGE = 100..800
+internal val SEARCH_HISTORY_LIMITS = listOf(5, 10, 15, 20)
+
+enum class SearchContentScope(val key: String) {
+    LOCAL("local"),
+    CLOUD("cloud");
+
+    companion object {
+        val ALL_SET: Set<SearchContentScope> = entries.toSet()
+        fun fromKey(raw: String?): SearchContentScope? = entries.firstOrNull { it.key == raw }
+    }
+}
+
+enum class LocalSearchField(val key: String) {
+    TITLE("title"),
+    ARTIST("artist"),
+    ALBUM("album"),
+    FILENAME("filename");
+
+    companion object {
+        val DEFAULT_SET: Set<LocalSearchField> = setOf(TITLE, ARTIST, ALBUM)
+        fun fromKey(raw: String?): LocalSearchField? = entries.firstOrNull { it.key == raw }
+    }
+}
+
+data class SearchSettingsConfig(
+    val sources: Set<SearchContentScope> = SearchContentScope.ALL_SET,
+    val defaultScope: SearchContentScope = SearchContentScope.LOCAL,
+    val showCategoryTabs: Boolean = true,
+    val defaultCategory: SearchCategory = SearchCategory.ALL,
+    val localFields: Set<LocalSearchField> = LocalSearchField.DEFAULT_SET,
+    val multiKeyword: Boolean = true,
+    val ignoreCase: Boolean = true,
+    val prioritizeTitleMatch: Boolean = true,
+    val autoFocusKeyboard: Boolean = true,
+    val rememberQuery: Boolean = true,
+    val rememberFilters: Boolean = false,
+    val historyEnabled: Boolean = true,
+    val historyLimit: Int = 10,
+    val debounceMs: Int = 300,
+    val closeOnPlay: Boolean = false,
+    val showResultMore: Boolean = true,
+) {
+    fun effectiveSources(cloudDisabled: Boolean): Set<SearchContentScope> =
+        if (cloudDisabled) setOf(SearchContentScope.LOCAL)
+        else sources.ifEmpty { setOf(SearchContentScope.LOCAL) }
+
+    fun effectiveDefaultScope(cloudDisabled: Boolean): SearchContentScope {
+        val allowed = effectiveSources(cloudDisabled)
+        return if (defaultScope in allowed) defaultScope else allowed.first()
+    }
+
+    fun normalized(): SearchSettingsConfig {
+        val safeSources = sources.ifEmpty { setOf(SearchContentScope.LOCAL) }
+        val safeDefault = if (defaultScope in safeSources) defaultScope else safeSources.first()
+        val safeFields = localFields.ifEmpty { setOf(LocalSearchField.TITLE) }
+        val safeDebounce = ((debounceMs.coerceIn(SEARCH_DEBOUNCE_MS_RANGE) + 25) / 50) * 50
+        val safeHistoryLimit = if (historyLimit in SEARCH_HISTORY_LIMITS) historyLimit else 10
+        return copy(
+            sources = safeSources,
+            defaultScope = safeDefault,
+            localFields = safeFields,
+            historyLimit = safeHistoryLimit,
+            debounceMs = safeDebounce.coerceIn(SEARCH_DEBOUNCE_MS_RANGE),
+        )
+    }
+}
 
 enum class SidebarSwipeGesture(val key: String) {
     DISABLED("disabled"),
@@ -221,6 +288,16 @@ enum class AppGlassMaterial(val preferenceValue: String) {
     }
 }
 
+enum class BottomNavigationTab(val key: String) {
+    HOME("home"),
+    CLOUD("cloud"),
+    LOCAL("local");
+
+    companion object {
+        val defaults = entries.toSet()
+    }
+}
+
 data class Appearance(
     val navigation: String = "hyper_os_floating",
     val appGlassMaterial: AppGlassMaterial = AppGlassMaterial.GLASS,
@@ -273,10 +350,16 @@ data class Appearance(
     val neteaseHomeLayout: HomeSectionLayoutConfig = HomeSectionLayoutConfig().normalized(HomeSectionTarget.NETEASE),
     val qqHomeLayout: HomeSectionLayoutConfig = HomeSectionLayoutConfig().normalized(HomeSectionTarget.QQ),
     val homeSidebar: HomeSidebarConfig = HomeSidebarConfig(),
+    val search: SearchSettingsConfig = SearchSettingsConfig(),
+    val bottomNavigationTabs: Set<BottomNavigationTab> = BottomNavigationTab.defaults,
 ) {
     val monet: Boolean get() = colorExtractionMode == ColorExtractionMode.MONET
     val isOklabColor: Boolean get() = colorExtractionMode == ColorExtractionMode.OKLAB
     val dynamicColorEnabled: Boolean get() = colorExtractionMode != ColorExtractionMode.OFF
+
+    fun visibleBottomNavigationTabs(): List<BottomNavigationTab> = BottomNavigationTab.entries.filter { tab ->
+        tab in bottomNavigationTabs && !(cloudDisabled && tab == BottomNavigationTab.CLOUD)
+    }.ifEmpty { listOf(BottomNavigationTab.HOME) }
 
     fun bannerStyleConfig(style: LocalBannerStyle): LocalBannerStyleConfig =
         (localBannerStyleConfigs[style] ?: defaultLocalBannerStyleConfig(style)).normalized()
@@ -371,6 +454,7 @@ class AuraSettings(context: Context) {
             raw = prefs.getString("localBannerStyleConfigs", null),
             legacyGlassTemplate = if (hasLegacyGlassOverrides) legacyGlassTemplate else null,
         )
+        val navigationTabKeys = prefs.getStringSet("bottomNavigationTabs", null).orEmpty()
         return Appearance(
             navigation = prefs.getString("navigation", "hyper_os_floating")!!,
             appGlassMaterial = AppGlassMaterial.fromPreference(prefs.getString("navigationGlassMaterial", null)),
@@ -429,12 +513,16 @@ class AuraSettings(context: Context) {
             neteaseHomeLayout = decodeHomeSectionLayout(prefs.getString("neteaseHomeLayout", null), HomeSectionTarget.NETEASE),
             qqHomeLayout = decodeHomeSectionLayout(prefs.getString("qqHomeLayout", null), HomeSectionTarget.QQ),
             homeSidebar = decodeHomeSidebarConfig(prefs.getString("homeSidebarConfig", null)),
+            search = decodeSearchSettingsConfig(prefs.getString("searchSettingsConfig", null)),
+            bottomNavigationTabs = BottomNavigationTab.entries.filter { it.key in navigationTabKeys }.toSet()
+                .ifEmpty { BottomNavigationTab.defaults },
         )
     }
     fun update(transform: (Appearance) -> Appearance) {
         val v = transform(value).let {
             it.copy(uiStyle = normalizeUiStyle(it.uiStyle), cloudSearchSource = normalizeCloudSearchSource(it.cloudSearchSource),
                 navigationOffsetDp = it.navigationOffsetDp.coerceIn(NAVIGATION_OFFSET_DP_RANGE),
+                bottomNavigationTabs = it.bottomNavigationTabs.ifEmpty { BottomNavigationTab.defaults },
                 minimumSeconds = it.minimumSeconds.coerceIn(SCAN_MINIMUM_SECONDS_RANGE),
                 localBannerGlassRefraction = it.localBannerGlassRefraction.coerceIn(0, 200),
                 localBannerGlassBlur = it.localBannerGlassBlur.coerceIn(0, 300),
@@ -450,11 +538,13 @@ class AuraSettings(context: Context) {
                 ),
                 neteaseHomeLayout = it.neteaseHomeLayout.normalized(HomeSectionTarget.NETEASE),
                 qqHomeLayout = it.qqHomeLayout.normalized(HomeSectionTarget.QQ),
-                homeSidebar = it.homeSidebar.normalized())
+                homeSidebar = it.homeSidebar.normalized(),
+                search = it.search.normalized())
         }
         prefs.edit().putString("navigation", v.navigation).putString("labels", v.labels)
             .putString("navigationGlassMaterial", v.appGlassMaterial.preferenceValue)
             .putInt("navigationOffsetDp", v.navigationOffsetDp)
+            .putStringSet("bottomNavigationTabs", v.bottomNavigationTabs.mapTo(mutableSetOf()) { it.key })
             .putBoolean("predictive", v.predictive).putFloat("backMaximum", v.maxBackProgress)
             .putString("theme", v.theme).putString("uiStyle", v.uiStyle)
             .putString("colorExtractionMode", v.colorExtractionMode.prefValue)
@@ -494,6 +584,7 @@ class AuraSettings(context: Context) {
             .putString("neteaseHomeLayout", encodeHomeSectionLayout(v.neteaseHomeLayout, HomeSectionTarget.NETEASE))
             .putString("qqHomeLayout", encodeHomeSectionLayout(v.qqHomeLayout, HomeSectionTarget.QQ))
             .putString("homeSidebarConfig", encodeHomeSidebarConfig(v.homeSidebar))
+            .putString("searchSettingsConfig", encodeSearchSettingsConfig(v.search))
             .apply()
         value = v
         btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
@@ -673,6 +764,75 @@ class AuraSettings(context: Context) {
                 put("fullScreenBlurOffset", n.fullScreenBlurOffset)
             }.toString()
         }
+
+        internal fun decodeSearchSettingsConfig(raw: String?): SearchSettingsConfig {
+            val json = raw?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?: return SearchSettingsConfig()
+            val sourcesArray = json.optJSONArray("sources")
+            val sources = if (sourcesArray != null) {
+                buildSet {
+                    for (i in 0 until sourcesArray.length()) {
+                        SearchContentScope.fromKey(sourcesArray.optString(i))?.let(::add)
+                    }
+                }.ifEmpty { SearchContentScope.ALL_SET }
+            } else {
+                SearchContentScope.ALL_SET
+            }
+            val fieldsArray = json.optJSONArray("localFields")
+            val localFields = if (fieldsArray != null) {
+                buildSet {
+                    for (i in 0 until fieldsArray.length()) {
+                        LocalSearchField.fromKey(fieldsArray.optString(i))?.let(::add)
+                    }
+                }.ifEmpty { LocalSearchField.DEFAULT_SET }
+            } else {
+                LocalSearchField.DEFAULT_SET
+            }
+            val defaultScope = SearchContentScope.fromKey(json.optString("defaultScope")) ?: SearchContentScope.LOCAL
+            val defaultCategory = SearchCategory.entries.firstOrNull {
+                it.name == json.optString("defaultCategory")
+            } ?: SearchCategory.ALL
+            return SearchSettingsConfig(
+                sources = sources,
+                defaultScope = defaultScope,
+                showCategoryTabs = json.optBoolean("showCategoryTabs", true),
+                defaultCategory = defaultCategory,
+                localFields = localFields,
+                multiKeyword = json.optBoolean("multiKeyword", true),
+                ignoreCase = json.optBoolean("ignoreCase", true),
+                prioritizeTitleMatch = json.optBoolean("prioritizeTitleMatch", true),
+                autoFocusKeyboard = json.optBoolean("autoFocusKeyboard", true),
+                rememberQuery = json.optBoolean("rememberQuery", true),
+                rememberFilters = json.optBoolean("rememberFilters", false),
+                historyEnabled = json.optBoolean("historyEnabled", true),
+                historyLimit = json.optInt("historyLimit", 10),
+                debounceMs = json.optInt("debounceMs", 300),
+                closeOnPlay = json.optBoolean("closeOnPlay", false),
+                showResultMore = json.optBoolean("showResultMore", true),
+            ).normalized()
+        }
+
+        internal fun encodeSearchSettingsConfig(config: SearchSettingsConfig): String {
+            val n = config.normalized()
+            return JSONObject().apply {
+                put("sources", JSONArray(n.sources.map { it.key }))
+                put("defaultScope", n.defaultScope.key)
+                put("showCategoryTabs", n.showCategoryTabs)
+                put("defaultCategory", n.defaultCategory.name)
+                put("localFields", JSONArray(n.localFields.map { it.key }))
+                put("multiKeyword", n.multiKeyword)
+                put("ignoreCase", n.ignoreCase)
+                put("prioritizeTitleMatch", n.prioritizeTitleMatch)
+                put("autoFocusKeyboard", n.autoFocusKeyboard)
+                put("rememberQuery", n.rememberQuery)
+                put("rememberFilters", n.rememberFilters)
+                put("historyEnabled", n.historyEnabled)
+                put("historyLimit", n.historyLimit)
+                put("debounceMs", n.debounceMs)
+                put("closeOnPlay", n.closeOnPlay)
+                put("showResultMore", n.showResultMore)
+            }.toString()
+        }
         fun normalizeCloudSearchSource(raw: String?, previousDisplaySource: String? = null): String = when (raw) {
             "qq" -> "qq"
             "netease" -> "netease"
@@ -724,6 +884,21 @@ class LibraryHistory(context: Context) {
         val data = JSONArray()
         playlists.forEach { data.put(JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songKeys))) }
         prefs.edit().putString("playlists", data.toString()).apply()
+        revision++
+    }
+    fun searchHistory(): List<String> = runCatching {
+        val array = JSONArray(prefs.getString("search_history", "[]"))
+        buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optString(i).trim()
+                if (item.isNotEmpty() && item !in this) add(item)
+            }
+        }
+    }.getOrDefault(emptyList())
+    fun saveSearchHistory(entries: List<String>) {
+        val data = JSONArray()
+        entries.forEach { data.put(it) }
+        prefs.edit().putString("search_history", data.toString()).apply()
         revision++
     }
 }

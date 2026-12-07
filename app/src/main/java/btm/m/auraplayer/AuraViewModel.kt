@@ -207,6 +207,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var searchCloud by mutableStateOf(false); private set
     var searchCategory by mutableStateOf(SearchCategory.ALL); private set
     var searchHits by mutableStateOf<List<MusicSearchHit>>(emptyList()); private set
+    var searchHistory by mutableStateOf<List<String>>(emptyList()); private set
     private val queries = MutableStateFlow(MusicSearchRequest())
     private var searchRevision = 0
     var cloudLikedIds by mutableStateOf<Set<Long>>(emptySet()); private set
@@ -634,9 +635,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        searchHistory = history.searchHistory().take(settings.value.search.historyLimit)
+        syncSearchStateToSettings(forceDefaults = true)
         viewModelScope.launch {
             @OptIn(FlowPreview::class)
-            queries.debounce(300).collectLatest { request ->
+            queries.debounce { settings.value.search.debounceMs.toLong() }.collectLatest { request ->
                 searchJob?.cancel()
                 searching = request.query.isNotBlank()
                 try {
@@ -713,6 +716,25 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (before.cloudSearchSource != after.cloudSearchSource && searchCloud) {
             if (after.cloudSearchSource == "qq" && searchCategory !in QQ_SEARCH_CATEGORIES) searchCategory = SearchCategory.ALL
             submitSearch()
+        }
+        if (before.search != after.search || before.cloudDisabled != after.cloudDisabled) {
+            if (searchHistory.size > after.search.historyLimit) {
+                val trimmed = searchHistory.take(after.search.historyLimit)
+                searchHistory = trimmed
+                history.saveSearchHistory(trimmed)
+            }
+            val defaultsChanged = before.search.defaultScope != after.search.defaultScope ||
+                before.search.defaultCategory != after.search.defaultCategory
+            val scopeOrCategoryChanged = syncSearchStateToSettings(
+                forceDefaults = defaultsChanged && !after.search.rememberFilters,
+            )
+            val localMatchChanged = !searchCloud && (
+                before.search.localFields != after.search.localFields ||
+                    before.search.multiKeyword != after.search.multiKeyword ||
+                    before.search.ignoreCase != after.search.ignoreCase ||
+                    before.search.prioritizeTitleMatch != after.search.prioritizeTitleMatch
+                )
+            if ((scopeOrCategoryChanged || localMatchChanged) && searchQuery.isNotBlank()) submitSearch()
         }
         if (before.whitelist != after.whitelist || before.blacklist != after.blacklist || before.filenameBlockRules != after.filenameBlockRules ||
             before.durationFilter != after.durationFilter || before.minimumSeconds != after.minimumSeconds) refreshLibrary(debounce = true)
@@ -1680,14 +1702,67 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         else app.api.searchCategory(query, category, offset)
     }
     private suspend fun localSearch(request: MusicSearchRequest): CloudPage<MusicSearchHit> = withContext(Dispatchers.Default) {
-        localMusicSearch(songs, request)
+        localMusicSearch(songs, request, settings.value.search)
     }
 
     fun search(query: String) { if (query != searchQuery) { searchQuery = query; submitSearch() } }
+    fun onSearchOpened() {
+        val cfg = settings.value.search
+        val queryCleared = !cfg.rememberQuery && searchQuery.isNotEmpty()
+        if (queryCleared) searchQuery = ""
+        val changed = syncSearchStateToSettings(forceDefaults = !cfg.rememberFilters)
+        if (queryCleared || (changed && searchQuery.isNotBlank())) submitSearch()
+    }
+    private fun syncSearchStateToSettings(forceDefaults: Boolean): Boolean {
+        val cfg = settings.value.search
+        val allowed = cfg.effectiveSources(settings.value.cloudDisabled)
+        val wantedCloud = when {
+            allowed.size == 1 -> SearchContentScope.CLOUD in allowed
+            forceDefaults -> cfg.effectiveDefaultScope(settings.value.cloudDisabled) == SearchContentScope.CLOUD
+            else -> searchCloud && cloudEnabled && SearchContentScope.CLOUD in allowed
+        }
+        var wantedCategory = if (forceDefaults) cfg.defaultCategory else searchCategory
+        if (wantedCloud && settings.value.cloudSearchSource == "qq" && wantedCategory !in QQ_SEARCH_CATEGORIES) {
+            wantedCategory = SearchCategory.ALL
+        }
+        if (!wantedCloud && wantedCategory.apiType > 100) {
+            wantedCategory = SearchCategory.ALL
+        }
+        val changed = wantedCloud != searchCloud || wantedCategory != searchCategory
+        searchCloud = wantedCloud
+        searchCategory = wantedCategory
+        return changed
+    }
+    fun recordSearchHistory(query: String = searchQuery) {
+        val trimmed = query.trim()
+        val cfg = settings.value.search
+        if (!cfg.historyEnabled || trimmed.isEmpty()) return
+        val updated = (listOf(trimmed) + searchHistory.filterNot { it.equals(trimmed, ignoreCase = true) })
+            .take(cfg.historyLimit)
+        if (updated != searchHistory) {
+            searchHistory = updated
+            history.saveSearchHistory(updated)
+        }
+    }
+    fun removeSearchHistoryItem(query: String) {
+        val updated = searchHistory.filterNot { it == query }
+        if (updated != searchHistory) {
+            searchHistory = updated
+            history.saveSearchHistory(updated)
+        }
+    }
+    fun clearSearchHistory() {
+        if (searchHistory.isNotEmpty()) {
+            searchHistory = emptyList()
+            history.saveSearchHistory(emptyList())
+        }
+    }
     fun changeSearchScope(cloud: Boolean) {
-        searchCloud = cloud
-        if (cloud && settings.value.cloudSearchSource == "qq" && searchCategory !in QQ_SEARCH_CATEGORIES) searchCategory = SearchCategory.ALL
-        if (!cloud && searchCategory.apiType > 100) searchCategory = SearchCategory.ALL
+        val allowed = settings.value.search.effectiveSources(settings.value.cloudDisabled)
+        val nextCloud = cloud && cloudEnabled && SearchContentScope.CLOUD in allowed
+        searchCloud = if (SearchContentScope.LOCAL !in allowed && cloudEnabled) true else nextCloud
+        if (searchCloud && settings.value.cloudSearchSource == "qq" && searchCategory !in QQ_SEARCH_CATEGORIES) searchCategory = SearchCategory.ALL
+        if (!searchCloud && searchCategory.apiType > 100) searchCategory = SearchCategory.ALL
         submitSearch()
     }
     fun changeSearchCategory(category: SearchCategory) { searchCategory = category; submitSearch() }
@@ -1715,6 +1790,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun openSearchHit(hit: MusicSearchHit) {
+        recordSearchHistory(searchQuery)
         when (hit.kind) {
             SearchCategory.SONG, SearchCategory.LYRICS -> hit.song?.let { song -> play(searchResults, searchResults.indexOf(song)) }
             SearchCategory.ALBUM -> openSongAlbum(hit.song ?: Song(0, "", hit.subtitle, hit.title, hit.id, hit.artistId, uri = "", artwork = hit.artwork, cloud = hit.cloud))

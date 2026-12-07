@@ -155,6 +155,7 @@ fun GlassMultiSelectDropdownPreference(
     enabled: Boolean = true,
     backdrop: Backdrop? = null,
     showValueOnEnd: Boolean = false,
+    requireSelection: Boolean = false,
     onToggleIndex: (Int) -> Unit,
 ) {
     GlassDropdownMenu(
@@ -163,7 +164,7 @@ fun GlassMultiSelectDropdownPreference(
                 DropdownItem(
                     text = text,
                     selected = index in selectedIndices,
-                    enabled = true,
+                    enabled = !requireSelection || selectedIndices.size != 1 || index !in selectedIndices,
                     onClick = { onToggleIndex(index) },
                 )
             },

@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
+import btm.m.auraplayer.data.BottomNavigationTab
 import btm.m.auraplayer.data.PROVIDER_QQ
 import btm.m.auraplayer.data.SongSort
 import btm.m.auraplayer.data.netease
@@ -204,9 +205,11 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshLibrary() }
     val selected = rememberSaveable { mutableIntStateOf(0) }
-    val cloudEnabled = model.cloudEnabled
-    LaunchedEffect(cloudEnabled) {
-        if (!cloudEnabled && selected.intValue == 1) selected.intValue = 0
+    val navigationTabs = settings.visibleBottomNavigationTabs()
+    val tabIds = navigationTabs.map { it.ordinal }
+    val activeTab = selected.intValue.takeIf { it in tabIds } ?: tabIds.first()
+    LaunchedEffect(tabIds) {
+        if (selected.intValue !in tabIds) selected.intValue = tabIds.first()
     }
     val pages = remember { mutableStateListOf<String>() }
     val tagEditorExitGuard = remember { TagEditorExitGuard() }
@@ -446,7 +449,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         rootBackGesture || (topEntry != null && pages.size == 1) -> gestureBlur
         else -> 12f
     }, animationSpec = if (!revealingBase && (rootBackGesture || (topEntry != null && pages.size == 1))) snap() else tween(252, easing = FastOutSlowInEasing))
-    val rootLabels = listOf(tr("home", "首页"), tr("cloud", "云端"), tr("local", "本地"))
     val homeContent = if (settings.cloudDisabled) "local" else settings.homeContent
     val homeLibrary = if (homeContent != "netease" && homeContent != "qq") rememberHomeLibrary(model) else null
     CompositionLocalProvider(LocalSeamlessNavigation provides seamless, LocalDialogBackdrop provides backdrop,
@@ -565,7 +567,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             },
                         ),
                 ) {
-                    AnimatedMainTabs(selected, cloudEnabled) { tab ->
+                    AnimatedMainTabs(activeTab) { tab ->
                         val activeHomeTarget = when {
                             tab != 0 -> null
                             settings.cloudDisabled || settings.homeContent == "local" -> btm.m.auraplayer.data.HomeBannerTarget.LOCAL
@@ -595,7 +597,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 0.dp
                             }
                         AppPage(
-                            title = if (immersiveHomeBanner) "" else if (tab == 0) "Aura Player" else rootLabels[tab],
+                            title = if (immersiveHomeBanner) "" else if (tab == 0) "Aura Player"
+                                else bottomNavigationTabLabel(BottomNavigationTab.entries[tab]),
                             navigationIcon = if (tab == 0 && settings.homeSidebar.enabled && settings.homeSidebar.showHeaderButton) {
                                 {
                                     GlassToolbarIconButton(SidebarMenuIcon, tr("listening_archive", "听歌档案")) {
@@ -619,8 +622,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 null
                             },
                             actions = {
-                                if (tab == 0) GlassToolbarIconButton(MiuixIcons.Symbol.Settings.toImageVector(), tr("settings", "设置")) { open("settings") }
-                                else if (tab == 2) SongsToolbarMenu(model) {
+                                if (tab == 0 || BottomNavigationTab.HOME !in navigationTabs) {
+                                    GlassToolbarIconButton(MiuixIcons.Symbol.Settings.toImageVector(), tr("settings", "设置")) { open("settings") }
+                                }
+                                if (tab == 2) SongsToolbarMenu(model) {
                                     localSelectionMode = true
                                     localSelectedKeys = emptySet()
                                 }
@@ -781,9 +786,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     if (playerExpansion < 0.50f || searchProgress > .001f || bannerOverviewProgress > .001f || homeSidebarProgress > .001f) drawContent()
                 },
                     searchVisible, searchProgress, secondaryProgress,
-                    { if (searchAnchor.width > 0f) { searchVisible = true; searchOpen = true } },
+                    { if (searchAnchor.width > 0f) { searchVisible = true; searchOpen = true; model.onSearchOpened() } },
                     { if (!searchVisible && materialChromeExit < .01f) searchAnchor = it },
-                    searchExitProgress = materialChromeExit, miuixBackdrop = navigationBackdrop)
+                    searchExitProgress = materialChromeExit, miuixBackdrop = navigationBackdrop,
+                    tabs = navigationTabs)
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
                         val radius = (bannerOverviewProgress * 18f).dp.toPx()
@@ -810,9 +816,20 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 )
                 if (searchVisible) {
                     CompositionLocalProvider(LocalToolbarBackdrop provides backdrop) {
+                        val searchConfig = settings.search
+                        val allowedScopes = searchConfig.effectiveSources(settings.cloudDisabled)
+                        val showScopeTabs = model.cloudEnabled && allowedScopes.size > 1
+                        val emptyHint = when {
+                            !model.cloudEnabled || allowedScopes == setOf(btm.m.auraplayer.data.SearchContentScope.LOCAL) ->
+                                tr("search_start_local_only", "搜索本地歌曲、艺术家或专辑")
+                            allowedScopes == setOf(btm.m.auraplayer.data.SearchContentScope.CLOUD) ->
+                                tr("search_start_cloud_only", "搜索云端歌曲、艺术家或专辑")
+                            else -> tr("category_search_start", "搜索本地与网易云歌曲、歌手或专辑")
+                        }
                         val results = model.searchHits.map { hit ->
                             val songForMenu = hit.song?.takeIf {
-                                hit.kind != btm.m.auraplayer.data.SearchCategory.ALBUM &&
+                                searchConfig.showResultMore &&
+                                    hit.kind != btm.m.auraplayer.data.SearchCategory.ALBUM &&
                                     hit.kind != btm.m.auraplayer.data.SearchCategory.ARTIST
                             }
                             HomeSearchResult(
@@ -831,7 +848,16 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 },
                                 onClick = {
                                     model.openSearchHit(hit)
-                                    if (hit.kind in listOf(btm.m.auraplayer.data.SearchCategory.ALBUM, btm.m.auraplayer.data.SearchCategory.ARTIST, btm.m.auraplayer.data.SearchCategory.BLOG)) searchOpen = false
+                                    val closeAfterClick = hit.kind in listOf(
+                                        btm.m.auraplayer.data.SearchCategory.ALBUM,
+                                        btm.m.auraplayer.data.SearchCategory.ARTIST,
+                                        btm.m.auraplayer.data.SearchCategory.BLOG,
+                                    ) || (searchConfig.closeOnPlay && hit.kind in listOf(
+                                        btm.m.auraplayer.data.SearchCategory.SONG,
+                                        btm.m.auraplayer.data.SearchCategory.LYRICS,
+                                        btm.m.auraplayer.data.SearchCategory.VOICE,
+                                    ))
+                                    if (closeAfterClick) searchOpen = false
                                 },
                             )
                         }.toMutableList()
@@ -839,6 +865,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         HomeSearchOverlay(searchOpen, navigationStyle = settings.navigation, anchorInWindow = searchAnchor,
                             miuixBackdrop = navigationBackdrop,
                             query = model.searchQuery, onQueryChange = model::search, results = results, searching = model.searching,
+                            showScopeTabs = showScopeTabs,
+                            showCategoryTabs = searchConfig.showCategoryTabs,
+                            autoFocus = searchConfig.autoFocusKeyboard,
+                            emptyHint = emptyHint,
+                            searchHistory = if (searchConfig.historyEnabled) model.searchHistory else emptyList(),
+                            onSubmitQuery = { model.recordSearchHistory() },
+                            onSelectHistory = { term -> model.search(term); model.recordSearchHistory(term) },
+                            onRemoveHistory = model::removeSearchHistoryItem,
+                            onClearHistory = model::clearSearchHistory,
                             filterContent = { SearchFilters(model) },
                             enabled = true, onDismiss = { searchOpen = false }, onClosed = { searchVisible = false; searchProgress = 0f }, onProgress = { searchProgress = it })
                     }
@@ -955,12 +990,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
 
 @Composable
 private fun AnimatedMainTabs(
-    selected: IntState,
-    cloudEnabled: Boolean,
+    tab: Int,
     content: @Composable (Int) -> Unit,
 ) {
     val saveableTabs = rememberSaveableStateHolder()
-    val tab = selected.intValue.let { if (!cloudEnabled && it == 1) 0 else it }
     AnimatedContent(
         targetState = tab,
         transitionSpec = {
@@ -1004,6 +1037,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         mutableIntStateOf(model.app.floatingLyrics.state.value.backgroundMaterial.ordinal)
     }
     var cloudTab by rememberSaveable { mutableIntStateOf(0) }
+    var widgetTierTab by rememberSaveable { mutableIntStateOf(3) }
     var reportTab by rememberSaveable { mutableIntStateOf(0) }
     var reportRefreshNonce by rememberSaveable { mutableIntStateOf(0) }
     var chartsTab by rememberSaveable { mutableIntStateOf(0) }
@@ -1072,7 +1106,9 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "settings" -> tr("settings", "设置")
         "cloud_settings" -> tr("cloud", "云端")
         "local_settings" -> tr("local", "本地")
+        "search_settings" -> tr("category_search_title", "搜索")
         "home_sidebar_settings" -> tr("home_sidebar", "首页侧边栏")
+        "desktop_widget_settings" -> tr("desktop_widgets", "桌面小组件")
         "theme" -> tr("theme_color", "主题与颜色")
         "navigation_material" -> tr("nav_material_title", "底部导航栏材质参数调整")
         "login" -> tr("netease", "网易云音乐")
@@ -1339,6 +1375,12 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                     listOf(tr("cloud_tab_general", "通用"), tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")),
                     cloudTab,
                 ) { cloudTab = it }
+                "desktop_widget_settings" -> SoftGlassHeaderTabs(
+                    tabs = listOf("2 × 1", "2 × 2", "4 × 1", "4 × 2", "4 × 3", "4 × 4"),
+                    selected = widgetTierTab,
+                    widthScale = 1f,
+                    scrollable = true,
+                ) { widgetTierTab = it }
                 "cloud_report" -> SoftGlassHeaderTabs(
                     listOf(tr("report_day", "日"), tr("report_week", "周"), tr("report_month", "月"), tr("report_year", "年")),
                     reportTab,
@@ -1487,7 +1529,9 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             "settings" -> SettingsPage(model, contentPadding, open)
             "cloud_settings" -> CloudSettingsPage(model, contentPadding, cloudTab, open)
             "local_settings" -> LocalSettingsPage(model, contentPadding)
+            "search_settings" -> SearchSettingsPage(model, contentPadding)
             "home_sidebar_settings" -> HomeSidebarSettingsPage(model, contentPadding)
+            "desktop_widget_settings" -> DesktopWidgetSettingsPage(model, contentPadding, widgetTierTab)
             "theme" -> ThemePage(model, contentPadding)
             "navigation_material" -> NavigationMaterialPage(model, contentPadding, NavigationMaterialSettings.styles[materialTab])
             "login" -> LoginPage(model, contentPadding, open)
@@ -1635,12 +1679,19 @@ internal fun shouldHideBottomChrome(pages: List<String>, closingIndex: Int): Boo
 }
 
 /** Original HyperChanger BottomBar geometry and search-exit animation. */
+internal fun bottomNavigationTabLabel(tab: BottomNavigationTab): String = when (tab) {
+    BottomNavigationTab.HOME -> tr("home", "首页")
+    BottomNavigationTab.CLOUD -> tr("cloud", "云端")
+    BottomNavigationTab.LOCAL -> tr("local", "本地")
+}
+
 @Composable
 internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, backdrop: com.kyant.backdrop.Backdrop,
     modifier: Modifier, searchMounted: Boolean, searchProgress: Float, secondaryProgress: Float,
     onSearch: () -> Unit, onPositioned: (Rect) -> Unit,
     navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
-    miuixBackdrop: MiuixBackdrop? = null) {
+    miuixBackdrop: MiuixBackdrop? = null,
+    tabs: List<BottomNavigationTab> = model.settings.value.visibleBottomNavigationTabs()) {
     val settings = model.settings.value
     val liquid = navigationStyle == "liquid_glass"
     val hyperGlass = navigationStyle == NavigationStyle.HYPER_OS.preferenceValue
@@ -1648,10 +1699,8 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.barHeight
     val navExit = maxOf(searchPhase(searchProgress, 0f, .65f), secondaryProgress)
-    // Tab ids stay 0 = home, 1 = cloud, 2 = local; pure local mode simply omits the cloud tab.
-    val tabIds = if (model.cloudEnabled) listOf(0, 1, 2) else listOf(0, 2)
-    val allLabels = listOf(tr("home", "首页"), tr("cloud", "云端"), tr("local", "本地"))
-    val labels = tabIds.map { allLabels[it] }
+    val tabIds = tabs.map { it.ordinal }
+    val labels = tabs.map { bottomNavigationTabLabel(it) }
     val onSelect: (Int) -> Unit = { index ->
         if (!searchMounted && secondaryProgress < .01f) selected.intValue = tabIds[index]
     }
@@ -1679,28 +1728,30 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         }.blur(if (navExit < .999f) (navExit * 10f).dp else 0.dp).drawWithContent {
             if (navExit < .999f) drawContent()
         }) {
-            if (hyperGlass) {
-                HyperOsGlassNavigation(
-                    tabIds = tabIds,
-                    labels = labels,
-                    selectedIndex = navSelected.intValue,
-                    labelMode = LabelMode.fromPreference(settings.labels),
-                    height = barHeight,
-                    backdrop = miuixBackdrop,
-                    accent = accent,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .padding(bottom = navInset + PlayerNavigationGeometry.bottomSpacing)
-                        .width(barWidth),
-                    onSelect = onSelect,
-                )
-            } else {
-                CustomNavigation(view, tabs = labels.mapIndexed { index, label ->
-                    HostTab(label, "aura.${tabIds[index]}") { onSelect(index) }
-                }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
-                    navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
-                    accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
-                    dimensionScale = dimensions, liquidBottomSpacingDp = 7, onHostPreDraw = {}, backdropOverride = backdrop,
-                    tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+            key(tabIds) {
+                if (hyperGlass) {
+                    HyperOsGlassNavigation(
+                        tabIds = tabIds,
+                        labels = labels,
+                        selectedIndex = navSelected.intValue,
+                        labelMode = LabelMode.fromPreference(settings.labels),
+                        height = barHeight,
+                        backdrop = miuixBackdrop,
+                        accent = accent,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = navInset + PlayerNavigationGeometry.bottomSpacing)
+                            .width(barWidth),
+                        onSelect = onSelect,
+                    )
+                } else {
+                    CustomNavigation(view, tabs = labels.mapIndexed { index, label ->
+                        HostTab(label, "aura.${tabIds[index]}") { onSelect(index) }
+                    }, selectedIndex = navSelected, blurRadius = if (liquid) 3 else 18, labelMode = settings.labels,
+                        navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
+                        accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
+                        dimensionScale = dimensions, liquidBottomSpacingDp = 7, onHostPreDraw = {}, backdropOverride = backdrop,
+                        tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
+                }
             }
         }
         if (!searchMounted) SearchRoundButton(backdrop, buttonSize, false, 0f, navigationStyle,

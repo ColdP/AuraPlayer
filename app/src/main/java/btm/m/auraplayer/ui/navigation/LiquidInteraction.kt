@@ -140,6 +140,8 @@ internal class DampedDragAnimation(
     }
 
     fun updateValue(value: Float) {
+        val range = valueRange.endInclusive - valueRange.start
+        if (range == 0f) return
         val target = value.coerceIn(valueRange)
         if (followFingerImmediately) {
             // Pointer deltas are already frame-paced. Write synchronously; queuing a
@@ -150,7 +152,6 @@ internal class DampedDragAnimation(
         animationScope.launch {
             valueAnimation.animateTo(target, valueAnimationSpec) {
                 velocityTracker.addPosition(SystemClock.uptimeMillis(), Offset(this.value, 0f))
-                val range = valueRange.endInclusive - valueRange.start
                 val targetVelocity = velocityTracker.calculateVelocity().x / range
                 animationScope.launch {
                     velocityAnimation.animateTo(targetVelocity, velocityAnimationSpec)
