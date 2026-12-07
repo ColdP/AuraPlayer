@@ -73,6 +73,31 @@ internal class OfficialNeteaseClient(
             "personal_fm" -> call("/api/v1/radio/get", JSONObject(), authenticated)
             "personalized/playlist" -> call("/api/personalized/playlist", JSONObject().put("limit", value("limit", "30")).put("offset", value("offset", "0")), authenticated = false)
             "login/status" -> call("/api/w/nuser/account/get", JSONObject(), authenticated)
+            "vip/info/v2" -> call(
+                "/api/music-vip-membership/client/vip/info",
+                JSONObject().apply { value("uid").takeIf { it.isNotBlank() }?.let { put("userId", it) } },
+                authenticated,
+            )
+            "vip/info" -> call(
+                "/api/music-vip-membership/front/vip/info",
+                JSONObject().apply { value("uid").takeIf { it.isNotBlank() }?.let { put("userId", it) } },
+                authenticated,
+            )
+            "digitalAlbum/purchased" -> call(
+                "/api/digitalAlbum/purchased",
+                JSONObject()
+                    .put("limit", value("limit", "30").toIntOrNull() ?: 30)
+                    .put("offset", value("offset", "0").toIntOrNull() ?: 0)
+                    .put("total", true),
+                authenticated,
+            )
+            "song/purchased" -> call(
+                "/api/single/mybought/song/list",
+                JSONObject()
+                    .put("limit", value("limit", "20").toIntOrNull() ?: 20)
+                    .put("offset", value("offset", "0").toIntOrNull() ?: 0),
+                authenticated,
+            )
             "user/playlist" -> call("/api/user/playlist", JSONObject().put("uid", value("uid"))
                 .put("limit", value("limit", "100")).put("offset", value("offset", "0")).put("includeVideo", true), authenticated)
             "cloudsearch" -> call("/api/cloudsearch/pc", JSONObject().put("s", value("keywords")).put("type", value("type", "1").toInt())

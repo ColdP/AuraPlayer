@@ -96,6 +96,14 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                     Preference(tr("cloud", "云端")) { open("cloud_settings") }
                 }
                 Preference(tr("local", "本地")) { open("local_settings") }
+                Preference(
+                    title = tr("home_sidebar", "首页侧边栏"),
+                    summary = if (value.homeSidebar.enabled) {
+                        formatListeningSourcesSummary(value.homeSidebar.sources, value.cloudDisabled)
+                    } else {
+                        tr("disabled", "已关闭")
+                    },
+                ) { open("home_sidebar_settings") }
                 Preference(tr("artist_and_album", "艺术家与专辑")) { open("artist_album_settings") }
                 GlassDropdownPreference(tr("select_language", "选择语言"), listOf(tr("chinese", "简体中文"), tr("english", "English")),
                     if (value.language == "en") 1 else 0, backdrop = LocalToolbarBackdrop.current) { index ->
@@ -135,6 +143,7 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
         item {
             Group(tr("information", "信息")) {
                 Preference(tr("about", "关于")) { open("about") }
+                Preference(tr("performance_monitor", "性能监控")) { open("performance_monitor") }
                 Preference(tr("software_update", "软件更新")) { open("software_update") }
                 Preference(tr("donate", "捐赠")) { open("donate") }
             }
@@ -426,6 +435,12 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
             ) { index ->
                 model.updateSettings { it.copy(homeContent = homeContentSources[index]) }
             }
+            SwitchPreference(
+                title = tr("cloud_show_vip_level", "显示账号 VIP 等级"),
+                summary = tr("cloud_show_vip_level_summary", "在云端页面显示黑胶 VIP / SVIP / 绿钻标识，关闭则显示 UID"),
+                checked = value.cloudShowVipLevel,
+                onCheckedChange = { enabled -> model.updateSettings { it.copy(cloudShowVipLevel = enabled) } },
+            )
         }
     }
     item(key = "cloud_general_cache") {

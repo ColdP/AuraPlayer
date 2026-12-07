@@ -45,13 +45,11 @@ import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,8 +113,6 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.NavigationBar
@@ -1566,7 +1562,9 @@ private fun LiquidBottomTabs(
         }
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
-        var currentIndex by remember { mutableIntStateOf(selectedTabIndex()) }
+        val selectedIndex = selectedTabIndex()
+        val currentOnTabSelected by rememberUpdatedState(onTabSelected)
+        val currentSelectedIndex by rememberUpdatedState(selectedTabIndex)
         val dragAnimation = remember(animationScope, tabsCount) {
             DampedDragAnimation(
                 animationScope = animationScope,
@@ -1577,7 +1575,7 @@ private fun LiquidBottomTabs(
                 pressedScale = 78f / 56f,
                 onDragStopped = {
                     val target = targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
-                    currentIndex = target
+                    if (target != currentSelectedIndex()) currentOnTabSelected(target)
                     animateToValue(target.toFloat())
                     animationScope.launch {
                         offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
@@ -1594,13 +1592,9 @@ private fun LiquidBottomTabs(
                 }
             )
         }
-        LaunchedEffect(selectedTabIndex) {
-            snapshotFlow { selectedTabIndex() }.collectLatest { currentIndex = it }
-        }
-        LaunchedEffect(dragAnimation) {
-            snapshotFlow { currentIndex }.drop(1).collectLatest { index ->
-                dragAnimation.animateToValue(index.toFloat())
-                onTabSelected(index)
+        LaunchedEffect(dragAnimation, selectedIndex) {
+            if (dragAnimation.targetValue != selectedIndex.toFloat()) {
+                dragAnimation.animateToValue(selectedIndex.toFloat())
             }
         }
         val interactiveHighlight = remember(animationScope, isLtr, tabWidth) {

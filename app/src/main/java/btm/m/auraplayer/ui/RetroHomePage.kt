@@ -66,16 +66,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Calendar
 
 @Composable
-fun HomePage(
-    model: AuraViewModel,
-    padding: PaddingValues,
-    requestPermission: () -> Unit,
-    immersiveTopPadding: Dp = 0.dp,
-) {
+internal fun rememberHomeLibrary(model: AuraViewModel): State<HomeLibrary> {
     val songs = model.songs
-    val settings = model.settings.value
     val revision = model.history.revision
-    val library by produceState(HomeLibrary(), songs, revision) {
+    return produceState(HomeLibrary(), model, songs, revision) {
         value = withContext(Dispatchers.IO) {
         val favorites = model.history.favorites()
         val lastPlayed = songs.associate { it.key to model.history.recent(it) }
@@ -87,9 +81,28 @@ fun HomePage(
             HomeLibrary.from(songs, favorites, lastPlayed, counts, month / 1000L, month)
         }
     }
+}
+
+@Composable
+internal fun HomePage(
+    model: AuraViewModel,
+    library: HomeLibrary,
+    padding: PaddingValues,
+    requestPermission: () -> Unit,
+    immersiveTopPadding: Dp = 0.dp,
+) {
+    val songs = model.songs
+    val settings = model.settings.value
     var suggestionSeed by remember { mutableIntStateOf(0) }
     val suggestions = remember(library.suggestionPool, suggestionSeed) {
-        library.suggestionPool.takeIf { it.size > 9 }?.shuffled()?.take(8).orEmpty()
+        val pool = library.suggestionPool
+        if (pool.size <= 9) emptyList() else buildList(8) {
+            val picked = HashSet<Int>(8)
+            while (size < 8) {
+                val index = pool.indices.random()
+                if (picked.add(index)) add(pool[index])
+            }
+        }
     }
     fun openTracks(key: String, title: String, tracks: List<Song>) {
         model.openCollection(MusicCollection(key, title, "", tracks, tracks.firstOrNull()?.artwork.orEmpty()))

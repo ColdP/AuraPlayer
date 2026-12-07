@@ -555,8 +555,11 @@ private fun homeSectionTitle(target: HomeSectionTarget, sectionId: String): Stri
         else -> sectionId
     }
     HomeSectionTarget.QQ -> when (sectionId) {
+        "daily_radar" -> tr("today_for_you", "今日精选")
         "singles" -> tr("recommended_singles", "为你推荐的单曲")
         "playlists" -> tr("recommended_playlists", "推荐歌单")
+        "charts" -> tr("charts", "排行榜")
+        "discover_albums" -> tr("discover_albums", "发现专辑")
         else -> sectionId
     }
 }

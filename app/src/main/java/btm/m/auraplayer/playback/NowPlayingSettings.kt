@@ -144,6 +144,7 @@ data class NowPlayingConfig(
     val statusBarHideMode: StatusBarHideMode = StatusBarHideMode.NEVER,
     val lyricCopyMode: LyricCopyMode = LyricCopyMode.ASK_EVERY_TIME,
     val colorThemes: Map<PlayerTheme, PlayerColorTheme> = emptyMap(),
+    val lyricSizeInMoreSheet: Boolean = false,
 ) {
     val usesArtworkBackground: Boolean
         get() = theme == PlayerTheme.AURORA_BLUR ||
@@ -244,6 +245,7 @@ internal object NowPlayingCodec {
         put("bgLyricScalePercent", c.bgLyricScalePercent.toDouble())
         put("statusBarHideMode", c.statusBarHideMode.name)
         put("lyricCopyMode", c.lyricCopyMode.name)
+        put("lyricSizeInMoreSheet", c.lyricSizeInMoreSheet)
     }.toString()
     fun decode(raw: String): NowPlayingConfig = runCatching {
         val j = JSONObject(raw); val defaults = NowPlayingConfig()
@@ -326,6 +328,7 @@ internal object NowPlayingCodec {
                 ?: defaults.statusBarHideMode,
             lyricCopyMode = LyricCopyMode.entries.firstOrNull { it.name == j.optString("lyricCopyMode") }
                 ?: defaults.lyricCopyMode,
+            lyricSizeInMoreSheet = j.optBoolean("lyricSizeInMoreSheet", defaults.lyricSizeInMoreSheet),
         )
     }.getOrDefault(NowPlayingConfig())
 }

@@ -36,6 +36,7 @@ internal fun lyricSizeLabel(size: LyricSize): String = when (size) {
 internal fun LyricOptionsMenu(
     model: AuraViewModel, backdrop: Backdrop, monetTint: Color,
     anchorX: Dp, anchorY: Dp, screenWidth: Dp, topInset: Dp,
+    showLyricSize: Boolean,
     modifier: Modifier = Modifier,
     onExpandedChange: (Boolean) -> Unit = {},
 ) {
@@ -54,8 +55,8 @@ internal fun LyricOptionsMenu(
     val menuInk = if (isLight) Color(0xFF1A1A1E) else Color.White
     val buttonSize = 44.dp
     val menuWidth = (minOf(260.dp, (screenWidth - anchorX - 16.dp).coerceAtLeast(buttonSize)) * .9f).coerceAtLeast(buttonSize)
-    // Seven 44dp rows plus the divider and size label fit in 348dp; expand when dual translation sources appear.
-    val baseMenuHeight = if (model.hasDualTranslationSources) 468.dp else 348.dp
+    val baseMenuHeight = (if (showLyricSize) 348.dp else 92.dp) +
+        (if (model.hasDualTranslationSources) 120.dp else 0.dp)
     val menuHeight = minOf(baseMenuHeight, (anchorY + buttonSize - topInset).coerceAtLeast(buttonSize))
     val width = buttonSize + (menuWidth - buttonSize) * p
     val height = buttonSize + (menuHeight - buttonSize) * p
@@ -102,13 +103,15 @@ internal fun LyricOptionsMenu(
                             enabled = expanded, inkColor = menuInk,
                         ) { model.changeLyricTranslationSource(LyricTranslationSource.NETWORK) }
                     }
-                    Box(Modifier.padding(horizontal = 16.dp, vertical = 7.dp).fillMaxWidth()
-                        .height(1.dp).background(menuInk.copy(alpha = .16f)))
-                    Text(tr("lyrics_size", "歌词大小"), color = menuInk.copy(alpha = .65f), fontSize = 12.sp,
-                        modifier = Modifier.padding(start = 18.dp, bottom = 4.dp))
-                    LyricSize.entries.forEach { size ->
-                        OptionRow(lyricSizeLabel(size), model.lyricSize == size, enabled = expanded, inkColor = menuInk) {
-                            model.changeLyricSize(size)
+                    if (showLyricSize) {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 7.dp).fillMaxWidth()
+                            .height(1.dp).background(menuInk.copy(alpha = .16f)))
+                        Text(tr("lyrics_size", "歌词大小"), color = menuInk.copy(alpha = .65f), fontSize = 12.sp,
+                            modifier = Modifier.padding(start = 18.dp, bottom = 4.dp))
+                        LyricSize.entries.forEach { size ->
+                            OptionRow(lyricSizeLabel(size), model.lyricSize == size, enabled = expanded, inkColor = menuInk) {
+                                model.changeLyricSize(size)
+                            }
                         }
                     }
                 }

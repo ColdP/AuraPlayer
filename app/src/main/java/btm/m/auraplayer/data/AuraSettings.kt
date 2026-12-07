@@ -18,6 +18,53 @@ internal fun normalizeHomeContent(value: String?) = when (value) {
 internal val NAVIGATION_OFFSET_DP_RANGE = -64..96
 internal val LOCAL_BANNER_HEIGHT_DP_RANGE = 80..360
 internal val HOME_BACKGROUND_BLUR_DP_RANGE = 8..120
+internal val HOME_SIDEBAR_WIDTH_PERCENT_RANGE = 76..92
+internal val HOME_SIDEBAR_CORNER_DP_RANGE = 0..48
+internal val HOME_SIDEBAR_BLUR_OFFSET_RANGE = -64..72
+internal val HOME_SIDEBAR_TOP_SONG_LIMITS = listOf(3, 6, 10)
+internal val HOME_SIDEBAR_TOP_ALBUM_LIMITS = listOf(2, 4, 6)
+
+enum class SidebarSwipeGesture(val key: String) {
+    DISABLED("disabled"),
+    LEFT("left"),
+    RIGHT("right"),
+    BOTH("both");
+
+    companion object {
+        fun fromKey(raw: String?): SidebarSwipeGesture = entries.firstOrNull { it.key == raw } ?: DISABLED
+    }
+}
+
+data class HomeSidebarConfig(
+    val enabled: Boolean = true,
+    val sources: Set<ListeningSource> = ListeningSource.ALL_SET,
+    val defaultPeriod: ArchivePeriod = ArchivePeriod.WEEK,
+    val swipeGesture: SidebarSwipeGesture = SidebarSwipeGesture.DISABLED,
+    val showHeaderButton: Boolean = true,
+    val showDurationCard: Boolean = true,
+    val showHeatmap: Boolean = true,
+    val showTopSongs: Boolean = true,
+    val topSongsLimit: Int = 6,
+    val showTopAlbums: Boolean = true,
+    val topAlbumsLimit: Int = 4,
+    val widthPercent: Int = 86,
+    val followScreenCorner: Boolean = true,
+    val cornerRadiusDp: Int = 28,
+    val showBorder: Boolean = true,
+    val sidebarBlurOffset: Int = 0,
+    val backdropBlur: Boolean = true,
+    val fullScreenBlurOffset: Int = 0,
+) {
+    fun normalized(): HomeSidebarConfig = copy(
+        sources = sources.ifEmpty { setOf(ListeningSource.LOCAL) },
+        topSongsLimit = if (topSongsLimit in HOME_SIDEBAR_TOP_SONG_LIMITS) topSongsLimit else 6,
+        topAlbumsLimit = if (topAlbumsLimit in HOME_SIDEBAR_TOP_ALBUM_LIMITS) topAlbumsLimit else 4,
+        widthPercent = widthPercent.coerceIn(HOME_SIDEBAR_WIDTH_PERCENT_RANGE),
+        cornerRadiusDp = cornerRadiusDp.coerceIn(HOME_SIDEBAR_CORNER_DP_RANGE),
+        sidebarBlurOffset = sidebarBlurOffset.coerceIn(HOME_SIDEBAR_BLUR_OFFSET_RANGE),
+        fullScreenBlurOffset = fullScreenBlurOffset.coerceIn(HOME_SIDEBAR_BLUR_OFFSET_RANGE),
+    )
+}
 
 enum class LocalBannerStyle {
     NONE,
@@ -79,8 +126,11 @@ internal val NETEASE_HOME_SECTION_IDS = listOf(
 )
 
 internal val QQ_HOME_SECTION_IDS = listOf(
+    "daily_radar",
     "singles",
     "playlists",
+    "charts",
+    "discover_albums",
 )
 
 internal fun defaultHomeSectionOrder(target: HomeSectionTarget): List<String> = when (target) {
@@ -96,6 +146,7 @@ data class HomeSectionLayoutConfig(
         val defaults = defaultHomeSectionOrder(target)
         val valid = defaults.toSet()
         val seen = LinkedHashSet<String>(defaults.size)
+        if (target == HomeSectionTarget.QQ && "daily_radar" !in order) seen.add("daily_radar")
         order.forEach { if (it in valid) seen.add(it) }
         defaults.forEach { seen.add(it) }
         val normalizedHidden = hidden.filterTo(LinkedHashSet()) { it in valid }
@@ -203,6 +254,7 @@ data class Appearance(
     val neteaseScrobbleEnabled: Boolean = true,
     val neteaseShowVipBadge: Boolean = false,
     val qqShowVipBadge: Boolean = false,
+    val cloudShowVipLevel: Boolean = false,
     val localAvatarPath: String = "",
     val localUserName: String = "",
     val localHomeSignature: String = "",
@@ -220,6 +272,7 @@ data class Appearance(
     val qqBannerConfig: HomeBannerConfig = HomeBannerConfig(),
     val neteaseHomeLayout: HomeSectionLayoutConfig = HomeSectionLayoutConfig().normalized(HomeSectionTarget.NETEASE),
     val qqHomeLayout: HomeSectionLayoutConfig = HomeSectionLayoutConfig().normalized(HomeSectionTarget.QQ),
+    val homeSidebar: HomeSidebarConfig = HomeSidebarConfig(),
 ) {
     val monet: Boolean get() = colorExtractionMode == ColorExtractionMode.MONET
     val isOklabColor: Boolean get() = colorExtractionMode == ColorExtractionMode.OKLAB
@@ -354,6 +407,7 @@ class AuraSettings(context: Context) {
             neteaseScrobbleEnabled = prefs.getBoolean("neteaseScrobbleEnabled", true),
             neteaseShowVipBadge = prefs.getBoolean("neteaseShowVipBadge", false),
             qqShowVipBadge = prefs.getBoolean("qqShowVipBadge", false),
+            cloudShowVipLevel = prefs.getBoolean("cloudShowVipLevel", false),
             localAvatarPath = prefs.getString("localAvatarPath", "").orEmpty(),
             localUserName = prefs.getString("localUserName", "").orEmpty(),
             localHomeSignature = prefs.getString("localHomeSignature", "").orEmpty(),
@@ -374,6 +428,7 @@ class AuraSettings(context: Context) {
             qqBannerConfig = decodeHomeBannerConfig(prefs.getString("qqBannerConfig", null)),
             neteaseHomeLayout = decodeHomeSectionLayout(prefs.getString("neteaseHomeLayout", null), HomeSectionTarget.NETEASE),
             qqHomeLayout = decodeHomeSectionLayout(prefs.getString("qqHomeLayout", null), HomeSectionTarget.QQ),
+            homeSidebar = decodeHomeSidebarConfig(prefs.getString("homeSidebarConfig", null)),
         )
     }
     fun update(transform: (Appearance) -> Appearance) {
@@ -394,7 +449,8 @@ class AuraSettings(context: Context) {
                     styleConfigs = it.qqBannerConfig.styleConfigs.mapValues { (_, cfg) -> cfg.normalized() },
                 ),
                 neteaseHomeLayout = it.neteaseHomeLayout.normalized(HomeSectionTarget.NETEASE),
-                qqHomeLayout = it.qqHomeLayout.normalized(HomeSectionTarget.QQ))
+                qqHomeLayout = it.qqHomeLayout.normalized(HomeSectionTarget.QQ),
+                homeSidebar = it.homeSidebar.normalized())
         }
         prefs.edit().putString("navigation", v.navigation).putString("labels", v.labels)
             .putString("navigationGlassMaterial", v.appGlassMaterial.preferenceValue)
@@ -419,6 +475,7 @@ class AuraSettings(context: Context) {
             .putBoolean("neteaseScrobbleEnabled", v.neteaseScrobbleEnabled)
             .putBoolean("neteaseShowVipBadge", v.neteaseShowVipBadge)
             .putBoolean("qqShowVipBadge", v.qqShowVipBadge)
+            .putBoolean("cloudShowVipLevel", v.cloudShowVipLevel)
             .putString("localAvatarPath", v.localAvatarPath)
             .putString("localUserName", v.localUserName)
             .putString("localHomeSignature", v.localHomeSignature)
@@ -436,6 +493,7 @@ class AuraSettings(context: Context) {
             .putString("qqBannerConfig", encodeHomeBannerConfig(v.qqBannerConfig))
             .putString("neteaseHomeLayout", encodeHomeSectionLayout(v.neteaseHomeLayout, HomeSectionTarget.NETEASE))
             .putString("qqHomeLayout", encodeHomeSectionLayout(v.qqHomeLayout, HomeSectionTarget.QQ))
+            .putString("homeSidebarConfig", encodeHomeSidebarConfig(v.homeSidebar))
             .apply()
         value = v
         btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
@@ -548,6 +606,71 @@ class AuraSettings(context: Context) {
             return JSONObject().apply {
                 put("order", JSONArray(normalized.order))
                 put("hidden", JSONArray(normalized.hidden.toList()))
+            }.toString()
+        }
+
+        internal fun decodeHomeSidebarConfig(raw: String?): HomeSidebarConfig {
+            val json = raw?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?: return HomeSidebarConfig()
+            val sourcesArray = json.optJSONArray("sources")
+            val sources = if (sourcesArray != null) {
+                buildSet {
+                    for (i in 0 until sourcesArray.length()) {
+                        ListeningSource.fromKey(sourcesArray.optString(i))?.let(::add)
+                    }
+                }.ifEmpty { ListeningSource.ALL_SET }
+            } else {
+                ListeningSource.ALL_SET
+            }
+            return HomeSidebarConfig(
+                enabled = json.optBoolean("enabled", true),
+                sources = sources,
+                defaultPeriod = ArchivePeriod.fromKey(json.optString("defaultPeriod", null)),
+                swipeGesture = if (json.has("swipeGesture")) {
+                    SidebarSwipeGesture.fromKey(json.optString("swipeGesture"))
+                } else if (json.optBoolean("swipeLeftToOpen", false)) {
+                    SidebarSwipeGesture.LEFT
+                } else {
+                    SidebarSwipeGesture.DISABLED
+                },
+                showHeaderButton = json.optBoolean("showHeaderButton", true),
+                showDurationCard = json.optBoolean("showDurationCard", true),
+                showHeatmap = json.optBoolean("showHeatmap", true),
+                showTopSongs = json.optBoolean("showTopSongs", true),
+                topSongsLimit = json.optInt("topSongsLimit", 6),
+                showTopAlbums = json.optBoolean("showTopAlbums", true),
+                topAlbumsLimit = json.optInt("topAlbumsLimit", 4),
+                widthPercent = json.optInt("widthPercent", 86),
+                followScreenCorner = json.optBoolean("followScreenCorner", true),
+                cornerRadiusDp = json.optInt("cornerRadiusDp", 28),
+                showBorder = json.optBoolean("showBorder", true),
+                sidebarBlurOffset = json.optInt("sidebarBlurOffset", 0),
+                backdropBlur = json.optBoolean("backdropBlur", true),
+                fullScreenBlurOffset = json.optInt("fullScreenBlurOffset", 0),
+            ).normalized()
+        }
+
+        internal fun encodeHomeSidebarConfig(config: HomeSidebarConfig): String {
+            val n = config.normalized()
+            return JSONObject().apply {
+                put("enabled", n.enabled)
+                put("sources", JSONArray(n.sources.map { it.key }))
+                put("defaultPeriod", n.defaultPeriod.key)
+                put("swipeGesture", n.swipeGesture.key)
+                put("showHeaderButton", n.showHeaderButton)
+                put("showDurationCard", n.showDurationCard)
+                put("showHeatmap", n.showHeatmap)
+                put("showTopSongs", n.showTopSongs)
+                put("topSongsLimit", n.topSongsLimit)
+                put("showTopAlbums", n.showTopAlbums)
+                put("topAlbumsLimit", n.topAlbumsLimit)
+                put("widthPercent", n.widthPercent)
+                put("followScreenCorner", n.followScreenCorner)
+                put("cornerRadiusDp", n.cornerRadiusDp)
+                put("showBorder", n.showBorder)
+                put("sidebarBlurOffset", n.sidebarBlurOffset)
+                put("backdropBlur", n.backdropBlur)
+                put("fullScreenBlurOffset", n.fullScreenBlurOffset)
             }.toString()
         }
         fun normalizeCloudSearchSource(raw: String?, previousDisplaySource: String? = null): String = when (raw) {

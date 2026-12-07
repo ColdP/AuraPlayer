@@ -22,6 +22,7 @@ import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.data.creditedArtists
 import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.netease
+import btm.m.auraplayer.lyrics.LyricSize
 import btm.m.auraplayer.playback.*
 import btm.m.auraplayer.ui.*
 import top.yukonga.miuix.kmp.basic.*
@@ -29,6 +30,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Album1
 import top.yukonga.miuix.kmp.icon.symbol.AppRecording
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
+import top.yukonga.miuix.kmp.icon.symbol.EditSubtitle
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Merge
@@ -41,9 +43,17 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import java.util.Locale
 
 @Composable
-internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdrop: com.kyant.backdrop.Backdrop,
-                                dismiss: () -> Unit, openPage: (String) -> Unit, closePlayer: () -> Unit,
-                                onBusy: (Boolean) -> Unit, expressive: PlayerExpressiveColors? = null) {
+internal fun PlayerActionsSheet(
+    model: AuraViewModel,
+    show: Boolean,
+    menuBackdrop: com.kyant.backdrop.Backdrop,
+    lyricSizeInMoreSheet: Boolean,
+    dismiss: () -> Unit,
+    openPage: (String) -> Unit,
+    closePlayer: () -> Unit,
+    onBusy: (Boolean) -> Unit,
+    expressive: PlayerExpressiveColors? = null,
+) {
     val effectiveExpressive = expressive ?: if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
         LocalAuraExpressiveScheme.current?.toPlayerExpressiveColors()
     } else null
@@ -198,7 +208,25 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
                 val speeds = listOf(.5f, .75f, 1f, 1.5f, 2f, 3f)
                 SheetDropdown(MiuixIcons.Symbol.SearchDevice.toImageVector(), tr("playback_speed", "倍速播放"), speedText(model.playbackSpeed), menuBackdrop,
                     DropdownEntry(speeds.map { speed -> DropdownItem(speedText(speed), selected = speed == model.playbackSpeed, onClick = { model.changePlaybackSpeed(speed) }) }),
-                    expressive = effectiveExpressive, position = SheetItemPosition.BOTTOM)
+                    expressive = effectiveExpressive,
+                    position = if (lyricSizeInMoreSheet) SheetItemPosition.MIDDLE else SheetItemPosition.BOTTOM)
+                if (lyricSizeInMoreSheet) {
+                    SheetDropdown(
+                        icon = MiuixIcons.Symbol.EditSubtitle.toImageVector(),
+                        title = tr("lyrics_size", "歌词大小"),
+                        summary = lyricSizeLabel(model.lyricSize),
+                        backdrop = menuBackdrop,
+                        entry = DropdownEntry(LyricSize.entries.map { size ->
+                            DropdownItem(
+                                lyricSizeLabel(size),
+                                selected = size == model.lyricSize,
+                                onClick = { model.changeLyricSize(size) },
+                            )
+                        }),
+                        expressive = effectiveExpressive,
+                        position = SheetItemPosition.BOTTOM,
+                    )
+                }
             }
         }
     }

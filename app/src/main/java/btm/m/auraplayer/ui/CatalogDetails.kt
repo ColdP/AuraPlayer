@@ -608,10 +608,10 @@ internal fun CatalogDetailPage(
         cloud?.playlist?.id?.takeIf { it > 0L } ?: collection.key.substringAfterLast(':').toLongOrNull() ?: 0L
     }
     val isQqAlbum = remember(collection.key, cloud?.playlist?.provider, tracks) {
-        cloud?.playlist?.provider == "qq" || collection.key.startsWith("qqalbum:") || tracks.any { it.isQq }
+        cloud?.playlist?.provider == "qq" || collection.key.startsWith("cloud:album:qq:") || tracks.any { it.isQq }
     }
     val isCloudArtist = remember(collection.key) { collection.key.startsWith("cloud:artist:") }
-    val canSyncArtistFollow = artist && isCloudArtist && artistId > 0L && model.cloudEnabled && model.account != null
+    val canSyncArtistFollow = artist && isCloudArtist && !isQqAlbum && artistId > 0L && model.cloudEnabled && model.account != null
     val canSyncAlbumFavorite = !artist && !isQqAlbum && (cloud != null || collection.key.startsWith("cloud:album:")) &&
         albumId > 0L && model.cloudEnabled && model.account != null
     LaunchedEffect(canSyncAlbumFavorite, collection.key, albumId, model.account?.userId) {
@@ -637,7 +637,7 @@ internal fun CatalogDetailPage(
             favoritePrefs.edit().putBoolean(collection.key, remoteFollowed).apply()
         }
     }
-    fun openAlbum(album: CatalogAlbum) { model.openSongAlbum(Song(0, "", album.artist, album.title, album.id, album.artistId, uri = "", artwork = album.artwork, cloud = collection.key.startsWith("cloud:"))) }
+    fun openAlbum(album: CatalogAlbum) { model.openCatalogAlbum(album, cloud = collection.key.startsWith("cloud:")) }
     LazyColumn(pageContentModifier(), contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
         verticalArrangement = Arrangement.spacedBy(0.dp)) {
         if (artist) item("hero") {

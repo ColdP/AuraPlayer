@@ -83,6 +83,7 @@ class PlaybackService : MediaSessionService() {
     private val state by lazy { getSharedPreferences("aura.playback.queue", MODE_PRIVATE) }
     private var auraMix: AuraMixManager? = null
     private var neteaseScrobble: NeteaseScrobbleTracker? = null
+    private var listeningProfile: ListeningProfileTracker? = null
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
@@ -217,6 +218,10 @@ class PlaybackService : MediaSessionService() {
             neteaseScrobble = it
             it.syncInitial(player)
         }
+        val profileTracker = ListeningProfileTracker(app).also {
+            listeningProfile = it
+            it.syncInitial(player)
+        }
         player.addListener(object : androidx.media3.common.Player.Listener {
             override fun onPositionDiscontinuity(
                 oldPosition: androidx.media3.common.Player.PositionInfo,
@@ -225,6 +230,7 @@ class PlaybackService : MediaSessionService() {
             ) {
                 if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                     scrobbleTracker.onAutoTransition(player)
+                    profileTracker.onAutoTransition(player)
                 } else {
                     app.auraSing.notifyPositionDiscontinuity(newPosition.positionMs.coerceAtLeast(0L))
                 }
@@ -235,12 +241,14 @@ class PlaybackService : MediaSessionService() {
                     app.effects.notifyTrackChanged(trackKey(player.currentMediaItem))
                     notifyAuraSingTrack(app, player)
                     scrobbleTracker.onMediaItemTransition(player)
+                    profileTracker.onMediaItemTransition(player)
                 }
                 if (events.containsAny(
                         androidx.media3.common.Player.EVENT_PLAYBACK_STATE_CHANGED,
                         androidx.media3.common.Player.EVENT_IS_PLAYING_CHANGED,
                     )) {
                     scrobbleTracker.onPlaybackStateChanged(player)
+                    profileTracker.onPlaybackStateChanged(player)
                 }
                 // Volume ramps must not serialize the entire queue on every animation frame.
                 if (events.containsAny(
@@ -409,6 +417,7 @@ class PlaybackService : MediaSessionService() {
                     transport.pause()
                 }
                 scrobbleTracker.onTick(player)
+                profileTracker.onTick(player)
                 elapsedTicks++
                 if (elapsedTicks >= 4 && player.isPlaying) {
                     elapsedTicks = 0
@@ -523,6 +532,7 @@ class PlaybackService : MediaSessionService() {
             cloud = cloud,
             artists = decodeSongArtists(md.extras?.getString("artists")),
             provider = if (isQq) PROVIDER_QQ else "",
+            albumRemoteId = md.extras?.getString("albumRemoteId").orEmpty(),
         )
     }
 
@@ -592,12 +602,15 @@ class PlaybackService : MediaSessionService() {
         session?.player?.let(::saveState)
         if (session?.player?.playWhenReady != true) {
             neteaseScrobble?.flushOnStop()
+            listeningProfile?.flushOnStop()
             stopSelf()
         }
     }
     override fun onDestroy() {
         neteaseScrobble?.flushOnStop()
         neteaseScrobble = null
+        listeningProfile?.flushOnStop()
+        listeningProfile = null
         if (activeInstance === this) activeInstance = null
         usbReceiver?.let { runCatching { unregisterReceiver(it) } }
         usbReceiver = null
@@ -657,6 +670,7 @@ class PlaybackService : MediaSessionService() {
                                 putLong("albumId", item.optLong("albumId")); putLong("artistId", item.optLong("artistId"))
                                 putLong("sourceId", item.optLong("sourceId"))
                                 putString("artists", item.optString("artists", "[]"))
+                                item.optString("albumRemoteId").takeIf(String::isNotEmpty)?.let { putString("albumRemoteId", it) }
                             })
                             .setDurationMs(item.optLong("duration", 0L))
                             .setArtworkUri(item.optString("artwork").takeIf(String::isNotBlank)?.let(Uri::parse))
@@ -707,6 +721,7 @@ class PlaybackService : MediaSessionService() {
                 put("artistId", md.extras?.getLong("artistId") ?: 0L)
                 put("sourceId", md.extras?.getLong("sourceId") ?: 0L)
                 put("artists", md.extras?.getString("artists") ?: "[]")
+                md.extras?.getString("albumRemoteId")?.let { put("albumRemoteId", it) }
                 put("duration", md.durationMs ?: 0L)
                 put("artwork", md.artworkUri?.toString().orEmpty())
             }.toString())

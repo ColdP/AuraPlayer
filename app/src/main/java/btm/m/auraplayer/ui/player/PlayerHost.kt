@@ -627,13 +627,13 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
             LocalAppUiStyle provides AppUiStyle.ONE,
             LocalAuraOneUiPalette provides oneSheetPalette,
         ) {
-            PlayerActionsSheet(model, actionsOpen, playerBackdrop,
+            PlayerActionsSheet(model, actionsOpen, playerBackdrop, lyricSizeInMoreSheet = appearance.lyricSizeInMoreSheet,
                 dismiss = { actionsOpen = false }, openPage = openPage, closePlayer = { onOpenChange(false) },
                 onBusy = { actionsBusy = it }, expressive = activeExpressive)
         }
     } else {
         CompositionLocalProvider(LocalDialogBackdrop provides playerBackdrop) {
-            PlayerActionsSheet(model, actionsOpen, playerBackdrop,
+            PlayerActionsSheet(model, actionsOpen, playerBackdrop, lyricSizeInMoreSheet = appearance.lyricSizeInMoreSheet,
                 dismiss = { actionsOpen = false }, openPage = openPage, closePlayer = { onOpenChange(false) },
                 onBusy = { actionsBusy = it }, expressive = activeExpressive)
         }
@@ -2430,10 +2430,11 @@ private fun FullPlayerMetadataAndActionsLayer(
             menuAnchorY,
             m.w,
             menuMaxTop,
-            Modifier
+            showLyricSize = !appearance.lyricSizeInMoreSheet,
+            modifier = Modifier
                 .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
                 .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
-            onLyricMenuExpanded,
+            onExpandedChange = onLyricMenuExpanded,
         )
         val singAnchorX = if (landscapeGeom != null) {
             landscapeGeom.rightPaneX + landscapeGeom.rightPaneWidth - 44.dp

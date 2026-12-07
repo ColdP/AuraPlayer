@@ -458,19 +458,23 @@ private fun LazyListScope.songRows(
     onToggleSelect: ((Song) -> Unit)? = null,
     onLongPress: ((Song) -> Unit)? = null,
 ) {
-    items(tracks.chunked(columns), key = { it.first().key }) { row ->
+    val rowCount = (tracks.size + columns - 1) / columns
+    items(rowCount, key = { tracks[it * columns].key }) { rowIndex ->
+        val start = rowIndex * columns
+        val end = (start + columns).coerceAtMost(tracks.size)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            row.forEach { song ->
+            for (index in start until end) {
+                val song = tracks[index]
                 Box(Modifier.weight(1f)) {
                     SongRow(
                         song = song,
                         model = model,
                         onClick = {
                             if (selectionMode && onToggleSelect != null) onToggleSelect(song)
-                            else onPlay?.invoke(tracks.indexOf(song)) ?: model.play(tracks, tracks.indexOf(song))
+                            else onPlay?.invoke(index) ?: model.play(tracks, index)
                         },
                         onLongAction = onRemove?.let { { it(song) } },
                         selectionMode = selectionMode,
@@ -480,7 +484,7 @@ private fun LazyListScope.songRows(
                     )
                 }
             }
-            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            repeat(columns - (end - start)) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -1350,7 +1354,7 @@ internal fun CollectionPage(
                 hasMore = cloud.hasMore,
                 loading = cloud.loading,
                 failed = cloud.failed,
-                accountRequiredMissing = cloud.source == "playlist" && model.account == null,
+                accountRequiredMissing = cloud.source == "playlist" && cloud.playlist.provider != PROVIDER_QQ && model.account == null,
             )
         ) {
             model.loadMoreCloudSongsFor(cloud)

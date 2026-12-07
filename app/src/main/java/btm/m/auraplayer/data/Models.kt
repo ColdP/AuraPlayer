@@ -24,6 +24,7 @@ data class Song(
     val provider: String = "",
     val fileName: String = "",
     val vip: Boolean = false,
+    val albumRemoteId: String = "",
 ) { val key: String get() = if (cloud) (if (provider == "qq") "cloud:qq:$id" else "cloud:$id") else "local:$uri" }
 
 data class MusicCollection(val key: String, val title: String, val subtitle: String, val songs: List<Song>, val artwork: String = "")
@@ -32,6 +33,36 @@ data class MusicDirectory(val title: String, val collections: List<MusicCollecti
 
 data class CloudPlaylist(val id: Long, val name: String, val count: Int, val artwork: String, val specialType: Int = 0, val creatorId: Long = 0, val provider: String = "")
 data class CloudAccount(val userId: Long, val nickname: String, val avatar: String)
+data class CloudVipInfo(
+    val label: String = "",
+    val level: Int = 0,
+    val tier: String = "",
+    val active: Boolean = false,
+)
+data class CloudPurchasedAlbum(
+    val id: Long,
+    val title: String,
+    val artist: String,
+    val artwork: String,
+    val artistId: Long = 0L,
+    val boughtTime: Long = 0L,
+    val amount: Int = 1,
+    val trackCount: Int = 0,
+    val provider: String = "",
+    val remoteId: String = "",
+) {
+    fun toCatalogAlbum(): CatalogAlbum = CatalogAlbum(
+        id = id,
+        title = title,
+        artwork = artwork,
+        artistId = artistId,
+        artist = artist,
+        published = boughtTime,
+        count = trackCount,
+        provider = provider,
+        remoteId = remoteId,
+    )
+}
 data class CloudFollow(val userId: Long, val nickname: String, val avatar: String, val signature: String)
 
 /** Server supplied NetEase home recommendation item; never backed by the user's playlists. */
