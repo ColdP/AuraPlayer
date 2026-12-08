@@ -94,6 +94,7 @@ import btm.m.auraplayer.ui.player.SongActionRequest
 import java.util.Calendar
 import java.util.UUID
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -123,15 +124,22 @@ fun Artwork(
     adaptIrregular: Boolean = !circular,
     shape: Shape? = null,
     useMemoryPlaceholderScan: Boolean = true,
+    useLocalThumbnail: Boolean = false,
 ) {
     val context = LocalContext.current
     val fastScrolling = LocalFastScrolling.current
     val adapt = adaptIrregular && !circular && LocalAdaptIrregularCovers.current && uri.isNotBlank() && !fastScrolling
-    val cachedRatio = rememberCoverAspectRatio(uri, enabled = adapt)
+    val thumbnail = useLocalThumbnail && uri.startsWith("${LocalAudioArtwork.SCHEME}://")
+    val cachedBitmap = remember(uri, context, thumbnail, fastScrolling) {
+        if (thumbnail) LocalArtworkThumbnail(uri).cachedBitmap(SingletonImageLoader.get(context)) else null
+    }
+    val cachedRatio = rememberCoverAspectRatio(uri, enabled = adapt && !thumbnail)
     var measuredRatio by remember(uri, adapt) { mutableStateOf<Float?>(null) }
-    val aspectRatio = measuredRatio ?: cachedRatio
-    val request = remember(uri, context, fastScrolling, useMemoryPlaceholderScan) {
-        if (uri.isBlank() || fastScrolling) null
+    val aspectRatio = cachedBitmap?.let { normalizeCoverAspectRatio(it.width.toFloat(), it.height.toFloat()) }
+        ?: measuredRatio ?: cachedRatio
+    val request = remember(uri, context, fastScrolling, useMemoryPlaceholderScan, thumbnail, cachedBitmap) {
+        if (uri.isBlank() || fastScrolling || cachedBitmap != null) null
+        else if (thumbnail) LocalArtworkThumbnail(uri).request(context)
         else {
             val placeholderKey = if (useMemoryPlaceholderScan) {
                 findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), uri)?.key
@@ -150,22 +158,31 @@ fun Artwork(
         .background(Brush.linearGradient(listOf(MiuixTheme.colorScheme.primaryContainer, MiuixTheme.colorScheme.surfaceContainer)))
     Box(modifier, contentAlignment = Alignment.Center) {
         Box(cardModifier, contentAlignment = Alignment.Center) {
-            Text("♫", fontSize = 28.sp, color = MiuixTheme.colorScheme.primary.copy(alpha = .7f))
-            if (request != null) AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                onSuccess = { state ->
-                    if (adapt) {
-                        recordCoverAspectRatio(
-                            uri,
-                            state.result.image.width.toFloat(),
-                            state.result.image.height.toFloat(),
-                        )?.let { measuredRatio = it }
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (cachedBitmap != null) {
+                Image(
+                    bitmap = remember(cachedBitmap) { cachedBitmap.asImageBitmap() },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text("♫", fontSize = 28.sp, color = MiuixTheme.colorScheme.primary.copy(alpha = .7f))
+                if (request != null) AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        if (adapt) {
+                            recordCoverAspectRatio(
+                                uri,
+                                state.result.image.width.toFloat(),
+                                state.result.image.height.toFloat(),
+                            )?.let { measuredRatio = it }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
@@ -201,6 +218,7 @@ fun SongRow(
     onLongPress: (() -> Unit)? = null,
     dragHandleModifier: Modifier = Modifier,
     outerVerticalPadding: Dp = 2.dp,
+    useLocalThumbnail: Boolean = false,
 ) {
     val layout = LocalAuraLayout.current
     val artworkSize = if (layout.tablet) 48.dp else 44.dp
@@ -219,6 +237,17 @@ fun SongRow(
         )
     } else {
         Modifier.clickable(onClick = onClick)
+    }
+
+    @Composable
+    fun RowArtwork() {
+        Artwork(
+            song.artwork,
+            Modifier.size(artworkSize),
+            cornerRadius = ListArtworkCornerRadius,
+            useMemoryPlaceholderScan = false,
+            useLocalThumbnail = useLocalThumbnail,
+        )
     }
 
     @Composable
@@ -308,7 +337,7 @@ fun SongRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SelectionLeading()
-                Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius, useMemoryPlaceholderScan = false)
+                RowArtwork()
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(
                         song.title.ifBlank { tr("unknown_title", "未命名歌曲") },
@@ -367,7 +396,7 @@ fun SongRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SelectionLeading()
-                Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius, useMemoryPlaceholderScan = false)
+                RowArtwork()
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(
                         song.title.ifBlank { tr("unknown_title", "未命名歌曲") },
@@ -423,7 +452,7 @@ fun SongRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SelectionLeading()
-        Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius, useMemoryPlaceholderScan = false)
+        RowArtwork()
         Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
             Text(song.title.ifBlank { tr("unknown_title", "未命名歌曲") }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
@@ -464,6 +493,7 @@ private fun LazyListScope.songRows(
     selectedKeys: Set<String> = emptySet(),
     onToggleSelect: ((Song) -> Unit)? = null,
     onLongPress: ((Song) -> Unit)? = null,
+    useLocalThumbnails: Boolean = false,
 ) {
     val rowCount = (tracks.size + columns - 1) / columns
     items(rowCount, key = { tracks[it * columns].key }, contentType = { "song_row" }) { rowIndex ->
@@ -488,6 +518,7 @@ private fun LazyListScope.songRows(
                         selected = song.key in selectedKeys,
                         showDragHandle = false,
                         onLongPress = onLongPress?.let { { it(song) } },
+                        useLocalThumbnail = useLocalThumbnails,
                     )
                 }
             }
@@ -547,7 +578,46 @@ fun SongsPage(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    val context = LocalContext.current
+    val headerCount = if (model.hasPermission) 1 else 2
+    var firstViewportReady by remember { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Use the smallest song cover to cover the viewport across all row styles.
+        val viewportRows = (maxHeight / 44.dp).toInt().coerceIn(1, 40) + 1
+        val prefetchRows = 6
+        LaunchedEffect(songs, columns, headerCount, viewportRows, context) {
+            if (songs.isEmpty()) return@LaunchedEffect
+            fun songsInRows(startRow: Int, endRow: Int): List<Song> {
+                val start = ((startRow - headerCount).coerceAtLeast(0) * columns).coerceAtMost(songs.size)
+                val end = ((endRow - headerCount).coerceAtLeast(0) * columns).coerceAtMost(songs.size)
+                return songs.subList(start, end)
+            }
+
+            if (!firstViewportReady) {
+                val firstRow = listState.firstVisibleItemIndex
+                LocalArtworkThumbnail.prefetchCached(
+                    context,
+                    songsInRows(firstRow, firstRow + viewportRows + prefetchRows),
+                )
+                firstViewportReady = true
+            }
+
+            var lastStart = listState.firstVisibleItemIndex
+            snapshotFlow {
+                val items = listState.layoutInfo.visibleItemsInfo
+                items.firstOrNull()?.index?.let { it..items.last().index }
+            }.collectLatest { visible ->
+                if (visible == null) return@collectLatest
+                val before = songsInRows(visible.first - prefetchRows, visible.first)
+                val afterStart = visible.last + 1
+                val after = songsInRows(afterStart, afterStart + prefetchRows)
+                val upcoming = if (visible.first < lastStart) before + after else after + before
+                lastStart = visible.first
+                LocalArtworkThumbnail.prefetchCached(context, upcoming)
+            }
+        }
+        if (!firstViewportReady && (model.scanning || model.songs.isNotEmpty())) return@BoxWithConstraints
+
         CompositionLocalProvider(LocalFastScrolling provides isFastScrolling) {
             PullToRefresh(
                 isRefreshing = isRefreshing,
@@ -650,6 +720,7 @@ fun SongsPage(
                     selectedKeys = selectedKeys,
                     onToggleSelect = onToggleSelect,
                     onLongPress = onEnterSelection,
+                    useLocalThumbnails = true,
                 )
                 }
             }
@@ -659,7 +730,7 @@ fun SongsPage(
             songs = songs,
             sortOrder = model.songSort.order,
             columns = columns,
-            headerCount = if (!model.hasPermission) 2 else 1,
+            headerCount = headerCount,
             currentPlayingKey = model.current?.key,
             contentPadding = effectivePadding,
             onDraggingChange = { isFastScrolling = it },
@@ -1175,13 +1246,16 @@ private fun PlaylistHeroStretchBackdrop(
                 .fillMaxWidth()
                 .height(heroHeightDp)
                 .graphicsLayer {
-                    val gap = (heroTopWindow.value - pageTopWindow.value).coerceAtLeast(0f)
-                    if (gap > 0f && size.height > 0f) {
+                    val gap = heroTopWindow.value - pageTopWindow.value
+                    if (gap > 0.5f && size.height > 0f) {
+                        alpha = 1f
                         val scale = (size.height + gap) / size.height
                         scaleX = scale
                         scaleY = scale
                         transformOrigin = TransformOrigin(0.5f, 1f)
                         translationY = gap
+                    } else {
+                        alpha = 0f
                     }
                 },
         ) {

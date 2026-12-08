@@ -13,6 +13,12 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okio.Path.Companion.toOkioPath
 
 class AuraApplication : Application(), SingletonImageLoader.Factory {
+    internal val localArtworkThumbnailCache by lazy {
+        DiskCache.Builder()
+            .directory(noBackupFilesDir.resolve(LocalArtworkThumbnail.CACHE_DIRECTORY).toOkioPath())
+            .maxSizeBytes(128L * 1024 * 1024)
+            .build()
+    }
     lateinit var nowPlaying: btm.m.auraplayer.playback.NowPlayingSettings; private set
     lateinit var rearScreen: btm.m.auraplayer.rear.RearScreenSettings; private set
     lateinit var llmTranslation: btm.m.auraplayer.lyrics.LlmTranslationSettings; private set
@@ -110,6 +116,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
             add(CloudImageResizeInterceptor())
             add(OkHttpNetworkFetcherFactory(callFactory = { CloudHttpClient.media }))
             add(LocalAudioArtworkFetcher.Factory(context))
+            add(LocalArtworkThumbnail.Factory { localArtworkThumbnailCache })
         }
         .memoryCache { MemoryCache.Builder().maxSizePercent(context, .15).build() }
         .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
