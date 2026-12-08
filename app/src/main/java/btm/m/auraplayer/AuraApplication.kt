@@ -86,6 +86,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
             context = this,
             llmConfigProvider = { llmTranslation.current },
             llmApiKeyProvider = { llmTranslation.apiKeyFor() },
+            preferEmbeddedLyricsProvider = { nowPlaying.state.value.preferEmbeddedLyrics },
         )
         floatingLyrics = FloatingLyricsSettings(this)
         floatingLyricsController = btm.m.auraplayer.ui.FloatingLyricsOverlayController(this, floatingLyrics)

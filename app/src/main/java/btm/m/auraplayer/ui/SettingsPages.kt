@@ -44,7 +44,7 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                 Preference(tr("theme_color", "主题与颜色")) { open("theme") }
                 GlassDropdownPreference(
                     tr("app_glass_material", "材质"),
-                    listOf(tr("app_glass_material_glass", "Glass"), tr("app_glass_material_hyper", "Hyper Glass")),
+                    listOf(tr("app_glass_material_glass", "Liquid Glass"), tr("app_glass_material_hyper", "Hyper Glass")),
                     value.appGlassMaterial.ordinal,
                     backdrop = LocalToolbarBackdrop.current,
                 ) { index -> model.updateSettings { it.copy(appGlassMaterial = AppGlassMaterial.entries[index]) } }

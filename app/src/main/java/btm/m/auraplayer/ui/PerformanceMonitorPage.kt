@@ -338,7 +338,7 @@ fun PerformanceMonitorPage(
         AppUiStyle.ONE -> tr("style_one", "One")
     }
     val glassMaterialLabel = when (settings.appGlassMaterial) {
-        AppGlassMaterial.GLASS -> tr("app_glass_material_glass", "Glass")
+        AppGlassMaterial.GLASS -> tr("app_glass_material_glass", "Liquid Glass")
         AppGlassMaterial.HYPER_GLASS -> tr("app_glass_material_hyper", "Hyper Glass")
     }
     val uiSummaryText = buildString {

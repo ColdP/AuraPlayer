@@ -112,6 +112,7 @@ internal fun auraTabImageVector(index: Int) = when (index) {
 
 // Slightly tighter than the mini player's 13.dp artwork corners.
 internal val ListArtworkCornerRadius = 11.dp
+internal val LocalFastScrolling = compositionLocalOf { false }
 
 @Composable
 fun Artwork(
@@ -121,16 +122,22 @@ fun Artwork(
     cornerRadius: Dp = 16.dp,
     adaptIrregular: Boolean = !circular,
     shape: Shape? = null,
+    useMemoryPlaceholderScan: Boolean = true,
 ) {
     val context = LocalContext.current
-    val adapt = adaptIrregular && !circular && LocalAdaptIrregularCovers.current && uri.isNotBlank()
+    val fastScrolling = LocalFastScrolling.current
+    val adapt = adaptIrregular && !circular && LocalAdaptIrregularCovers.current && uri.isNotBlank() && !fastScrolling
     val cachedRatio = rememberCoverAspectRatio(uri, enabled = adapt)
     var measuredRatio by remember(uri, adapt) { mutableStateOf<Float?>(null) }
     val aspectRatio = measuredRatio ?: cachedRatio
-    val request = remember(uri, context) {
-        if (uri.isBlank()) null
+    val request = remember(uri, context, fastScrolling, useMemoryPlaceholderScan) {
+        if (uri.isBlank() || fastScrolling) null
         else {
-            val placeholderKey = findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), uri)?.key
+            val placeholderKey = if (useMemoryPlaceholderScan) {
+                findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), uri)?.key
+            } else {
+                null
+            }
             ImageRequest.Builder(context)
                 .data(uri)
                 .apply { if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey) }
@@ -301,7 +308,7 @@ fun SongRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SelectionLeading()
-                Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius)
+                Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius, useMemoryPlaceholderScan = false)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(
                         song.title.ifBlank { tr("unknown_title", "未命名歌曲") },
@@ -360,7 +367,7 @@ fun SongRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SelectionLeading()
-                Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius)
+                Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius, useMemoryPlaceholderScan = false)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(
                         song.title.ifBlank { tr("unknown_title", "未命名歌曲") },
@@ -416,7 +423,7 @@ fun SongRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SelectionLeading()
-        Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius)
+        Artwork(song.artwork, Modifier.size(artworkSize), cornerRadius = ListArtworkCornerRadius, useMemoryPlaceholderScan = false)
         Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
             Text(song.title.ifBlank { tr("unknown_title", "未命名歌曲") }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
@@ -459,7 +466,7 @@ private fun LazyListScope.songRows(
     onLongPress: ((Song) -> Unit)? = null,
 ) {
     val rowCount = (tracks.size + columns - 1) / columns
-    items(rowCount, key = { tracks[it * columns].key }) { rowIndex ->
+    items(rowCount, key = { tracks[it * columns].key }, contentType = { "song_row" }) { rowIndex ->
         val start = rowIndex * columns
         val end = (start + columns).coerceAtMost(tracks.size)
         Row(
@@ -512,8 +519,10 @@ fun SongsPage(
 ) {
     val songs = model.sortedSongs
     val columns = LocalAuraLayout.current.listColumns
+    val listState = rememberLazyListState()
     val pullToRefreshState = rememberPullToRefreshState()
     var isRefreshing by remember { mutableStateOf(false) }
+    var isFastScrolling by remember { mutableStateOf(false) }
     val effectivePadding = if (selectionMode) {
         PaddingValues(
             start = padding.calculateStartPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
@@ -538,23 +547,25 @@ fun SongsPage(
         }
     }
 
-    PullToRefresh(
-        isRefreshing = isRefreshing,
-        onRefresh = { isRefreshing = true },
-        modifier = Modifier.fillMaxSize(),
-        pullToRefreshState = pullToRefreshState,
-        contentPadding = effectivePadding,
-        topAppBarScrollBehavior = LocalPageScroll.current,
-        color = MiuixTheme.colorScheme.primary,
-        refreshTexts = listOf(
-            tr("pull_to_refresh", "下拉刷新"),
-            tr("release_to_refresh", "松开刷新"),
-            tr("refreshing", "正在刷新…"),
-            tr("refresh_completed", "刷新完成"),
-        ),
-    ) {
-        LazyColumn(pageContentModifier(), contentPadding = effectivePadding) {
-        item("song_categories") {
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalFastScrolling provides isFastScrolling) {
+            PullToRefresh(
+                isRefreshing = isRefreshing,
+                onRefresh = { isRefreshing = true },
+                modifier = Modifier.fillMaxSize(),
+                pullToRefreshState = pullToRefreshState,
+                contentPadding = effectivePadding,
+                topAppBarScrollBehavior = LocalPageScroll.current,
+                color = MiuixTheme.colorScheme.primary,
+                refreshTexts = listOf(
+                    tr("pull_to_refresh", "下拉刷新"),
+                    tr("release_to_refresh", "松开刷新"),
+                    tr("refreshing", "正在刷新…"),
+                    tr("refresh_completed", "刷新完成"),
+                ),
+            ) {
+                LazyColumn(pageContentModifier(), state = listState, contentPadding = effectivePadding) {
+        item("song_categories", contentType = "song_categories") {
             if (LocalAppUiStyle.current == AppUiStyle.ONE) {
                 val palette = rememberActiveOneUiPalette()
                 Row(
@@ -631,16 +642,28 @@ fun SongsPage(
         }
         if (!model.hasPermission) item { PermissionCard(requestPermission) }
         else if (model.songs.isEmpty()) item { EmptyState(tr("no_songs", "没有找到歌曲"), tr("check_filters", "请检查音乐权限、文件夹与筛选设置"), tr("rescan", "重新扫描"), { model.refreshLibrary() }) }
-        songRows(
-            tracks = songs,
-            model = model,
-            columns = columns,
-            selectionMode = selectionMode,
-            selectedKeys = selectedKeys,
-            onToggleSelect = onToggleSelect,
-            onLongPress = onEnterSelection,
-        )
+                songRows(
+                    tracks = songs,
+                    model = model,
+                    columns = columns,
+                    selectionMode = selectionMode,
+                    selectedKeys = selectedKeys,
+                    onToggleSelect = onToggleSelect,
+                    onLongPress = onEnterSelection,
+                )
+                }
+            }
         }
+        LocalSongsFastScroller(
+            listState = listState,
+            songs = songs,
+            sortOrder = model.songSort.order,
+            columns = columns,
+            headerCount = if (!model.hasPermission) 2 else 1,
+            currentPlayingKey = model.current?.key,
+            contentPadding = effectivePadding,
+            onDraggingChange = { isFastScrolling = it },
+        )
     }
 }
 

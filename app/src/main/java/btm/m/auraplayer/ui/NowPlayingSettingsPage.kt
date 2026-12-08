@@ -301,6 +301,14 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                     }
                 }
                 SwitchPreference(tr("player_lyrics_awake", "显示歌词时屏幕常亮"), checked = state.keepLyricsAwake) { value -> store.update { it.copy(keepLyricsAwake = value) } }
+                SwitchPreference(
+                    title = tr("player_prefer_embedded_lyrics", "优先显示音频内置歌词"),
+                    summary = tr("player_prefer_embedded_lyrics_summary", "本地歌曲包含内置歌词时优先显示，关闭后将优先匹配网络歌词"),
+                    checked = state.preferEmbeddedLyrics,
+                ) { value ->
+                    store.update { it.copy(preferEmbeddedLyrics = value) }
+                    app.lyricsRepository.clear()
+                }
                 SwitchPreference(tr("player_lyrics_immersive", "歌词自动沉浸"), checked = state.immersiveLyrics) { value -> store.update { it.copy(immersiveLyrics = value) } }
                 immersion.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
                     exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {

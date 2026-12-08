@@ -37,6 +37,7 @@ class LyricsRepository(
     private val context: Context,
     private val llmConfigProvider: () -> LlmTranslationConfig = { LlmTranslationConfig() },
     private val llmApiKeyProvider: () -> String = { "" },
+    private val preferEmbeddedLyricsProvider: () -> Boolean = { true },
 ) {
     private val cache = object : LinkedHashMap<String, ResolvedLyrics>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResolvedLyrics>) = size > 24
@@ -64,6 +65,7 @@ class LyricsRepository(
         var own = withContext(Dispatchers.IO) {
             if (song.cloud) readDiskLyrics(song.key) else local(song)
         }
+        val preferEmbedded = !song.cloud && preferEmbeddedLyricsProvider()
         val fromCloudDiskCache = song.cloud && own.isNotEmpty()
         var llmVersion: List<LyricLine>? = null
         var networkVersion: List<LyricLine>? = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
@@ -83,7 +85,7 @@ class LyricsRepository(
             emit(resolved)
         }
         if (own.isNotEmpty()) publish()
-        if (fromCloudDiskCache) {
+        if (fromCloudDiskCache || (preferEmbedded && own.isNotEmpty())) {
             val llmConfig = llmConfigProvider()
             val llmApiKey = llmApiKeyProvider()
             if (llmConfig.enabled && !LlmLyricLanguageSupport.isSameLanguage(llmConfig, own)) {
@@ -135,7 +137,7 @@ class LyricsRepository(
                     OnlineLyrics.ask(source, query)?.let { LyricParse.parse(it.body, it.translation, it.roma) }.orEmpty()
                 } }
             }
-            var rank = if (own.isEmpty()) Int.MAX_VALUE else -1
+            var rank = if (own.isEmpty() || !preferEmbedded) Int.MAX_VALUE else -1
             var grace: Answer? = null
             val overallDeadline = android.os.SystemClock.uptimeMillis() + 8000L
             var deadline = overallDeadline

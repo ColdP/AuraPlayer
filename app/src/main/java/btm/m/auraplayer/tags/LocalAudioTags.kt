@@ -118,6 +118,10 @@ internal object LocalAudioTags {
 
     suspend fun importCover(context: Context, uri: Uri): TagCover = withContext(Dispatchers.IO) {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(32 * 1024 * 1024 + 1) } ?: error("IMAGE_UNREADABLE")
+        importCoverBytes(bytes)
+    }
+
+    suspend fun importCoverBytes(bytes: ByteArray): TagCover = withContext(Dispatchers.IO) {
         require(bytes.size <= 32 * 1024 * 1024) { "IMAGE_TOO_LARGE" }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -209,9 +213,12 @@ internal object LocalAudioTags {
             if (it.moveToFirst()) it.getString(0) else null
         }
         val direct = path?.let(::File)?.takeIf { it.isFile && it.canRead() }
-        if (direct != null) return AudioTagFiles.read(direct)[AudioTagField.LYRICS]
+        if (direct != null) {
+            val hit = runCatching { AudioTagFiles.readEmbeddedLyrics(direct) }.getOrDefault("")
+            if (hit.isNotBlank()) return hit
+        }
         val (file, _) = source(context, song)
-        try { return AudioTagFiles.read(file)[AudioTagField.LYRICS] }
+        try { return AudioTagFiles.readEmbeddedLyrics(file) }
         finally { file.parentFile!!.deleteRecursively() }
     }
 }

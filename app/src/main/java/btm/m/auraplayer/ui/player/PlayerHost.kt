@@ -2434,7 +2434,10 @@ private fun FullPlayerMetadataAndActionsLayer(
                         scaleX = 1f - .08f * m.p
                         scaleY = scaleX
                     }
-                    .blur(m.shareChromeBlur + if (landscapeGeom != null) ((1f - moreVis) * 14f).dp else 0.dp),
+                    .blur(
+                        m.shareChromeBlur + if (landscapeGeom != null) ((1f - moreVis) * 14f).dp else 0.dp,
+                        BlurredEdgeTreatment.Unbounded,
+                    ),
             )
         }
     }
@@ -2887,7 +2890,7 @@ private fun PlayerMoreActionButton(
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier.clip(RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+    Box(modifier, contentAlignment = Alignment.Center) {
         when {
             expressive != null -> MaterialExpressiveMoreButton(
                 label = tr("more", "更多"),
@@ -2905,15 +2908,36 @@ private fun PlayerMoreActionButton(
                 enabled = enabled,
                 onClick = onMore,
             )
-            else -> Box(Modifier.fillMaxSize().clickable(enabled = enabled, onClick = onMore), contentAlignment = Alignment.Center) {
-                val ink = LocalPlayerSurfaceStyle.current.activeInk
-                Box(Modifier.size(CoverThemeHeaderVisualSize).playerMenuMaterial(miuixBackdrop, menuTint, 50.dp)) {
-                    Image(
-                        AuraMoreHorizontalIcon,
-                        tr("more", "更多"),
-                        Modifier.align(Alignment.Center).size(24.dp * PlayerIconScale * .92f),
-                        colorFilter = ColorFilter.tint(ink),
-                    )
+            else -> {
+                val interactionSource = remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            enabled = enabled,
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onMore,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val ink = LocalPlayerSurfaceStyle.current.activeInk
+                    Box(
+                        Modifier
+                            .size(CoverThemeHeaderVisualSize)
+                            .playerMenuMaterial(miuixBackdrop, menuTint, 50.dp)
+                            .clip(CircleShape)
+                            .indication(interactionSource, LocalIndication.current),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            AuraMoreHorizontalIcon,
+                            tr("more", "更多"),
+                            Modifier.size(24.dp * PlayerIconScale * .92f),
+                            colorFilter = ColorFilter.tint(ink),
+                        )
+                    }
                 }
             }
         }
@@ -2958,10 +2982,15 @@ private fun PlayerSpatialCubeButton(
         oneUi != null -> inkColor
         else -> inkColor
     }.copy(alpha = iconAlpha)
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
-        modifier
-            .clip(RoundedCornerShape(50))
-            .clickable(enabled = enabled, onClick = onClick),
+        modifier.clickable(
+            enabled = enabled,
+            interactionSource = interactionSource,
+            indication = null,
+            role = Role.Button,
+            onClick = onClick,
+        ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -2971,9 +3000,10 @@ private fun PlayerSpatialCubeButton(
                     if (expressive != null || oneUi != null) {
                         Modifier.clip(CircleShape).background(bgTint)
                     } else {
-                        Modifier.playerMenuMaterial(miuixBackdrop, bgTint, 50.dp)
+                        Modifier.playerMenuMaterial(miuixBackdrop, bgTint, 50.dp).clip(CircleShape)
                     },
-                ),
+                )
+                .indication(interactionSource, LocalIndication.current),
             contentAlignment = Alignment.Center,
         ) {
             Image(
