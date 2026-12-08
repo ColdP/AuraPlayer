@@ -81,6 +81,9 @@ class PlaybackService : MediaSessionService() {
     private var audioDeviceCallback: AudioDeviceCallback? = null
     private val serviceScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     private val state by lazy { getSharedPreferences("aura.playback.queue", MODE_PRIVATE) }
+    private val playbackPreferences by lazy { PlaybackPreferences(this) }
+    private var sleepTimer: PlaybackSleepTimer? = null
+    internal val sleepTimerEnd: SleepTimerEnd? get() = sleepTimer?.end
     private var auraMix: AuraMixManager? = null
     private var neteaseScrobble: NeteaseScrobbleTracker? = null
     private var listeningProfile: ListeningProfileTracker? = null
@@ -213,6 +216,7 @@ class PlaybackService : MediaSessionService() {
         player.repeatMode = state.getInt("repeatMode", androidx.media3.common.Player.REPEAT_MODE_ALL)
             .coerceIn(androidx.media3.common.Player.REPEAT_MODE_OFF, androidx.media3.common.Player.REPEAT_MODE_ALL)
         player.shuffleModeEnabled = state.getBoolean("shuffle", false)
+        sleepTimer = PlaybackSleepTimer(player)
         auraMix = AuraMixManager(this, player, mediaSourceFactory, app.effects, app.auraMix, serviceScope)
         val scrobbleTracker = NeteaseScrobbleTracker(app).also {
             neteaseScrobble = it
@@ -421,13 +425,12 @@ class PlaybackService : MediaSessionService() {
             }
         }
         serviceScope.launch {
-            val prefs = PlaybackPreferences(this@PlaybackService)
             var lastSavedPosition = -1L
             var elapsedTicks = 0
             while (true) {
-                val deadline = prefs.sleepDeadline
+                val deadline = playbackPreferences.sleepDeadline
                 if (deadline > 0 && android.os.SystemClock.elapsedRealtime() >= deadline) {
-                    prefs.sleepDeadline = 0L
+                    playbackPreferences.sleepDeadline = 0L
                     transport.pause()
                 }
                 scrobbleTracker.onTick(player)
@@ -636,6 +639,15 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    internal fun setSleepTimerEnd(target: SleepTimerEnd?) {
+        if (target == null) {
+            sleepTimer?.cancel()
+        } else if (sleepTimer?.start(target) == true) {
+            playbackPreferences.sleepDeadline = 0L
+        }
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         session?.player?.let(::saveState)
         if (session?.player?.playWhenReady != true) {
@@ -663,6 +675,7 @@ class PlaybackService : MediaSessionService() {
         transportInstance = null
         session?.run { saveState(player); player.release(); release() }
         session = null
+        sleepTimer = null
         lastAppliedLyricsButtonActive = null
         (application as AuraApplication).cutoutRingController.notifyPlaybackChanged()
         (application as AuraApplication).floatingLyricsController.notifyPlaybackChanged()
@@ -735,7 +748,7 @@ class PlaybackService : MediaSessionService() {
             .putInt("index", player.currentMediaItemIndex)
             .putLong("position", player.currentPosition.coerceAtLeast(0L))
             .putBoolean("playing", player.playWhenReady && player.playbackState != androidx.media3.common.Player.STATE_ENDED)
-            .putInt("repeatMode", player.repeatMode)
+            .putInt("repeatMode", sleepTimer?.repeatModeToSave ?: player.repeatMode)
             .putBoolean("shuffle", player.shuffleModeEnabled)
         repeat(player.mediaItemCount) { index ->
             val item = player.getMediaItemAt(index)

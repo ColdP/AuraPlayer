@@ -730,6 +730,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                     openPurchased = { open("cloud_purchased") },
                                     openQqPurchased = { open("qq_purchased") },
                                     openQqCharts = { open("qq_charts") },
+                                    openLyricBookmarks = { open("lyric_bookmarks") },
                                 )
                                 2 -> SongsPage(
                                     model = model,
@@ -749,7 +750,14 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         }
                                     },
                                 ) { secondary ->
-                                    open(when (secondary) { 0 -> "albums"; 1 -> "artists"; else -> "localPlaylists" })
+                                    open(
+                                        when (secondary) {
+                                            0 -> "albums"
+                                            1 -> "artists"
+                                            2 -> "localPlaylists"
+                                            else -> "lyric_bookmarks"
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -1163,6 +1171,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "update_log" -> tr("update_log", "更新日志")
         "donate" -> tr("donate", "捐赠")
         "localPlaylists" -> tr("playback_lists", "播放列表")
+        "lyric_bookmarks" -> tr("lyric_bookmarks", "歌词收藏夹")
         "albums" -> tr("albums", "专辑")
         "artists" -> tr("artists", "艺术家")
         "collection" -> collection?.title.orEmpty()
@@ -1179,7 +1188,11 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         return
     }
     if (page == "lyricShare") {
-        LyricShareRoute(model, back, isActive)
+        LyricShareRoute(model, back, isActive, onOpenBookmarks = { open("lyric_bookmarks") })
+        return
+    }
+    if (page == "lyric_bookmarks") {
+        LyricBookmarksPage(model = model, back = back, open = open)
         return
     }
     if (page == "spatial_cover_preview") {

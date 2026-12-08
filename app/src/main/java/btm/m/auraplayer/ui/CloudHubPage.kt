@@ -47,6 +47,7 @@ import top.yukonga.miuix.kmp.glass.GlassTabColors
 import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Album1
+import top.yukonga.miuix.kmp.icon.symbol.BookmarkSelected
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Music1
 import top.yukonga.miuix.kmp.icon.symbol.Notes
@@ -66,6 +67,7 @@ internal fun CloudHubPage(
     openPurchased: () -> Unit,
     openQqPurchased: () -> Unit,
     openQqCharts: () -> Unit,
+    openLyricBookmarks: () -> Unit,
 ) {
     val user = model.account
     val settings = model.settings.value
@@ -167,6 +169,7 @@ internal fun CloudHubPage(
                     )
                 }
                 item("netease_quick_cards") {
+                    val bookmarks = remember(model.lyricBookmarks.revision) { model.lyricBookmarks.all() }
                     val quickCards = listOf(
                         CloudQuickCardData(
                             key = "liked",
@@ -248,6 +251,15 @@ internal fun CloudHubPage(
                             fallbackIcon = MiuixIcons.Symbol.Music1.toImageVector(),
                             playable = false,
                             onClick = { if (user == null) login() else openFollows() },
+                        ),
+                        CloudQuickCardData(
+                            key = "lyric_bookmarks",
+                            title = tr("lyric_bookmarks", "歌词收藏夹"),
+                            count = bookmarks.size.takeIf { it > 0 },
+                            artwork = bookmarks.firstOrNull { it.songArtwork.isNotBlank() }?.songArtwork.orEmpty(),
+                            fallbackIcon = MiuixIcons.Symbol.BookmarkSelected.toImageVector(),
+                            playable = false,
+                            onClick = openLyricBookmarks,
                         ),
                         CloudQuickCardData(
                             key = "purchased",

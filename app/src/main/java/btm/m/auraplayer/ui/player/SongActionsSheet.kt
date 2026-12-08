@@ -22,7 +22,7 @@ import com.kyant.backdrop.Backdrop
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AddFolder
-import top.yukonga.miuix.kmp.icon.symbol.Album1
+import top.yukonga.miuix.kmp.icon.symbol.Album2
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
@@ -160,7 +160,7 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
             }
             divider()
             Column(groupModifier, verticalArrangement = Arrangement.spacedBy(if (expressive != null) 2.dp else 0.dp)) {
-                action(MiuixIcons.Symbol.Album1.toImageVector(), tr("album", "专辑"), song.album, song.albumId > 0 || !song.cloud,
+                action(MiuixIcons.Symbol.Album2.toImageVector(), tr("album", "专辑"), song.album, song.albumId > 0 || !song.cloud,
                     position = SheetItemPosition.TOP) { model.openSongAlbum(song); dismiss() }
                 val artistPosition = SheetItemPosition.MIDDLE
                 if (artists.size > 1) SheetDropdown(MiuixIcons.Symbol.ContactsCircle.toImageVector(), tr("artist", "艺术家"), song.artist, request.backdrop,

@@ -27,7 +27,7 @@ import btm.m.auraplayer.playback.*
 import btm.m.auraplayer.ui.*
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Album1
+import top.yukonga.miuix.kmp.icon.symbol.Album2
 import top.yukonga.miuix.kmp.icon.symbol.AppRecording
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.EditSubtitle
@@ -161,7 +161,7 @@ internal fun PlayerActionsSheet(
             }
             divider()
             Column(group1Modifier, verticalArrangement = Arrangement.spacedBy(if (effectiveExpressive != null) 2.dp else 0.dp)) {
-                action(MiuixIcons.Symbol.Album1.toImageVector(), tr("album", "专辑"), song.album, !song.cloud || song.albumId > 0, position = SheetItemPosition.TOP) {
+                action(MiuixIcons.Symbol.Album2.toImageVector(), tr("album", "专辑"), song.album, !song.cloud || song.albumId > 0, position = SheetItemPosition.TOP) {
                     openCollectionFromSheet { model.openSongAlbum(song) }
                 }
                 val artistPos = SheetItemPosition.MIDDLE
@@ -197,14 +197,35 @@ internal fun PlayerActionsSheet(
             }
             divider()
             Column(group1Modifier, verticalArrangement = Arrangement.spacedBy(if (effectiveExpressive != null) 2.dp else 0.dp)) {
-                SheetDropdown(MiuixIcons.Symbol.Timer.toImageVector(), tr("sleep_timer", "定时关闭"),
-                    if (model.sleepRemaining > 0) timerText(model.sleepRemaining) else tr("timer_off", "未开启"), menuBackdrop,
-                    DropdownEntry(listOf(DropdownItem(tr("cancel_timer", "取消定时关闭"), selected = model.sleepRemaining == 0L, onClick = { model.setSleepTimer(0) })) +
-                        listOf(5, 10, 15, 30, 45, 60, 90, 120).map { minutes ->
-                            DropdownItem("$minutes ${tr("minutes", "分钟")}",
-                                selected = model.sleepRemaining > 0 && model.playbackPreferences.sleepMinutes == minutes,
-                                onClick = { model.setSleepTimer(minutes) })
-                        }), expressive = effectiveExpressive, position = SheetItemPosition.TOP)
+                val timerEnd = model.sleepTimerEnd
+                val timerRunning = model.sleepRemaining > 0
+                val albumEnd = tr("sleep_timer_album_end", "当前专辑播完")
+                val queueEnd = tr("sleep_timer_queue_end", "当前队列播完")
+                SheetDropdown(
+                    icon = MiuixIcons.Symbol.Timer.toImageVector(),
+                    title = tr("sleep_timer", "定时关闭"),
+                    summary = when (timerEnd) {
+                        SleepTimerEnd.ALBUM -> albumEnd
+                        SleepTimerEnd.QUEUE -> queueEnd
+                        null -> if (timerRunning) timerText(model.sleepRemaining) else tr("timer_off", "未开启")
+                    },
+                    backdrop = menuBackdrop,
+                    entry = DropdownEntry(buildList {
+                        add(DropdownItem(tr("cancel_timer", "取消定时关闭"),
+                            selected = !timerRunning && timerEnd == null, onClick = { model.setSleepTimer(0) }))
+                        add(DropdownItem(albumEnd, selected = timerEnd == SleepTimerEnd.ALBUM,
+                            onClick = { model.setSleepTimerEnd(SleepTimerEnd.ALBUM) }))
+                        add(DropdownItem(queueEnd, selected = timerEnd == SleepTimerEnd.QUEUE,
+                            onClick = { model.setSleepTimerEnd(SleepTimerEnd.QUEUE) }))
+                        for (minutes in listOf(5, 10, 15, 30, 45, 60, 90, 120)) {
+                            add(DropdownItem("$minutes ${tr("minutes", "分钟")}",
+                                selected = timerRunning && model.playbackPreferences.sleepMinutes == minutes,
+                                onClick = { model.setSleepTimer(minutes) }))
+                        }
+                    }),
+                    expressive = effectiveExpressive,
+                    position = SheetItemPosition.TOP,
+                )
                 val speeds = listOf(.5f, .75f, 1f, 1.5f, 2f, 3f)
                 SheetDropdown(MiuixIcons.Symbol.SearchDevice.toImageVector(), tr("playback_speed", "倍速播放"), speedText(model.playbackSpeed), menuBackdrop,
                     DropdownEntry(speeds.map { speed -> DropdownItem(speedText(speed), selected = speed == model.playbackSpeed, onClick = { model.changePlaybackSpeed(speed) }) }),

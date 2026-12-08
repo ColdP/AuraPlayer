@@ -24,6 +24,7 @@ import btm.m.auraplayer.data.*
 import btm.m.auraplayer.lyrics.LlmTranslationConfig
 import btm.m.auraplayer.lyrics.LlmTranslator
 import btm.m.auraplayer.playback.PlaybackService
+import btm.m.auraplayer.playback.SleepTimerEnd
 import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -47,6 +48,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val app = application as AuraApplication
     val settings get() = app.settings
     val history get() = app.history
+    val lyricBookmarks get() = app.lyricBookmarks
     val songSort = SongSortSettings(application)
     val playlistSort = PlaylistSortSettings(application)
     var sortedSongs by mutableStateOf<List<Song>>(emptyList()); private set
@@ -174,6 +176,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var qualityDetails by mutableStateOf<List<btm.m.auraplayer.playback.CloudQuality>>(emptyList()); private set
     var playbackSpeed by mutableFloatStateOf(playbackPreferences.speed); private set
     var sleepRemaining by mutableLongStateOf(0L); private set
+    internal var sleepTimerEnd by mutableStateOf<SleepTimerEnd?>(null); private set
     var downloadBusy by mutableStateOf(false); private set
     var downloadedSongs by mutableStateOf<List<Song>>(emptyList()); private set
     private val downloadsPreferences = btm.m.auraplayer.download.MusicDownloads.completedPreferences(application)
@@ -186,8 +189,72 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private var audioJob: Job? = null
     var audioFormat by mutableStateOf<androidx.media3.common.Format?>(null); private set
     var lyrics by mutableStateOf<List<btm.m.auraplayer.lyrics.LyricLine>>(emptyList()); private set
+    data class LyricShareDraft(
+        val song: Song,
+        val lines: List<btm.m.auraplayer.lyrics.LyricLine>,
+        val startInPosterStudio: Boolean = true,
+        val note: String = "",
+    )
     var lyricShareInitialIndex by mutableIntStateOf(-1); private set
-    fun prepareLyricShare(index: Int) { lyricShareInitialIndex = index }
+    var lyricShareDraft by mutableStateOf<LyricShareDraft?>(null); private set
+    fun prepareLyricShare(index: Int) {
+        lyricShareDraft = null
+        lyricShareInitialIndex = index
+    }
+    fun prepareLyricShareFromBookmark(bookmark: LyricBookmark) {
+        val resolvedSong = resolveSongForBookmark(bookmark)
+        lyricShareInitialIndex = -1
+        lyricShareDraft = LyricShareDraft(
+            song = resolvedSong,
+            lines = bookmark.toLyricLines(),
+            startInPosterStudio = true,
+            note = bookmark.note.trim(),
+        )
+    }
+    fun clearLyricShareDraft() { lyricShareDraft = null }
+    fun resolveSongForBookmark(bookmark: LyricBookmark): Song =
+        songs.firstOrNull { it.key == bookmark.songKey }
+            ?: knownSongs[bookmark.songKey]
+            ?: bookmark.toSong()
+    fun playSongAtPosition(song: Song, positionMs: Long): Boolean {
+        val player = controller ?: run {
+            error = tr("player_connecting", "播放服务正在连接，请稍后重试")
+            return false
+        }
+        val targetPosition = positionMs.coerceAtLeast(0L)
+        if (current?.key == song.key) {
+            val clamped = if (duration > 0L) targetPosition.coerceIn(0L, duration) else targetPosition
+            player.seekTo(clamped)
+            position = clamped
+            if (!player.isPlaying) {
+                player.prepare()
+                player.play()
+            }
+            return true
+        }
+        cancelHeartbeat()
+        originalHeartbeatQueue = null
+        roamingModeActive = false
+        lastExitedRoamingAtMs = 0L
+        roamingRefreshJob?.cancel()
+        roamingLoadMoreJob?.cancel()
+        if (playbackMode == HEARTBEAT_PLAYBACK_MODE || playbackMode == ROAMING_PLAYBACK_MODE) playbackMode = 0
+        cloudQueue = null
+        val queueSongs = if (!song.cloud && sortedSongs.any { it.key == song.key }) sortedSongs else listOf(song)
+        val startIndex = queueSongs.indexOfFirst { it.key == song.key }.coerceAtLeast(0)
+        knownSongs.putAll(queueSongs.associateBy { it.key })
+        val items = queueSongs.map { mediaItem(it, 0L) }
+        playbackMode = when {
+            player.repeatMode == Player.REPEAT_MODE_ONE -> 2
+            player.shuffleModeEnabled -> 1
+            else -> 0
+        }
+        player.setMediaItems(items, startIndex, targetPosition)
+        position = targetPosition
+        player.prepare()
+        player.play()
+        return true
+    }
     var lyricsLoading by mutableStateOf(false); private set
     private val lyricRepository get() = app.lyricsRepository
     private var lyricJob: Job? = null
@@ -624,6 +691,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     position = player.currentPosition.coerceAtLeast(0)
                     duration = player.duration.takeIf { it > 0 } ?: current?.duration ?: 0
                     sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    sleepTimerEnd = PlaybackService.activeInstance?.sleepTimerEnd
                 }
                 delay(100)
             }
@@ -1241,6 +1309,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun togglePlayback() { controller?.let { if (it.playWhenReady) it.pause() else it.play() } }
+    fun pausePlayback() { controller?.let { if (it.playWhenReady || it.isPlaying) it.pause() } }
     fun next() { controller?.seekToNextMediaItem() }
     fun previous() { controller?.seekToPrevious() }
     fun enqueueNext(song: Song) {
@@ -1270,9 +1339,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         playbackPreferences.speed = value; playbackSpeed = value
     }
     fun setSleepTimer(minutes: Int) {
+        PlaybackService.activeInstance?.setSleepTimerEnd(null)
+        sleepTimerEnd = null
         playbackPreferences.sleepMinutes = minutes
         playbackPreferences.sleepDeadline = if (minutes > 0) android.os.SystemClock.elapsedRealtime() + minutes * 60_000L else 0L
         sleepRemaining = if (minutes > 0) minutes * 60_000L else 0L
+    }
+    internal fun setSleepTimerEnd(target: SleepTimerEnd) {
+        val service = PlaybackService.activeInstance ?: return
+        service.setSleepTimerEnd(target)
+        sleepTimerEnd = service.sleepTimerEnd
+        sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     }
     fun download(song: Song, quality: btm.m.auraplayer.playback.StreamQuality, complete: (Boolean) -> Unit) {
         if (!song.netease || downloadBusy) { if (song.isQq) complete(false); return }

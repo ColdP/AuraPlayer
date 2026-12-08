@@ -2,6 +2,8 @@
 package btm.m.auraplayer.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.runtime.Composable
@@ -34,6 +36,7 @@ import com.kyant.backdrop.shadow.Shadow
 import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
 import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbarDefaults
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.material.EdgeStroke
@@ -186,4 +189,49 @@ internal fun Modifier.drawAppGlassPlainBackdrop(
     return hyperGlassSurface(backdrop, outline, stroke = null, shadow = null)
         .clip(outline)
         .drawBehind(onDrawSurface)
+}
+
+@Composable
+internal fun rememberMiuixBackdropFromKyant(backdrop: Backdrop?): MiuixBackdrop? =
+    if (backdrop != null && LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()) {
+        remember(backdrop) { MiuixBackdropSource(backdrop) }
+    } else null
+
+/** Capsule GlassFloatingToolbar that adapts to Backdrop and Liquid Glass / Hyper Glass / UI styles. */
+@Composable
+internal fun AuraCapsuleGlassFloatingToolbar(
+    modifier: Modifier = Modifier,
+    backdrop: Backdrop? = LocalToolbarBackdrop.current,
+    outSidePadding: PaddingValues = PaddingValues(0.dp),
+    content: @Composable () -> Unit,
+) {
+    val capsuleShape = remember {
+        GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50))
+    }
+    if (usesHyperGlass()) {
+        GlassFloatingToolbar(
+            modifier = modifier,
+            backdrop = rememberMiuixBackdropFromKyant(backdrop),
+            cornerRadius = GlassFloatingToolbarDefaults.CornerRadius,
+            shape = capsuleShape,
+            outSidePadding = outSidePadding,
+            material = GlassFloatingToolbarDefaults.material().translucentHyperGlass(),
+            stroke = GlassFloatingToolbarDefaults.stroke(),
+            shadow = GlassShadows.Regular,
+            fill = GlassFloatingToolbarDefaults.fill(),
+            content = content,
+        )
+    } else {
+        GlassFloatingToolbar(
+            modifier = modifier.glassMenuSurface(backdrop, CircleShape),
+            backdrop = null,
+            cornerRadius = GlassFloatingToolbarDefaults.CornerRadius,
+            shape = capsuleShape,
+            outSidePadding = outSidePadding,
+            fill = Color.Transparent,
+            stroke = null,
+            shadow = null,
+            content = content,
+        )
+    }
 }

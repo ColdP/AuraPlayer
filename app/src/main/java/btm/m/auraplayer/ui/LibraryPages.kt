@@ -636,67 +636,78 @@ fun SongsPage(
             ) {
                 LazyColumn(pageContentModifier(), state = listState, contentPadding = effectivePadding) {
         item("song_categories", contentType = "song_categories") {
+            val bookmarkCount = remember(model.lyricBookmarks.revision) { model.lyricBookmarks.count() }
+            val categoryItems = listOf(
+                tr("albums", "专辑") to 0,
+                tr("artists", "艺术家") to 1,
+                tr("playback_lists", "播放列表") to 2,
+                tr("lyric_bookmarks", "歌词收藏夹") to 3,
+            )
             if (LocalAppUiStyle.current == AppUiStyle.ONE) {
                 val palette = rememberActiveOneUiPalette()
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val items = listOf(
-                        tr("albums", "专辑") to 0,
-                        tr("artists", "艺术家") to 1,
-                        tr("playback_lists", "播放列表") to 2,
-                    )
-                    items.forEach { (label, target) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(Color(palette.card))
-                                .clickable { onOpenSecondary(target) }
-                                .padding(horizontal = 10.dp, vertical = 14.dp),
-                            contentAlignment = Alignment.Center,
+                    categoryItems.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = label,
-                                color = Color(palette.accentDeep),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            rowItems.forEach { (label, target) ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(Color(palette.card))
+                                        .clickable { onOpenSecondary(target) }
+                                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = Color(palette.accentDeep),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             } else if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
                 val scheme = rememberActiveExpressiveScheme()
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val items = listOf(
-                        tr("albums", "专辑") to 0,
-                        tr("artists", "艺术家") to 1,
-                        tr("playback_lists", "播放列表") to 2,
-                    )
-                    items.forEach { (label, target) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(scheme.secondaryContainer)
-                                .clickable { onOpenSecondary(target) }
-                                .padding(horizontal = 10.dp, vertical = 14.dp),
-                            contentAlignment = Alignment.Center,
+                    categoryItems.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = label,
-                                color = scheme.onSecondaryContainer,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            rowItems.forEach { (label, target) ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(scheme.secondaryContainer)
+                                        .clickable { onOpenSecondary(target) }
+                                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = scheme.onSecondaryContainer,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -706,6 +717,11 @@ fun SongsPage(
                         Preference(tr("albums", "专辑"), onClick = { onOpenSecondary(0) })
                         Preference(tr("artists", "艺术家"), onClick = { onOpenSecondary(1) })
                         Preference(tr("playback_lists", "播放列表"), onClick = { onOpenSecondary(2) })
+                        Preference(
+                            tr("lyric_bookmarks", "歌词收藏夹"),
+                            summary = bookmarkCount.takeIf { it > 0 }?.let { tr("lyric_bookmarks_count_badge", "%d 条").format(it) },
+                            onClick = { onOpenSecondary(3) },
+                        )
                     }
                 }
             }

@@ -37,6 +37,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var hyperIslandLyricsController: btm.m.auraplayer.playback.HyperIslandLyricsController; private set
     internal lateinit var navigationMaterial: btm.m.auraplayer.ui.navigation.NavigationMaterialStore; private set
     lateinit var history: LibraryHistory; private set
+    lateinit var lyricBookmarks: LyricBookmarkStore; private set
     lateinit var neteaseListenStore: NeteaseListenStore; private set
     lateinit var listeningProfileStore: ListeningProfileStore; private set
     lateinit var session: SecureSession; private set
@@ -62,6 +63,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         auraSing = btm.m.auraplayer.sing.AuraSingEngine(this)
         auraMix = btm.m.auraplayer.auramix.AuraMixSettings(this)
         history = LibraryHistory(this)
+        lyricBookmarks = LyricBookmarkStore(this)
         neteaseListenStore = NeteaseListenStore(this)
         listeningProfileStore = ListeningProfileStore(this)
         session = SecureSession(this)

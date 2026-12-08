@@ -339,6 +339,8 @@ private data class PosterRenderProps(
     val customBackgroundBlur: Float,
     val paperDarkMode: Boolean,
     val colors: PosterPalette,
+    val note: String = "",
+    val showNote: Boolean = false,
 )
 
 private const val SHARE_THEME_STATIC_PHASE = 2.4f
@@ -399,6 +401,8 @@ internal fun SharePosterCard(
     tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
     tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
     tokyoWeather: PlayerWeather = PlayerWeather.NONE,
+    note: String = "",
+    showNote: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val targetColors = posterPalette(template.id, coverPalette, paperDarkMode)
@@ -426,6 +430,8 @@ internal fun SharePosterCard(
         customBackgroundBlur = customBackgroundBlur,
         paperDarkMode = paperDarkMode,
         colors = colors,
+        note = note,
+        showNote = showNote,
     )
 
     Box(modifier.clip(RoundedCornerShape(cornerDp)).clipToBounds().posterColorFilter(filter)) {
@@ -1147,6 +1153,111 @@ private fun LyricsColumn(props: PosterRenderProps, align: TextAlign) {
                 }
             }
         }
+        if (props.showNote && props.note.isNotBlank()) {
+            PosterNoteBlock(
+                note = props.note,
+                props = props,
+                align = align,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PosterNoteBlock(
+    note: String,
+    props: PosterRenderProps,
+    align: TextAlign,
+) {
+    val isCentered = align == TextAlign.Center
+    val noteSize = (12.2f * props.lyricSize.scale).coerceIn(11f, 15.5f).sp
+    val noteLineHeight = (18f * props.lyricSize.scale).coerceIn(16f, 22f).sp
+    val badgeColor = props.colors.accent
+    val surfaceColor = props.colors.ink.copy(alpha = 0.08f)
+    val borderColor = props.colors.ink.copy(alpha = 0.14f)
+
+    Spacer(Modifier.height(6.dp))
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(surfaceColor)
+            .border(0.75.dp, borderColor, RoundedCornerShape(12.dp))
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+    ) {
+        if (isCentered) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.width(12.dp).height(1.dp).background(badgeColor.copy(alpha = 0.7f)))
+                    Text(
+                        text = tr("share_poster_note_badge", "NOTE"),
+                        color = badgeColor.copy(alpha = 0.9f),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = props.fontFamily,
+                        letterSpacing = 1.4.sp,
+                    )
+                    Box(Modifier.width(12.dp).height(1.dp).background(badgeColor.copy(alpha = 0.7f)))
+                }
+                Text(
+                    text = note,
+                    color = props.colors.ink.copy(alpha = 0.88f),
+                    fontSize = noteSize,
+                    lineHeight = noteLineHeight,
+                    fontStyle = FontStyle.Italic,
+                    fontFamily = props.fontFamily,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .width(2.5.dp)
+                        .height(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(badgeColor, badgeColor.copy(alpha = 0.3f)),
+                            ),
+                        ),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = tr("share_poster_note_badge", "NOTE"),
+                        color = badgeColor.copy(alpha = 0.9f),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = props.fontFamily,
+                        letterSpacing = 1.4.sp,
+                    )
+                    Text(
+                        text = note,
+                        color = props.colors.ink.copy(alpha = 0.88f),
+                        fontSize = noteSize,
+                        lineHeight = noteLineHeight,
+                        fontStyle = FontStyle.Italic,
+                        fontFamily = props.fontFamily,
+                        textAlign = align,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1162,6 +1273,8 @@ private fun PosterBackgroundLayer(
     tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
     tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
     tokyoWeather: PlayerWeather = PlayerWeather.NONE,
+    note: String = "",
+    showNote: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colorAnimSpec = tween<Color>(durationMillis = 380, easing = FastOutSlowInEasing)
@@ -1373,6 +1486,8 @@ internal fun ShareTemplateThumbnail(
     tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
     tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
     tokyoWeather: PlayerWeather = PlayerWeather.NONE,
+    note: String = "",
+    showNote: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = posterPalette(template.id, coverPalette, paperDarkMode = false)
