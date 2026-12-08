@@ -50,6 +50,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Album1
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Music1
 import top.yukonga.miuix.kmp.icon.symbol.Notes
+import top.yukonga.miuix.kmp.icon.symbol.UploadCloud
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -229,6 +230,15 @@ internal fun CloudHubPage(
                                     else -> model.openListeningRank()
                                 }
                             },
+                        ),
+                        CloudQuickCardData(
+                            key = "music_cloud_drive",
+                            title = tr("netease_cloud_drive", "音乐云盘"),
+                            count = null,
+                            artwork = model.cloudDriveArtwork.orEmpty(),
+                            fallbackIcon = MiuixIcons.Symbol.UploadCloud.toImageVector(),
+                            playable = false,
+                            onClick = { if (user == null) login() else model.openNeteaseCloudDrive() },
                         ),
                         CloudQuickCardData(
                             key = "follows",

@@ -5,9 +5,11 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -88,6 +90,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var cloudPurchasedSongsTotal by mutableIntStateOf(0); private set
     var cloudFollowsPreview by mutableStateOf<List<CloudFollow>>(emptyList()); private set
     var cloudFollowsTotal by mutableIntStateOf(0); private set
+    internal var cloudDriveArtwork by mutableStateOf<String?>(null); private set
+    private var cloudDriveArtworkJob: Job? = null
     private var cloudPurchasedAlbumsOffset = 0
     private var cloudPurchasedSongsOffset = 0
     private var cloudPurchasedAlbumsJob: Job? = null
@@ -230,6 +234,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val attemptedAlbumTrackIds = mutableSetOf<Pair<String, Long>>()
     private var cloudGeneration = 0
     val cloudEnabled get() = !settings.value.cloudDisabled
+    internal val showLocalCloudUpload get() = cloudEnabled && settings.value.neteaseShowCloudUpload
+    internal var neteaseCloudUploadProgress by mutableStateOf<Pair<Int, Int>?>(null); private set
+    private var neteaseCloudUploadJob: Job? = null
     var qqAccount by mutableStateOf<CloudAccount?>(null); private set
     var qqVipInfo by mutableStateOf(CloudVipInfo()); private set
     var savedQqAccounts by mutableStateOf<List<StoredCloudAccount>>(emptyList()); private set
@@ -1595,13 +1602,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         loadCloudSongs(content)
     }
     fun refreshCloudSongs() {
-        val old = cloudCollection ?: return
-        if (old.loading || old.source == "qq_spotlight") return
+        val destination = collectionDestinations[activeCollectionId] ?: return
+        refreshCloudSongs(destination)
+    }
+    private fun refreshCloudSongs(destination: CollectionDestination, force: Boolean = false) {
+        val old = destination.cloud ?: return
+        if ((!force && old.loading) || old.source == "qq_spotlight") return
         val content = CloudPlaylistContent(old.playlist, old.source, old.remoteId)
         if (old.source == "playlist") cloudContents[contentKey(old.playlist)] = content
         else if (old.source == "style_chart") cloudContents[-(1_000_000_000_000L + old.playlist.id)] = content
-        cloudCollection = content
-        collectionDestinations[activeCollectionId]?.cloud = content
+        if (old !== cloudQueue) old.job?.cancel()
+        destination.cloud = content
+        if (destination.id == activeCollectionId) cloudCollection = content
         loadCloudSongs(content, refresh = true)
     }
     private fun loadCloudSongs(
@@ -1610,6 +1622,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         onLoaded: ((List<Song>) -> Unit)? = null,
     ) {
         if (!cloudEnabled || content.loading || !content.hasMore) return
+        if (content.source == NETEASE_CLOUD_DRIVE_SOURCE && account?.userId != content.playlist.id) return
         val generation = cloudGeneration
         val isQq = content.playlist.provider == PROVIDER_QQ
         val qqSessionGeneration = qqGeneration
@@ -1626,6 +1639,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 val page = catalog?.page ?: when (content.source) {
                     "rank" -> app.api.listeningRank(content.playlist.id, rankType).let { CloudPage(it, it.size, false, it.size) }
                     "recent" -> app.api.recentSongs(limit = 100).let { CloudPage(it, it.size, false, it.size) }
+                    NETEASE_CLOUD_DRIVE_SOURCE -> app.api.cloudDriveSongs(content.offset)
                     "radio" -> app.api.radioPrograms(content.playlist.id, content.offset)
                     "style_chart" -> app.api.styleChartSongs(content.playlist.id, content.offset, refresh = refresh)
                     "qq_chart" -> app.qq.chartSongs(content.playlist.id, content.remoteId, content.offset, refresh)
@@ -2068,6 +2082,71 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         pushCollection(MusicCollection("cloud:rank:${user.userId}", content.playlist.name, "", emptyList(), content.playlist.artwork), content)
         loadCloudSongs(content)
     }
+    internal fun openNeteaseCloudDrive() {
+        val user = account?.takeIf { cloudEnabled } ?: return
+        val playlist = CloudPlaylist(user.userId, tr("netease_cloud_drive", "音乐云盘"), 0, "")
+        val content = CloudPlaylistContent(playlist, NETEASE_CLOUD_DRIVE_SOURCE)
+        pushCollection(MusicCollection("cloud:drive:${user.userId}", playlist.name, "", emptyList()), content)
+        loadCloudSongs(content)
+    }
+
+    internal fun uploadLocalSongsToNetease(songs: List<Song>): Boolean {
+        if (!showLocalCloudUpload) return false
+        return uploadToNeteaseCloud(songs.filterNot(Song::cloud).map { Uri.parse(it.uri) to it })
+    }
+
+    internal fun uploadFilesToNeteaseCloud(uris: List<Uri>) {
+        uploadToNeteaseCloud(uris.map { it to null })
+    }
+
+    private fun uploadToNeteaseCloud(files: List<Pair<Uri, Song?>>): Boolean {
+        val tracks = files.distinctBy { it.first }
+        if (!cloudEnabled || tracks.isEmpty() || neteaseCloudUploadJob?.isCompleted == false) return false
+        val user = account ?: run {
+            error = tr("login_required", "请先登录网易云音乐")
+            return false
+        }
+        val uploader = app.api.cloudUploader(app)
+        neteaseCloudUploadProgress = 1 to tracks.size
+        Toast.makeText(app, tr("netease_cloud_upload_started", "开始上传 %d 首歌曲到音乐云盘").format(tracks.size), Toast.LENGTH_SHORT).show()
+        neteaseCloudUploadJob = viewModelScope.launch {
+            var succeeded = 0
+            try {
+                tracks.forEachIndexed { index, (uri, song) ->
+                    ensureActive()
+                    neteaseCloudUploadProgress = index + 1 to tracks.size
+                    try {
+                        uploader.upload(uri, song)
+                        succeeded++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (e is CloudApiException && e.status == 301) {
+                            cloudFailure(e)
+                            return@launch
+                        }
+                    }
+                }
+                if (succeeded > 0) {
+                    refreshCloudDriveArtwork(force = true)
+                    collectionDestinations.values.filter {
+                        it.cloud?.source == NETEASE_CLOUD_DRIVE_SOURCE && it.cloud?.playlist?.id == user.userId
+                    }.forEach { refreshCloudSongs(it, force = true) }
+                }
+                val message = when (succeeded) {
+                    tracks.size -> tr("netease_cloud_upload_success", "已上传 %d 首歌曲到音乐云盘").format(succeeded)
+                    0 -> tr("netease_cloud_upload_failed", "上传到音乐云盘失败，请重试")
+                    else -> tr("netease_cloud_upload_partial", "已上传 %1\$d 首歌曲，%2\$d 首上传失败")
+                        .format(succeeded, tracks.size - succeeded)
+                }
+                Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+            } finally {
+                neteaseCloudUploadProgress = null
+            }
+        }
+        return true
+    }
+
     fun openCloudRecent() {
         val user = account ?: return
         val initialSongs = cloudRecentSongs
@@ -2501,6 +2580,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         loginMessage = message; error = message
     }
     private fun resetCloudPaging() {
+        neteaseCloudUploadJob?.cancel()
+        neteaseCloudUploadProgress = null
+        cloudDriveArtworkJob?.cancel()
+        cloudDriveArtwork = null
         likesJob?.cancel(); subscribedAlbumJob?.cancel()
         cloudHomeJob?.cancel(); cloudChartsJob?.cancel(); cloudHomePlayJob?.cancel(); dailySongsJob?.cancel(); rankPreviewJob?.cancel(); tasteProfileJob?.cancel(); discoverAlbumsJob?.cancel(); leaveHeartbeat()
         dailySongsJob = null; dailySongsUserId = null
@@ -2891,9 +2974,27 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             if (generation == cloudGeneration && tracks != null) cloudRankPreviewSongs = tracks
         }
     }
+    private fun refreshCloudDriveArtwork(force: Boolean) {
+        val user = account ?: return
+        if (!cloudEnabled || !force && (cloudDriveArtwork != null || cloudDriveArtworkJob?.isActive == true)) return
+        val generation = cloudGeneration
+        cloudDriveArtworkJob?.cancel()
+        cloudDriveArtworkJob = viewModelScope.launch {
+            val page = cloudSection { app.api.cloudDriveSongs(offset = 0, limit = 1) } ?: return@launch
+            ensureActive()
+            val song = page.items.firstOrNull()
+            val artwork = song?.artwork?.takeUnless { it.isBlank() || it == "null" }
+                ?: song?.let { cloudSection { app.api.songDetail(it.id) }?.artwork }
+            ensureActive()
+            if (generation == cloudGeneration && account?.userId == user.userId) {
+                cloudDriveArtwork = artwork?.takeUnless { it == "null" }.orEmpty()
+            }
+        }
+    }
     fun refreshCloudHubExtras(force: Boolean = false) {
         val user = account ?: return
         if (!cloudEnabled) return
+        refreshCloudDriveArtwork(force)
         if (!force && cloudHubExtrasUserId == user.userId && cloudHubExtrasJob?.isActive == true) return
         if (!force && cloudHubExtrasUserId == user.userId && (cloudVipInfo.label.isNotEmpty() || cloudRecentSongs.isNotEmpty())) return
         val generation = cloudGeneration

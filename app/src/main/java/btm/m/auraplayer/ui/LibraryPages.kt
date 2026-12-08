@@ -1721,7 +1721,16 @@ internal fun CollectionPage(
                 )
                 }
             }
-            if (displayTracks.isEmpty() && (cloud == null || !cloud.loading && !cloud.failed && !cloud.hasMore)) item {
+            val uploadProgress = model.neteaseCloudUploadProgress.takeIf { cloud?.source == NETEASE_CLOUD_DRIVE_SOURCE }
+            if (uploadProgress != null) item("cloud_upload_progress") {
+                Text(
+                    tr("netease_cloud_upload_progress", "正在上传第 %1\$d 首，共 %2\$d 首")
+                        .format(uploadProgress.first, uploadProgress.second),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = pageMargin, vertical = 12.dp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            if (displayTracks.isEmpty() && uploadProgress == null && (cloud == null || !cloud.loading && !cloud.failed && !cloud.hasMore)) item {
                 Box(Modifier.padding(horizontal = pageMargin)) { EmptyState(tr("no_songs", "没有找到歌曲")) }
             }
             if (listeningRank) {

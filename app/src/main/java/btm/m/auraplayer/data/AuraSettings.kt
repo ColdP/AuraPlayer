@@ -330,6 +330,7 @@ data class Appearance(
     val heartbeatEnabled: Boolean = true,
     val neteaseScrobbleEnabled: Boolean = true,
     val neteaseShowVipBadge: Boolean = false,
+    val neteaseShowCloudUpload: Boolean = false,
     val qqShowVipBadge: Boolean = false,
     val cloudShowVipLevel: Boolean = false,
     val localAvatarPath: String = "",
@@ -490,6 +491,8 @@ class AuraSettings(context: Context) {
             heartbeatEnabled = prefs.getBoolean("heartbeatEnabled", true),
             neteaseScrobbleEnabled = prefs.getBoolean("neteaseScrobbleEnabled", true),
             neteaseShowVipBadge = prefs.getBoolean("neteaseShowVipBadge", false),
+            neteaseShowCloudUpload = !prefs.getBoolean("cloudDisabled", false) &&
+                prefs.getBoolean("neteaseShowCloudUpload", false),
             qqShowVipBadge = prefs.getBoolean("qqShowVipBadge", false),
             cloudShowVipLevel = prefs.getBoolean("cloudShowVipLevel", false),
             localAvatarPath = prefs.getString("localAvatarPath", "").orEmpty(),
@@ -521,6 +524,7 @@ class AuraSettings(context: Context) {
     fun update(transform: (Appearance) -> Appearance) {
         val v = transform(value).let {
             it.copy(uiStyle = normalizeUiStyle(it.uiStyle), cloudSearchSource = normalizeCloudSearchSource(it.cloudSearchSource),
+                neteaseShowCloudUpload = !it.cloudDisabled && it.neteaseShowCloudUpload,
                 navigationOffsetDp = it.navigationOffsetDp.coerceIn(NAVIGATION_OFFSET_DP_RANGE),
                 bottomNavigationTabs = it.bottomNavigationTabs.ifEmpty { BottomNavigationTab.defaults },
                 minimumSeconds = it.minimumSeconds.coerceIn(SCAN_MINIMUM_SECONDS_RANGE),
@@ -564,6 +568,7 @@ class AuraSettings(context: Context) {
             .putBoolean("cloudDisabled", v.cloudDisabled).putBoolean("heartbeatEnabled", v.heartbeatEnabled)
             .putBoolean("neteaseScrobbleEnabled", v.neteaseScrobbleEnabled)
             .putBoolean("neteaseShowVipBadge", v.neteaseShowVipBadge)
+            .putBoolean("neteaseShowCloudUpload", v.neteaseShowCloudUpload)
             .putBoolean("qqShowVipBadge", v.qqShowVipBadge)
             .putBoolean("cloudShowVipLevel", v.cloudShowVipLevel)
             .putString("localAvatarPath", v.localAvatarPath)

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -133,7 +134,13 @@ internal fun CloudHomePage(
             else -> false
         }
     }
-    LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    val immersivePull = rememberImmersiveHomePullState(enabled = immersiveBanner)
+    LazyColumn(
+        modifier = pageContentModifier(),
+        contentPadding = padding,
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        overscrollEffect = immersivePull?.overscrollEffect ?: rememberOverscrollEffect(),
+    ) {
         item("welcome") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 HomeProfileHeader(
@@ -146,6 +153,7 @@ internal fun CloudHomePage(
                     immersiveTopPadding = immersiveTopPadding,
                     pageMargin = pageMargin,
                     motionPlayMode = bannerConfig.motionPlayMode,
+                    pullState = immersivePull,
                     onClick = login,
                 )
                 if (user == null) {
@@ -381,7 +389,13 @@ internal fun QqHomePage(
     val singles = if ("singles" in visibleSections) key(model.app.qqEndpoint, user?.userId, recommended) {
         rememberCloudSingles(shuffleOnRefresh = false, load = model::loadQqRecommendedSingles)
     } else null
-    LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    val immersivePull = rememberImmersiveHomePullState(enabled = immersiveBanner)
+    LazyColumn(
+        modifier = pageContentModifier(),
+        contentPadding = padding,
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        overscrollEffect = immersivePull?.overscrollEffect ?: rememberOverscrollEffect(),
+    ) {
         item("qq_welcome") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 HomeProfileHeader(
@@ -394,6 +408,7 @@ internal fun QqHomePage(
                     immersiveTopPadding = immersiveTopPadding,
                     pageMargin = pageMargin,
                     motionPlayMode = bannerConfig.motionPlayMode,
+                    pullState = immersivePull,
                     onClick = login,
                 )
                 if (user == null) {

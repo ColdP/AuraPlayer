@@ -5,6 +5,8 @@ import kotlinx.coroutines.Job
 
 data class CloudPage<T>(val items: List<T>, val nextOffset: Int, val hasMore: Boolean, val total: Int? = null)
 
+internal const val NETEASE_CLOUD_DRIVE_SOURCE = "netease_cloud_drive"
+
 /** Shared by the visible collection and its playback queue, including after the page is closed. */
 class CloudPlaylistContent(val playlist: CloudPlaylist, val source: String = "playlist", val remoteId: String = "") {
     var songs by mutableStateOf<List<Song>>(emptyList()); internal set

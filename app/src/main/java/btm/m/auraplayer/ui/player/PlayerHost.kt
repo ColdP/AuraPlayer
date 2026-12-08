@@ -57,7 +57,6 @@ import btm.m.auraplayer.spatialcover.SpatialDepthModel
 import btm.m.auraplayer.spatialcover.SpatialMattingModel
 import btm.m.auraplayer.playback.StreamQuality
 import btm.m.auraplayer.playback.NowPlayingConfig
-import btm.m.auraplayer.playback.MaterialPlayerBackground
 import btm.m.auraplayer.playback.PlayerTheme
 import btm.m.auraplayer.playback.GlowProgressStyle
 import btm.m.auraplayer.playback.CoverAnimation
@@ -419,11 +418,10 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                 } finally { settlingSwipe = false; gesturing = false; playerSwipeGesturing = false }
             }
         }
-        val playerBaseColor = when {
-            isMaterialTheme && appearance.materialBackground == MaterialPlayerBackground.MATERIAL && activeExpressive != null -> activeExpressive.surface
-            isOneTheme && activeOneUi != null -> activeOneUi.background
-            else -> Color(coverPalette.secondary.tone(14))
-        }
+        val playerBaseColor = resolvePlayerBaseColor(
+            appearance.theme, appearance.materialBackground, coverPalette, effectivePlayerDark,
+            activeExpressive, activeOneUi, oklabAmbient?.surface,
+        )
         val settledFullScreen = open && !playerSwipeGesturing && !backExiting && !settlingSwipe &&
             !expansion.isRunning && miniDrag.axis != MiniPlayerDragAxis.EXPAND && e >= .999f
         val restingCorner by animateDpAsState(if (settledFullScreen) 0.dp else screenCorner,

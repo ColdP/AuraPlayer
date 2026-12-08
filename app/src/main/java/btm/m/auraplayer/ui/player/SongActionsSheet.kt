@@ -33,6 +33,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Layers
 import top.yukonga.miuix.kmp.icon.symbol.Merge
 import top.yukonga.miuix.kmp.icon.symbol.Playlist
+import top.yukonga.miuix.kmp.icon.symbol.UploadCloud
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -47,6 +48,7 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                               dismiss: () -> Unit, onDismissFinished: () -> Unit,
                               openPage: (String) -> Unit = {}) {
     val song = request.song
+    val showCloudUpload = !song.cloud && model.showLocalCloudUpload
     val editTags = LocalOpenTagEditor.current
     val foreground = sheetForeground()
     val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
@@ -140,7 +142,18 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                     position = if (song.netease) SheetItemPosition.MIDDLE else SheetItemPosition.TOP) { model.enqueueNext(song); dismiss() }
                 action(MiuixIcons.Symbol.Playlist.toImageVector(), tr("add_to_queue", "添加到播放队列"), position = SheetItemPosition.MIDDLE) { model.enqueue(song); dismiss() }
                 action(MiuixIcons.Symbol.AddFolder.toImageVector(), tr("add_to_playlist", "收藏到歌单"),
-                    position = if (request.remove != null) SheetItemPosition.MIDDLE else SheetItemPosition.BOTTOM) { playlistMounted = true; playlistOpen = true }
+                    position = if (showCloudUpload || request.remove != null) SheetItemPosition.MIDDLE else SheetItemPosition.BOTTOM) { playlistMounted = true; playlistOpen = true }
+                if (showCloudUpload) {
+                    action(
+                        MiuixIcons.Symbol.UploadCloud.toImageVector(),
+                        tr("netease_cloud_upload", "上传到音乐云盘"),
+                        enabled = model.neteaseCloudUploadProgress == null,
+                        position = if (request.remove != null) SheetItemPosition.MIDDLE else SheetItemPosition.BOTTOM,
+                    ) {
+                        model.uploadLocalSongsToNetease(listOf(song))
+                        dismiss()
+                    }
+                }
                 request.remove?.let { remove ->
                     action(MiuixIcons.Symbol.Delete.toImageVector(), tr("remove_from_playlist", "从歌单移除"), position = SheetItemPosition.BOTTOM) { remove(); dismiss() }
                 }

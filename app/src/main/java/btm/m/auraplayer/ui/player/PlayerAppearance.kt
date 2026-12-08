@@ -80,6 +80,21 @@ private fun flowingCoverScale(width: Float, height: Float, maxTxFraction: Float,
     return max(1.22f, max(reqX, reqY) + 0.06f).coerceAtMost(2.2f)
 }
 
+internal fun resolvePlayerBaseColor(
+    theme: PlayerTheme,
+    materialBackground: MaterialPlayerBackground,
+    palette: CorePalettes,
+    isDark: Boolean,
+    expressive: PlayerExpressiveColors?,
+    oneUi: PlayerOneUiColors?,
+    ambientSurface: Color?,
+): Color = when {
+    theme == PlayerTheme.MATERIAL && materialBackground == MaterialPlayerBackground.MATERIAL && expressive != null -> expressive.surface
+    theme == PlayerTheme.ONE && oneUi != null -> oneUi.background
+    ambientSurface != null -> ambientSurface
+    else -> Color(palette.secondary.tone(if (isDark) 14 else 93))
+}
+
 @Composable
 internal fun PlayerThemeBackground(
     artwork: String,
@@ -224,12 +239,7 @@ internal fun PlayerThemeBackground(
         Crossfade(config.theme to config.materialBackground, animationSpec = if (visible) tween(380) else snap(), label = "playerTheme") { (theme, materialBg) ->
             val materialMode = theme == PlayerTheme.MATERIAL
             val oneUiMode = theme == PlayerTheme.ONE && oneUi != null
-            val baseColor = when {
-                materialMode && materialBg == MaterialPlayerBackground.MATERIAL && expressive != null -> expressive.surface
-                oneUiMode -> oneUi.background
-                oklabAmbient != null -> oklabAmbient.surface
-                else -> Color(palette.secondary.tone(if (isDark) 14 else 93))
-            }
+            val baseColor = resolvePlayerBaseColor(theme, materialBg, palette, isDark, expressive, oneUi, oklabAmbient?.surface)
             val showAurora = advancedMaterial && (theme == PlayerTheme.AURORA ||
                 theme == PlayerTheme.AURORA_BLUR ||
                 (materialMode && (materialBg == MaterialPlayerBackground.AURORA || materialBg == MaterialPlayerBackground.AURORA_BLUR)))

@@ -94,6 +94,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.SelectAll
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.icon.symbol.UploadCloud
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -115,6 +116,8 @@ internal fun SongMultiSelectFloatingToolbar(
     onAddToQueue: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onClose: () -> Unit,
+    onUpload: (() -> Unit)? = null,
+    uploadEnabled: Boolean = false,
 ) {
     Box(Modifier.padding(bottom = bottomPadding)) {
         AnimatedVisibility(
@@ -191,6 +194,19 @@ internal fun SongMultiSelectFloatingToolbar(
                             tr("add_to_playlist", "收藏到歌单"),
                             Modifier.size(24.dp),
                         )
+                    }
+                    if (onUpload != null) {
+                        IconButton(
+                            enabled = uploadEnabled && !busy,
+                            onClick = onUpload,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                MiuixIcons.Symbol.UploadCloud.toImageVector(),
+                                tr("netease_cloud_upload", "上传到音乐云盘"),
+                                Modifier.size(24.dp),
+                            )
+                        }
                     }
                     IconButton(
                         enabled = !busy,

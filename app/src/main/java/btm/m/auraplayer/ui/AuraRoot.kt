@@ -51,6 +51,7 @@ import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.BottomNavigationTab
+import btm.m.auraplayer.data.NETEASE_CLOUD_DRIVE_SOURCE
 import btm.m.auraplayer.data.PROVIDER_QQ
 import btm.m.auraplayer.data.SongSort
 import btm.m.auraplayer.data.netease
@@ -87,6 +88,7 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.UploadCloud
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.*
 
@@ -452,7 +454,9 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     }, animationSpec = if (!revealingBase && (rootBackGesture || (topEntry != null && pages.size == 1))) snap() else tween(252, easing = FastOutSlowInEasing))
     val homeContent = if (settings.cloudDisabled) "local" else settings.homeContent
     val homeLibrary = if (homeContent != "netease" && homeContent != "qq") rememberHomeLibrary(model) else null
+    val settingsHighlight = remember { SettingsHighlightController() }
     CompositionLocalProvider(LocalSeamlessNavigation provides seamless, LocalDialogBackdrop provides backdrop,
+        LocalSettingsHighlight provides settingsHighlight,
         LocalLyricShareTransition provides lyricShareTransition,
         LocalTagEditorExitGuard provides tagEditorExitGuard,
         LocalBannerOverviewOpener provides { bannerOverviewRequest = it },
@@ -671,6 +675,13 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                             localPlaylistSheetMounted = true
                                             localPlaylistSheetOpen = true
                                         },
+                                        onUpload = if (model.showLocalCloudUpload) ({
+                                            if (model.uploadLocalSongsToNetease(selectedLocalSongs)) {
+                                                localSelectionMode = false
+                                                localSelectedKeys = emptySet()
+                                            }
+                                        }) else null,
+                                        uploadEnabled = selectedLocalSongs.isNotEmpty() && model.neteaseCloudUploadProgress == null,
                                         onClose = {
                                             localSelectionMode = false
                                             localSelectedKeys = emptySet()
@@ -1208,6 +1219,10 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     val playlistRevision = model.history.revision
     val playlistSortRevision = model.playlistSort.revision
     val playlistCloud = destination?.cloud
+    val isNeteaseCloudDrive = playlistPage && playlistCloud?.source == NETEASE_CLOUD_DRIVE_SOURCE
+    val selectCloudUploadFiles = if (isNeteaseCloudDrive) {
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::uploadFilesToNeteaseCloud)
+    } else null
     val playlistSortOrder = if (playlistPage && effectiveCollection != null) {
         remember(effectiveCollection.key, playlistSortRevision) {
             model.playlistSortOrder(effectiveCollection.key)
@@ -1246,6 +1261,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     var playlistAddSongs by remember(effectiveCollection?.key) { mutableStateOf(false) }
     var playlistSearchQuery by rememberSaveable { mutableStateOf("") }
     var playlistSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
+    var settingsSearchExpanded by rememberSaveable { mutableStateOf(false) }
     val playlistDisplayedTracks = remember(playlistSortedTracks, playlistSearchQuery) {
         filterPlaylistSongs(playlistSortedTracks, playlistSearchQuery)
     }
@@ -1272,6 +1289,12 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         keyboard?.hide()
         Unit
     }
+    val closeSettingsSearch = {
+        settingsSearchExpanded = false
+        settingsSearchQuery = ""
+        keyboard?.hide()
+        Unit
+    }
     BackHandler(
         enabled = playlistPage && playlistSelectionMode,
         onBack = closePlaylistSelection,
@@ -1279,6 +1302,10 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     BackHandler(
         enabled = playlistSearchSupported && !playlistSelectionMode && (playlistSearchExpanded || playlistSearchQuery.isNotEmpty()),
         onBack = closePlaylistSearch,
+    )
+    BackHandler(
+        enabled = page == "settings" && (settingsSearchExpanded || settingsSearchQuery.isNotEmpty()),
+        onBack = closeSettingsSearch,
     )
     val playlistToolbarBottomPadding = model.settings.value.navigationOffsetDp.coerceAtLeast(0).dp +
         if (model.current != null) {
@@ -1299,6 +1326,14 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             } else if (page == "qq_purchased") {
                 GlassToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshQq() }
             } else if (playlistPage && effectiveCollection != null) {
+                if (selectCloudUploadFiles != null && model.cloudEnabled &&
+                    model.account != null && model.neteaseCloudUploadProgress == null
+                ) {
+                    GlassToolbarIconButton(
+                        MiuixIcons.Symbol.UploadCloud.toImageVector(),
+                        tr("netease_cloud_upload", "上传到音乐云盘"),
+                    ) { selectCloudUploadFiles.launch(arrayOf("audio/*")) }
+                }
                 PlaylistToolbarMenu(
                     model = model,
                     isLocalUserPlaylist = isLocalUserPlaylist,
@@ -1358,11 +1393,26 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                         playlistAddSheetOpen = true
                     },
                     onClose = closePlaylistSelection,
+                    onUpload = if (model.showLocalCloudUpload && playlistDisplayedTracks.any { !it.cloud }) ({
+                        if (model.uploadLocalSongsToNetease(selectedPlaylistSongs)) closePlaylistSelection()
+                    }) else null,
+                    uploadEnabled = selectedPlaylistSongs.any { !it.cloud } && model.neteaseCloudUploadProgress == null,
                 )
             }
         },
         header = {
             when (page) {
+                "settings" -> PlaylistHeaderSearchBar(
+                    query = settingsSearchQuery,
+                    expanded = settingsSearchExpanded,
+                    onQueryChange = { settingsSearchQuery = it },
+                    onExpandedChange = { expanded ->
+                        settingsSearchExpanded = expanded
+                        if (!expanded) settingsSearchQuery = ""
+                    },
+                    onSearch = { keyboard?.hide() },
+                    placeholder = tr("settings_search_hint", "搜索设置项"),
+                )
                 "effect_library" -> SoftGlassHeaderTabs(listOf(tr("builtin_presets", "内置预设"), tr("user_presets", "用户预设")), presetTab) { presetTab = it }
                 "navigation_material" -> SoftGlassHeaderTabs(listOf(tr("nav_material_hyper", "HyperOS"), tr("nav_material_harmony", "HarmonyOS"), tr("nav_material_liquid", "液态玻璃")), materialTab) { materialTab = it }
                 "floating_lyrics_material" -> SoftGlassHeaderTabs(
@@ -1527,8 +1577,31 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         } else 28
         val contentPadding = auraContentPadding(padding, chromeSpace)
         when (page) {
-            "settings" -> SettingsPage(model, contentPadding, open)
-            "cloud_settings" -> CloudSettingsPage(model, contentPadding, cloudTab, open)
+            "settings" -> SettingsPage(
+                model = model,
+                padding = contentPadding,
+                open = open,
+                searchQuery = settingsSearchQuery,
+                searchExpanded = settingsSearchExpanded,
+                onDismissSearch = closeSettingsSearch,
+            )
+            "cloud_settings" -> {
+                val highlightController = LocalSettingsHighlight.current
+                val highlightTarget = highlightController?.current
+                LaunchedEffect(highlightTarget?.nonce) {
+                    when (highlightTarget?.targetId) {
+                        "cloud_netease_account" -> {
+                            cloudTab = 1
+                            highlightController.consume(highlightTarget.nonce)
+                        }
+                        "cloud_qq_account" -> {
+                            cloudTab = 2
+                            highlightController.consume(highlightTarget.nonce)
+                        }
+                    }
+                }
+                CloudSettingsPage(model, contentPadding, cloudTab, open)
+            }
             "local_settings" -> LocalSettingsPage(model, contentPadding)
             "search_settings" -> SearchSettingsPage(model, contentPadding)
             "home_sidebar_settings" -> HomeSidebarSettingsPage(model, contentPadding)

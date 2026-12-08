@@ -1,5 +1,6 @@
 package btm.m.auraplayer.data
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
@@ -630,6 +631,35 @@ class NeteaseApi(
         }.filter { it.artwork.isNotBlank() }
     }
     suspend fun logout() { request("logout") }
+
+    internal fun cloudUploader(context: Context) = NeteaseCloudUpload(context, endpoint(), sanitizedCookie(), client)
+
+    internal suspend fun cloudDriveSongs(offset: Int, limit: Int = 50): CloudPage<Song> {
+        val response = request("user/cloud", mapOf("offset" to "$offset", "limit" to "$limit"))
+        val data = response.getJSONArray("data")
+        val songs = (0 until data.length()).mapNotNull { index ->
+            val entry = data.optJSONObject(index) ?: return@mapNotNull null
+            val details = entry.optJSONObject("simpleSong")
+            val id = details?.optLong("id")?.takeIf { it > 0 }
+                ?: entry.optLong("songId").takeIf { it > 0 }
+                ?: return@mapNotNull null
+            val song = details?.takeIf { it.optLong("id") > 0 }
+                ?.let { parseSongs(JSONArray().put(it)).single() }
+                ?: Song(id, "", "", "", uri = "aura://netease/$id", cloud = true)
+            song.copy(
+                title = entry.optString("songName").takeIf { it.isNotBlank() && it != "null" }
+                    ?: song.title.ifBlank { entry.optString("fileName") },
+                artist = song.artist.ifBlank { entry.optString("artist") },
+                album = song.album.ifBlank { entry.optString("album") },
+            )
+        }
+        val nextOffset = offset + data.length()
+        val total = response.optInt("count", -1).takeIf { it >= 0 }
+        val likelyHasMore = if (total != null) nextOffset < total else data.length() >= limit
+        val hasMore = data.length() > 0 && response.optBoolean("hasMore", likelyHasMore)
+        return CloudPage(songs, nextOffset, hasMore, total)
+    }
+
     suspend fun playlists(uid: Long, offset: Int = 0, limit: Int = 30, refresh: Boolean = false): CloudPage<CloudPlaylist> {
         require(offset >= 0 && limit in 1..100)
         if (refresh) withContext(Dispatchers.IO) { metadataCache?.removePrefix(cacheScope() + "/user/playlist/$uid/") }
