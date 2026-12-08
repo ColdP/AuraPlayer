@@ -99,6 +99,7 @@ import btm.m.auraplayer.data.ListeningArchiveSnapshot
 import btm.m.auraplayer.data.ListeningProfileAggregator
 import btm.m.auraplayer.data.ListeningSource
 import coil3.compose.AsyncImage
+import com.kyant.backdrop.Backdrop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -112,8 +113,8 @@ import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AiScan
 import top.yukonga.miuix.kmp.icon.symbol.Album1
-import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.Music1
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -173,6 +174,7 @@ internal fun HomeListeningSidebarOverlay(
     open: Boolean,
     dragProgress: Float? = null,
     miuixBackdrop: MiuixBackdrop?,
+    backdrop: Backdrop? = null,
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit,
     onProgress: (Float) -> Unit,
@@ -181,7 +183,12 @@ internal fun HomeListeningSidebarOverlay(
     val config = settings.homeSidebar
     val progress = remember { Animatable(0f) }
     var mounted by remember { mutableStateOf(false) }
+    var posterSheetOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(open) {
+        if (!open) posterSheetOpen = false
+    }
 
     LaunchedEffect(dragProgress) {
         if (dragProgress != null) {
@@ -215,7 +222,7 @@ internal fun HomeListeningSidebarOverlay(
         onProgress(effectiveProgress)
     }
 
-    PredictiveBackHandler(enabled = open && settings.predictive) { events ->
+    PredictiveBackHandler(enabled = open && !posterSheetOpen && settings.predictive) { events ->
         progress.stop()
         val start = progress.value
         try {
@@ -238,7 +245,7 @@ internal fun HomeListeningSidebarOverlay(
             throw e
         }
     }
-    BackHandler(enabled = open && !settings.predictive) { onDismiss() }
+    BackHandler(enabled = open && !posterSheetOpen && !settings.predictive) { onDismiss() }
 
     if (!mounted && !open && dragProgress == null) return
 
@@ -728,7 +735,7 @@ internal fun HomeListeningSidebarOverlay(
                             onDismiss()
                             onOpenSettings()
                         },
-                        onCollapse = onDismiss,
+                        onGeneratePoster = { posterSheetOpen = true },
                     )
                     SidebarPeriodTabRow(
                         selected = selectedPeriod,
@@ -736,6 +743,16 @@ internal fun HomeListeningSidebarOverlay(
                     )
                 }
             }
+            HomeSidebarPosterSheet(
+                show = posterSheetOpen,
+                snapshot = snapshot,
+                config = config,
+                cloudDisabled = settings.cloudDisabled,
+                avatarUri = avatarUri,
+                rawDisplayName = displayName,
+                backdrop = backdrop,
+                onDismiss = { posterSheetOpen = false },
+            )
         }
     }
 }
@@ -745,7 +762,7 @@ private fun SidebarHeader(
     avatarUri: String,
     displayName: String,
     onOpenSettings: () -> Unit,
-    onCollapse: () -> Unit,
+    onGeneratePoster: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
@@ -820,12 +837,12 @@ private fun SidebarHeader(
                 .clip(CircleShape)
                 .background(buttonBg)
                 .border(1.dp, buttonBorder, CircleShape)
-                .clickable(onClick = onCollapse),
+                .clickable(onClick = onGeneratePoster),
             contentAlignment = Alignment.Center,
         ) {
             Image(
-                imageVector = MiuixIcons.Symbol.ChevronBackward.toImageVector(),
-                contentDescription = tr("sidebar_collapse", "收起侧边栏"),
+                imageVector = MiuixIcons.Symbol.AiScan.toImageVector(),
+                contentDescription = tr("sidebar_generate_poster", "生成海报"),
                 modifier = Modifier.size(17.dp),
                 colorFilter = ColorFilter.tint(scheme.onSurface),
             )

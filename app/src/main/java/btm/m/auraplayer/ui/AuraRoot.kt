@@ -830,6 +830,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     open = homeSidebarOpen && settings.homeSidebar.enabled,
                     dragProgress = if (settings.homeSidebar.enabled) homeSidebarDragProgress else null,
                     miuixBackdrop = navigationBackdrop,
+                    backdrop = backdrop,
                     onDismiss = { homeSidebarOpen = false },
                     onOpenSettings = { open("home_sidebar_settings") },
                     onProgress = { homeSidebarProgress = it },
