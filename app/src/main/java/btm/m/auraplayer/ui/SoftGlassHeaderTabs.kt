@@ -40,7 +40,16 @@ internal fun resolveSoftGlassHeaderTabsColors(
     primaryContainer: Color,
     onSurface: Color,
     selectionOpacity: Int = 100,
+    dynamicColorEnabled: Boolean = true,
 ): SoftGlassHeaderTabsColors {
+    if (!dynamicColorEnabled) {
+        return SoftGlassHeaderTabsColors(
+            surfaceTint = surfaceContainer,
+            selectedContainer = onSurface.copy(alpha = (.10f * selectionOpacity / 100f).coerceIn(0f, .88f)),
+            selectedContent = onSurface,
+            unselectedContent = onSurface,
+        )
+    }
     val dark = surface.luminance() < .5f
     val baseSelectedAlpha = if (dark) .46f else .38f
     return SoftGlassHeaderTabsColors(
@@ -100,6 +109,7 @@ internal fun SoftGlassHeaderTabs(
     val glassSpec = material?.let {
         resolveFloatingGlassMaterialSpec(navigationStyle, it, dark, colorStyle)
     }
+    val dynamicColorEnabled = LocalAuraColorStyle.current.isDynamicEnabled
     val colors = resolveSoftGlassHeaderTabsColors(
         surface = scheme.surface,
         surfaceContainer = scheme.surfaceContainer,
@@ -107,6 +117,7 @@ internal fun SoftGlassHeaderTabs(
         primaryContainer = scheme.primaryContainer,
         onSurface = scheme.onSurface,
         selectionOpacity = material?.selectionOpacity ?: 100,
+        dynamicColorEnabled = dynamicColorEnabled,
     )
     val surfaceTint by animateColorAsState(colors.surfaceTint, tween(320, easing = FastOutSlowInEasing), label = "tabsSurfaceTint")
     val shape = remember { Capsule() }

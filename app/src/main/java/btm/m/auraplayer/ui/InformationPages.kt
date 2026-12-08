@@ -25,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.R
+import btm.m.auraplayer.data.DeviceProfile
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
@@ -43,10 +44,6 @@ private fun aboutCardColors(): CardColors {
     )
 }
 
-private fun systemProperty(name: String): String = runCatching {
-    Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
-}.getOrDefault("")
-
 @Composable
 private fun DeviceInfoItem(title: String, summary: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -64,8 +61,9 @@ fun AboutPage(
 ) {
     val context = LocalContext.current
     val unavailable = tr("not_detected", "未检测到")
-    val marketName = remember { systemProperty("ro.product.marketname").ifBlank { Build.MODEL.ifBlank { unavailable } } }
-    val systemVersion = remember { systemProperty("ro.mi.os.version.incremental").removePrefix("OS").ifBlank { unavailable } }
+    val marketName = DeviceProfile.marketName.ifBlank { unavailable }
+    val hyperOsVersion = remember { DeviceProfile.systemProperty("ro.mi.os.version.incremental").removePrefix("OS") }
+    val systemVersion = hyperOsVersion.ifBlank { unavailable }
     var taps by remember { mutableIntStateOf(0) }
     var confetti by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {

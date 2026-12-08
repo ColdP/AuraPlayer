@@ -1015,7 +1015,13 @@ private fun rememberFullPlayerMetrics(
     val compactWindow = isCompactPlayerWindow(w, h, isMultiWindow)
     val compactScale = if (compactWindow) (h.value / 640f).coerceIn(0.78f, 1.0f) else 1f
     val (portraitColX, portraitColW) = portraitControlColumnRange(w, w * (if (compactWindow) .055f else .058f * PlayerPaddingScale))
-    val landscapeGeom = remember(w, h, effectiveLeftInset, effectiveStatus, effectiveRightInset, effectiveBottomInset, appearance.showVolume) {
+    val tablet = LocalAuraLayout.current.tablet
+    val tabletMetadataHeight = with(density) { maxOf(48.dp, 56.sp.toDp() * .86f) }
+    val tabletProgressFooterHeight = with(density) { maxOf(24.dp, 16.sp.toDp() + 4.dp) }
+    val landscapeGeom = remember(
+        w, h, effectiveLeftInset, effectiveStatus, effectiveRightInset, effectiveBottomInset,
+        appearance.showVolume, tablet, tabletMetadataHeight, tabletProgressFooterHeight,
+    ) {
         if (landscape) {
             computeLandscapePlayerGeometry(
                 width = w,
@@ -1025,6 +1031,9 @@ private fun rememberFullPlayerMetrics(
                 rightInset = effectiveRightInset,
                 bottomInset = effectiveBottomInset,
                 showVolume = appearance.showVolume,
+                tablet = tablet,
+                tabletMetadataHeight = tabletMetadataHeight,
+                tabletProgressFooterHeight = tabletProgressFooterHeight,
             )
         } else null
     }
@@ -1811,16 +1820,23 @@ private fun FullPlayerChromeAndLyricsLayer(
             }
             val leftCtrlAlpha = (m.p * m.controlsVisibility).coerceIn(0f, 1f)
             if (leftCtrlAlpha > 0.001f) {
-                val leftCtrlTop = landscapeGeom.lyricsCompactCoverY + landscapeGeom.lyricsCompactCoverSize + 8.dp
+                val tabletControls = landscapeGeom.tabletControls
+                val leftCtrlTop = tabletControls?.top
+                    ?: (landscapeGeom.lyricsCompactCoverY + landscapeGeom.lyricsCompactCoverSize + 8.dp)
                 val leftCtrlHeight = (landscapeGeom.usableBottom - leftCtrlTop).coerceAtLeast(100.dp)
                 val clScale = (leftCtrlHeight.value / 190f).coerceIn(0.60f, 0.88f)
-                val showLeftVolume = appearance.showVolume && leftCtrlHeight >= 158.dp
+                val showLeftVolume = appearance.showVolume && (tabletControls != null || leftCtrlHeight >= 158.dp)
                 Column(
                     Modifier
                         .offset(x = landscapeGeom.leftPaneX, y = leftCtrlTop)
                         .size(landscapeGeom.leftPaneWidth, leftCtrlHeight)
                         .graphicsLayer { this.alpha = leftCtrlAlpha }
                         .blur(((1f - leftCtrlAlpha) * 12f).dp, BlurredEdgeTreatment.Unbounded),
+                    verticalArrangement = if (tabletControls != null) {
+                        Arrangement.spacedBy(TabletPlayerControlGap, Alignment.Bottom)
+                    } else {
+                        Arrangement.Top
+                    },
                 ) {
                     PlayerProgressSection(
                         model = model,
@@ -1833,29 +1849,29 @@ private fun FullPlayerChromeAndLyricsLayer(
                         active = active,
                         queueOpen = queueOpen,
                         controlsVisibility = leftCtrlAlpha,
-                        sliderHeight = 20.dp * clScale.coerceAtLeast(0.84f),
-                        footerHeight = 20.dp * clScale.coerceAtLeast(0.84f),
+                        sliderHeight = if (tabletControls != null) TabletPlayerSliderHeight else 20.dp * clScale.coerceAtLeast(0.84f),
+                        footerHeight = tabletControls?.progressFooterHeight ?: (20.dp * clScale.coerceAtLeast(0.84f)),
                         horizontalInset = 0.dp,
                         onQualityMenuExpanded = onQualityMenuExpanded,
                         modifier = Modifier.graphicsLayer { this.alpha = 1f - queueBlend },
                     )
-                    Spacer(Modifier.weight(1f))
+                    if (tabletControls == null) Spacer(Modifier.weight(1f))
                     PlayerTransportSection(
                         model = model,
                         expressive = expressive,
                         oneUi = oneUi,
-                        scale = clScale.coerceIn(0.72f, 0.88f),
-                        rowHeight = (58.dp * clScale).coerceIn(46.dp, 64.dp),
+                        scale = if (tabletControls != null) .84f else clScale.coerceIn(0.72f, 0.88f),
+                        rowHeight = if (tabletControls != null) TabletPlayerTransportHeight else (58.dp * clScale).coerceIn(46.dp, 64.dp),
                     )
                     if (showLeftVolume) {
-                        Spacer(Modifier.weight(0.6f))
+                        if (tabletControls == null) Spacer(Modifier.weight(0.6f))
                         PlayerVolumeSection(
                             expressive = expressive,
                             oneUi = oneUi,
-                            height = (32.dp * clScale).coerceIn(26.dp, 36.dp),
+                            height = if (tabletControls != null) TabletPlayerVolumeHeight else (32.dp * clScale).coerceIn(26.dp, 36.dp),
                         )
                     }
-                    Spacer(Modifier.weight(0.6f))
+                    if (tabletControls == null) Spacer(Modifier.weight(0.6f))
                     PlayerBottomActionsSection(
                         model = model,
                         song = song,
@@ -1863,9 +1879,9 @@ private fun FullPlayerChromeAndLyricsLayer(
                         queueOpen = queueOpen,
                         expressive = expressive,
                         oneUi = oneUi,
-                        rowHeight = (42.dp * clScale).coerceIn(34.dp, 46.dp),
-                        bottomTouch = (40.dp * clScale).coerceIn(32.dp, 44.dp),
-                        bottomIcon = (26.dp * clScale).coerceIn(20.dp, 29.dp),
+                        rowHeight = if (tabletControls != null) TabletPlayerActionsHeight else (42.dp * clScale).coerceIn(34.dp, 46.dp),
+                        bottomTouch = if (tabletControls != null) 44.dp else (40.dp * clScale).coerceIn(32.dp, 44.dp),
+                        bottomIcon = if (tabletControls != null) 28.dp else (26.dp * clScale).coerceIn(20.dp, 29.dp),
                         onLyrics = onLyrics,
                         onQueue = onQueue,
                     )
@@ -2078,6 +2094,13 @@ private fun FullPlayerMetadataAndActionsLayer(
     onLyricMenuExpanded: (Boolean) -> Unit,
 ) {
     val landscapeGeom = m.landscapeGeom
+    val tabletControls = landscapeGeom?.tabletControls
+    val tabletActionCenterX = if (landscapeGeom != null && tabletControls != null) {
+        landscapeGeom.leftPaneX + landscapeGeom.leftPaneWidth - 8.dp - m.buttonSize / 2
+    } else {
+        null
+    }
+    val tabletActionTop = landscapeGeom?.usableTop?.plus(2.dp) ?: 0.dp
     val immGeom = m.immGeom
     val metadataSize = if (m.squareCardFullscreen && !m.landscape) 1f - .12f * m.e * (1f - m.p) else 1f
     val measuredTextHeight = with(m.density) { if (textHeight > 0) textHeight.toDp() else (50.sp * metadataSize).toDp() }
@@ -2152,7 +2175,8 @@ private fun FullPlayerMetadataAndActionsLayer(
     }
     val fullTextX = if (landscapeGeom != null) {
         val normalMetaX = if (coverThemeDockLayout != null) dockMetaX else landscapeGeom.rightPaneX
-        val compactMetaX = landscapeGeom.lyricsCompactCoverX + landscapeGeom.lyricsCompactCoverSize + 12.dp
+        val compactMetaX = if (tabletControls != null) landscapeGeom.leftPaneX
+            else landscapeGeom.lyricsCompactCoverX + landscapeGeom.lyricsCompactCoverSize + 12.dp
         lerp(normalMetaX, compactMetaX, m.p)
     } else {
         val compactTextX = m.smallX + m.small + 12.dp * PlayerPaddingScale
@@ -2165,7 +2189,11 @@ private fun FullPlayerMetadataAndActionsLayer(
     }
     val fullTextY = if (landscapeGeom != null) {
         val normalMetaY = if (coverThemeDockLayout != null) dockMetaY else landscapeGeom.controlStackTop
-        val compactMetaY = landscapeGeom.lyricsCompactCoverY + (landscapeGeom.lyricsCompactCoverSize - measuredTextHeight * .86f) / 2
+        val compactMetaY = if (tabletControls != null) {
+            tabletControls.top - TabletPlayerControlGap - measuredTextHeight * .86f
+        } else {
+            landscapeGeom.lyricsCompactCoverY + (landscapeGeom.lyricsCompactCoverSize - measuredTextHeight * .86f) / 2
+        }
         lerp(normalMetaY, compactMetaY, m.p)
     } else {
         val compactTextY = m.smallY + (m.small - measuredTextHeight * .78f) / 2
@@ -2179,7 +2207,8 @@ private fun FullPlayerMetadataAndActionsLayer(
         } else {
             (landscapeGeom.rightPaneWidth - 52.dp - cubeReserve).coerceAtLeast(24.dp)
         }
-        val compactMetaW = (landscapeGeom.leftPaneWidth - landscapeGeom.lyricsCompactCoverSize - 12.dp - 48.dp).coerceAtLeast(24.dp)
+        val compactMetaW = if (tabletControls != null) landscapeGeom.leftPaneWidth else
+            (landscapeGeom.leftPaneWidth - landscapeGeom.lyricsCompactCoverSize - 12.dp - 48.dp).coerceAtLeast(24.dp)
         lerp(normalMetaW, compactMetaW, m.p)
     } else {
         val compactTextX = m.smallX + m.small + 12.dp * PlayerPaddingScale
@@ -2308,13 +2337,15 @@ private fun FullPlayerMetadataAndActionsLayer(
             } else {
                 landscapeGeom.rightPaneX + landscapeGeom.rightPaneWidth - m.buttonSize
             }
-            val compactMoreX = landscapeGeom.leftPaneX + landscapeGeom.leftPaneWidth - m.buttonSize
+            val compactMoreX = tabletActionCenterX?.minus(m.buttonSize / 2)
+                ?: (landscapeGeom.leftPaneX + landscapeGeom.leftPaneWidth - m.buttonSize)
             val normalMoreY = if (m.coverflowActive) {
                 m.coverThemeHeaderTop
             } else {
                 landscapeGeom.controlStackTop + (measuredTextHeight - m.buttonSize) / 2
             }
-            val compactMoreY = landscapeGeom.lyricsCompactCoverY + (landscapeGeom.lyricsCompactCoverSize - m.buttonSize) / 2
+            val compactMoreY = if (tabletControls != null) tabletActionTop
+                else landscapeGeom.lyricsCompactCoverY + (landscapeGeom.lyricsCompactCoverSize - m.buttonSize) / 2
             moreX = lerp(normalMoreX, compactMoreX, m.p)
             moreY = lerp(normalMoreY, compactMoreY, m.p)
         } else {
@@ -2409,17 +2440,25 @@ private fun FullPlayerMetadataAndActionsLayer(
     }
 
     if (m.alpha > 0f && m.p > 0f && queueBlend < .01f && m.controlsVisibility > .001f) {
-        val menuAnchorX = if (landscapeGeom != null) {
+        val lowerMenuAnchorX = if (landscapeGeom != null) {
             landscapeGeom.rightPaneX
         } else if (m.squareCardFullscreen) {
             m.margin
         } else {
             m.coverX
         }
-        val menuAnchorY = if (landscapeGeom != null) {
+        val lowerMenuAnchorY = if (landscapeGeom != null) {
             landscapeGeom.usableBottom - 46.dp
         } else {
             m.seekY - 50.dp
+        }
+        val tabletMenu = tabletActionCenterX != null
+        val lyricButtonSize = if (tabletMenu) CoverThemeHeaderVisualSize * (1f - .08f * m.p) else 44.dp
+        val menuAnchorX = tabletActionCenterX?.minus(lyricButtonSize / 2) ?: lowerMenuAnchorX
+        val menuAnchorY = if (tabletMenu) {
+            tabletActionTop + (m.buttonSize + lyricButtonSize) / 2 + 8.dp
+        } else {
+            lowerMenuAnchorY
         }
         val menuMaxTop = if (landscapeGeom != null) landscapeGeom.usableTop else m.effectiveStatus + 8.dp
         LyricOptionsMenu(
@@ -2435,6 +2474,9 @@ private fun FullPlayerMetadataAndActionsLayer(
                 .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
                 .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
             onExpandedChange = onLyricMenuExpanded,
+            expandDownTo = landscapeGeom?.usableBottom?.takeIf { tabletMenu },
+            expandLeftTo = landscapeGeom?.leftPaneX ?: 0.dp,
+            buttonSize = lyricButtonSize,
         )
         val singAnchorX = if (landscapeGeom != null) {
             landscapeGeom.rightPaneX + landscapeGeom.rightPaneWidth - 44.dp
@@ -2445,9 +2487,9 @@ private fun FullPlayerMetadataAndActionsLayer(
             backdrop = miuixBackdrop,
             monetTint = menuTint,
             anchorX = singAnchorX,
-            anchorY = menuAnchorY,
+            anchorY = lowerMenuAnchorY,
             topInset = menuMaxTop,
-            paneLeftX = menuAnchorX,
+            paneLeftX = lowerMenuAnchorX,
             modifier = Modifier
                 .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
                 .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
@@ -2850,7 +2892,7 @@ private fun PlayerMoreActionButton(
             expressive != null -> MaterialExpressiveMoreButton(
                 label = tr("more", "更多"),
                 colors = expressive,
-                buttonSize = 46.dp * .85f * .92f,
+                buttonSize = CoverThemeHeaderVisualSize,
                 iconSize = 24.dp * PlayerIconScale * .92f,
                 enabled = enabled,
                 onClick = onMore,
@@ -2858,14 +2900,14 @@ private fun PlayerMoreActionButton(
             oneUi != null -> OneUiPlayerMoreButton(
                 label = tr("more", "更多"),
                 colors = oneUi,
-                buttonSize = 46.dp * .85f * .92f,
+                buttonSize = CoverThemeHeaderVisualSize,
                 iconSize = 24.dp * PlayerIconScale * .92f,
                 enabled = enabled,
                 onClick = onMore,
             )
             else -> Box(Modifier.fillMaxSize().clickable(enabled = enabled, onClick = onMore), contentAlignment = Alignment.Center) {
                 val ink = LocalPlayerSurfaceStyle.current.activeInk
-                Box(Modifier.size(46.dp * .85f * .92f).playerMenuMaterial(miuixBackdrop, menuTint, 50.dp)) {
+                Box(Modifier.size(CoverThemeHeaderVisualSize).playerMenuMaterial(miuixBackdrop, menuTint, 50.dp)) {
                     Image(
                         AuraMoreHorizontalIcon,
                         tr("more", "更多"),

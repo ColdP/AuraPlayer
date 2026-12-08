@@ -840,14 +840,19 @@ private fun SidebarPeriodTabRow(
 ) {
     val scheme = MiuixTheme.colorScheme
     val isDark = scheme.surface.luminance() < 0.5f
+    val useNeutralHyperTab = LocalAppUiStyle.current == AppUiStyle.HYPER && !LocalAuraColorStyle.current.isDynamicEnabled
     val trackBg = scheme.surfaceContainer.copy(alpha = if (isDark) 0.55f else 0.72f)
     val trackBorder = scheme.outline.copy(alpha = if (isDark) 0.25f else 0.16f)
-    val activeBg = if (isDark) {
-        scheme.secondaryContainer.copy(alpha = 0.88f)
-    } else {
-        scheme.primary.copy(alpha = 0.16f)
+    val activeBg = when {
+        useNeutralHyperTab -> scheme.onSurface.copy(alpha = 0.10f)
+        isDark -> scheme.secondaryContainer.copy(alpha = 0.88f)
+        else -> scheme.primary.copy(alpha = 0.16f)
     }
-    val activeText = if (isDark) scheme.onSecondaryContainer else scheme.primary
+    val activeText = when {
+        useNeutralHyperTab -> scheme.onSurface
+        isDark -> scheme.onSecondaryContainer
+        else -> scheme.primary
+    }
     val periods = ArchivePeriod.entries
     val selectedIndex = periods.indexOf(selected).coerceAtLeast(0)
 
