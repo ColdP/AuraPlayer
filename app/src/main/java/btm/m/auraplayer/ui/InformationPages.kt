@@ -62,8 +62,7 @@ fun AboutPage(
     val context = LocalContext.current
     val unavailable = tr("not_detected", "未检测到")
     val marketName = DeviceProfile.marketName.ifBlank { unavailable }
-    val hyperOsVersion = remember { DeviceProfile.systemProperty("ro.mi.os.version.incremental").removePrefix("OS") }
-    val systemVersion = hyperOsVersion.ifBlank { unavailable }
+    val websiteUrl = "https://coldp.github.io/Aura.Player/"
     var taps by remember { mutableIntStateOf(0) }
     var confetti by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
@@ -86,13 +85,13 @@ fun AboutPage(
                     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         DeviceInfoItem(marketName, tr("device_model", "设备型号"))
                         DeviceInfoItem("${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})", tr("android_version", "Android 版本"))
-                        DeviceInfoItem(systemVersion, tr("hyperos_version", "HyperOS 版本"))
                         DeviceInfoItem("Android 13+", tr("supported_version", "Aura Player 适配版本"))
                     }
                 }
             }
             item {
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                    Preference(tr("official_website", "官网"), websiteUrl) { openUrl(context, websiteUrl) }
                     Preference(tr("license", "LICENSE"), "AGPL-3.0-or-later") { open("license") }
                     Preference(tr("github_repository", "GitHub Repository"), "github.com/ColdP/AuraPlayer") { openUrl(context, "https://github.com/ColdP/AuraPlayer") }
                     Preference(tr("telegram_group", "Telegram 群组"), "t.me/AuraPlayer39") { openUrl(context, "https://t.me/AuraPlayer39") }
