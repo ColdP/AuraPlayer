@@ -26,9 +26,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.data.AppGlassMaterial
+import btm.m.auraplayer.data.LiquidGlassVersion
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.BackdropEffectScope
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
@@ -47,10 +47,17 @@ import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 
 internal val LocalAppGlassMaterial = staticCompositionLocalOf { AppGlassMaterial.GLASS }
+internal val LocalLiquidGlassVersion = staticCompositionLocalOf { LiquidGlassVersion.V26 }
 
 @Composable
 @ReadOnlyComposable
 internal fun usesHyperGlass(): Boolean = LocalAppGlassMaterial.current == AppGlassMaterial.HYPER_GLASS
+
+@Composable
+@ReadOnlyComposable
+internal fun usesMochiGlass(): Boolean =
+    !usesHyperGlass() && LocalLiquidGlassVersion.current == LiquidGlassVersion.V27 &&
+        LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()
 
 /** Reuse the content recording and its coordinates, with MIUIX owning the material render. */
 private class MiuixBackdropSource(private val source: Backdrop) : MiuixBackdrop {
@@ -157,7 +164,7 @@ internal fun Modifier.drawAppGlassBackdrop(
     onDrawSurface: (DrawScope.() -> Unit)? = null,
 ): Modifier {
     if (!usesHyperGlass()) {
-        return drawBackdrop(
+        return drawLiquidGlassBackdrop(
             backdrop = backdrop,
             shape = shape,
             effects = effects,
@@ -183,6 +190,7 @@ internal fun Modifier.drawAppGlassPlainBackdrop(
     onDrawSurface: DrawScope.() -> Unit,
 ): Modifier {
     if (!usesHyperGlass()) {
+        if (usesMochiGlass()) return mochiGlassBackdrop(backdrop, shape(), onDrawSurface = onDrawSurface)
         return drawPlainBackdrop(backdrop = backdrop, shape = shape, effects = effects, onDrawSurface = onDrawSurface)
     }
     val outline = shape()

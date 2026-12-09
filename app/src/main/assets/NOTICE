@@ -1,6 +1,7 @@
-Aura Player 1.0.1
+Aura Player 1.0.1 Fix
 Copyright 2026 btm_m
 Distributed under AGPL-3.0-or-later. See licenses/AGPL-3.0-or-later.txt.
+Source code and repository notices are available at https://github.com/ColdP/AuraPlayer.
 
 HyperChanger — https://github.com/ColdP/HyperChanger
 Copyright 2026 btm_m, AGPL-3.0-or-later.
@@ -20,9 +21,27 @@ abs_playlists.xml and HomeFragment.kt to MIUIX Compose. No Material UI is used.
 Backdrop / Shapes — https://github.com/Kyant0/AndroidLiquidGlass
 Copyright Kyant and contributors, Apache-2.0.
 LiquidBottomTabs interaction portions retain the upstream attribution in source; Shapes powers rounded squircle geometry.
+
+Mochi Compose 0.3.0 — feice11 and contributors (Apache-2.0).
+io.github.feice11:mochi-compose:0.3.0 renders Liquid Glass 27 through Aura Player's
+MochiGlassMaterial.kt adapter. Upstream credits the Liquid Glass port from
+liquid.refract.im, the inverse layer transform from Kyant's Backdrop, and
+overscroll code adapted from Cresto / Glasense.
+Full license: licenses/Apache-2.0.txt.
+Source: https://github.com/feice11/mochi-compose/tree/v0.3.0
+Upstream notices: https://github.com/feice11/mochi-compose/blob/v0.3.0/THIRD_PARTY_NOTICES.md
+
 MIUIX — https://github.com/miuix-kotlin-multiplatform/miuix
 Copyright Yukonga and contributors, Apache-2.0.
 AndroidX / Media3 / JetBrains Compose Multiplatform — Copyright The Android Open Source Project / JetBrains s.r.o., Apache-2.0.
+
+Jellyfin Media3 FFmpeg decoder 1.9.0+1 — Jellyfin contributors (GPL-3.0).
+org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1 provides the FFmpeg software
+audio decoding extension for Media3. The tagged source includes the build
+scripts and pins the AndroidX Media and FFmpeg source revisions.
+Full license: licenses/HyperMusicCover-GPL-3.0.txt.
+Source: https://github.com/jellyfin/jellyfin-androidx-media/tree/v1.9.0%2B1
+
 Coil — https://github.com/coil-kt/coil, Apache-2.0.
 OkHttp — https://github.com/square/okhttp, Apache-2.0.
 
@@ -74,9 +93,18 @@ Apache-2.0: Kuwo provider and LunaBeat TTML Hub client; headers retained.
 
 Accompanist Lyrics Core 0.4.7 — https://github.com/6xingyv/Accompanist-Lyrics
 Copyright its respective contributors, Apache-2.0; used unmodified as a dependency.
-MaterialKolor 5.0.0 — https://github.com/jordond/MaterialKolor
+
+Lyricon Provider 0.1.85 — tomakino and contributors (Apache-2.0).
+io.github.proify.lyricon:provider:0.1.85 lets Aura Player publish synced lyrics
+and playback state through Lyricon Central for HyperLyrics Enhanced.
+Full license: licenses/Apache-2.0.txt.
+Source: https://github.com/tomakino/lyricon-api
+
+MaterialKolor Color Utilities 6.1.0 — https://github.com/jordond/MaterialKolor
+com.materialkolor:material-color-utilities:6.1.0
 Copyright Jordon de Hoog and contributors, MIT.
 Material Color Utilities — Copyright Google / Material Foundation, Apache-2.0.
+Full licenses are in licenses/MaterialKolor-MIT.txt and licenses/Apache-2.0.txt.
 Monet seed quantization and ambient orbit adapted from HyperChanger's
 ContributorsGallery.kt. No Material UI widgets are exposed.
 

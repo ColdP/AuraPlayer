@@ -39,7 +39,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 val LocalToolbarBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 val LocalDialogBackdrop = staticCompositionLocalOf<Backdrop?> { null }
-internal val LocalToolbarCollapsed = compositionLocalOf { 0f }
+internal val LocalToolbarCollapsed = staticCompositionLocalOf { { 0f } }
 internal val LocalPageScroll = compositionLocalOf<ScrollBehavior?> { null }
 
 @Composable

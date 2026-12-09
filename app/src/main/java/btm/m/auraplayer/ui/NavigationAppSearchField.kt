@@ -29,7 +29,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
@@ -81,7 +80,7 @@ internal fun NavigationAppSearchField(
     val glass = if (!drawSurface) Modifier else if (usesHyperGlass()) {
         Modifier.hyperGlassSurface(backdrop, shape, fill = surface)
     } else if (glassAvailable) {
-        Modifier.drawBackdrop(
+        Modifier.drawLiquidGlassBackdrop(
             backdrop = requireNotNull(backdrop),
             shape = { shape },
             effects = {

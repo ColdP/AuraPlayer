@@ -99,6 +99,24 @@ class QqMusicApiTest {
     }
 
     @Test
+    fun officialLyricSearchFiltersTitleOnlyMatchesAndKeepsPaging() {
+        reply("""{"code":0,"req_1":{"code":0,"data":{"meta":{"sum":30,"nextpage":2},"body":{"song":{"list":[
+            {"id":88,"mid":"003Song","name":"Title only","lyric":""},
+            {"id":89,"mid":"004Song","name":"Lyric match","lyric":"Waiting for the sunrise"}
+        ]}}}}}""")
+        val page = official.search("sunrise", 0, 30, customApi::parseSongs, lyrics = true)
+        assertEquals(89L, page.items.single().id)
+        assertEquals(1, page.nextOffset)
+        assertTrue(page.hasMore)
+        val request = server.takeRequest()
+        val body = JSONObject(request.body.readUtf8())
+        assertNull(request.getHeader("Cookie"))
+        assertFalse(body.has("comm"))
+        val params = body.getJSONObject("req_1").getJSONObject("param")
+        assertEquals(7, params.getInt("search_type"))
+    }
+
+    @Test
     fun officialClientParsesAccountSearchAndVkey() {
         reply("""{"code":0,"data":{"creator":{"uin":10086,"nick":"AuraQQ","headpic":"http://q.qlogo.cn/avatar.jpg"}}}""")
         val account = official.account()

@@ -43,7 +43,6 @@ import btm.m.auraplayer.tags.*
 import btm.m.auraplayer.ui.player.sheetForeground
 import coil3.compose.AsyncImage
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
@@ -879,14 +878,16 @@ private fun Modifier.onlineSearchSheetMaterial(backdrop: Backdrop?, dark: Boolea
     }
     val solidSurface = if (dark) Color(0xFF1D1D20) else Color(0xFFF6F6F8)
     val tint = solidSurface.copy(alpha = if (dark) .88f else .90f)
+    val overlay = if (usesMochiGlass()) tint.copy(alpha = .30f) else tint
     return if (backdrop == null || !LocalAdvancedMaterialEnabled.current) {
         clip(shape).background(if (!LocalAdvancedMaterialEnabled.current) solidSurface else tint, shape)
-    } else drawBackdrop(
+    } else drawLiquidGlassBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = { vibrancy(); blur(18.dp.toPx()); lens(14.dp.toPx(), 22.dp.toPx(), chromaticAberration = true) },
         highlight = { Highlight.Default.copy(alpha = .72f) },
-        onDrawSurface = { drawRect(tint) },
+        onDrawSurface = { drawRect(overlay) },
+        thick = true,
     )
 }
 
@@ -903,7 +904,7 @@ private fun Modifier.glassControlSurface(
                 .clip(shape)
                 .background(fill, shape)
         } else {
-            drawBackdrop(
+            drawLiquidGlassBackdrop(
                 backdrop = backdrop,
                 shape = { shape },
                 effects = { vibrancy(); blur(14.dp.toPx()) },

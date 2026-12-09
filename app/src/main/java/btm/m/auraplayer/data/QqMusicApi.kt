@@ -21,10 +21,6 @@ val Song.netease: Boolean get() = cloud && provider != PROVIDER_QQ
 val Song.isQq: Boolean get() = cloud && provider == PROVIDER_QQ
 fun Song.qqMid(): String = uri.substringAfter("aura://qqmusic/", "").substringBefore('?').trim('/')
 
-internal val QQ_SEARCH_CATEGORIES = listOf(
-    SearchCategory.ALL, SearchCategory.SONG, SearchCategory.ALBUM, SearchCategory.ARTIST, SearchCategory.LYRICS,
-)
-
 internal data class QqChart(
     val playlist: CloudPlaylist,
     val period: String,
@@ -296,29 +292,38 @@ class QqMusicApi(
     /** [offset] is a zero-based page index; the returned nextOffset is the following page index. */
     suspend fun search(query: String, offset: Int = 0, pageSize: Int = 30): CloudPage<Song> = withContext(Dispatchers.IO) {
         if (!usingCustomEndpoint) {
-            val original = cloudSection { official.search(query, offset, pageSize, ::parseSongs) }
+            val original = cloudSection { official.search(query, offset, pageSize, parseSongs = ::parseSongs) }
             if (original != null && original.items.isNotEmpty()) return@withContext original
         }
         searchPage(query, "song", 0, offset, pageSize, ::parseSongs)
     }
 
-    internal suspend fun searchCategory(query: String, category: SearchCategory, offset: Int = 0): CloudPage<MusicSearchHit> =
+    internal suspend fun searchCategory(
+        query: String, category: SearchCategory, offset: Int = 0, searchLyrics: Boolean = true,
+    ): CloudPage<MusicSearchHit> =
         withContext(Dispatchers.IO) {
             when (category) {
                 SearchCategory.ALL -> {
                     val pages = coroutineScope {
-                        listOf(SearchCategory.SONG, SearchCategory.ALBUM, SearchCategory.ARTIST).map { type ->
+                        val types = listOf(SearchCategory.SONG, SearchCategory.ALBUM, SearchCategory.ARTIST)
+                        (if (searchLyrics) types + SearchCategory.LYRICS else types).map { type ->
                             async { cloudSection { searchCategory(query, type) } }
                         }.awaitAll()
                     }
                     if (pages.all { it == null }) throw IOException("QQ_SEARCH_FAILED")
-                    CloudPage(pages.filterNotNull().flatMap { it.items.take(6) }, 0, false)
+                    searchPreviews(pages.filterNotNull())
                 }
                 SearchCategory.SONG -> search(query, offset).let { page ->
                     CloudPage(page.items.map { it.toSearchHit(category) }, page.nextOffset, page.hasMore, page.total)
                 }
-                SearchCategory.LYRICS -> searchPage(query, "lyric", 7, offset, 30) { rows ->
-                    parseSongs(rows).map { it.toSearchHit(category) }
+                SearchCategory.LYRICS -> {
+                    if (!searchLyrics) return@withContext CloudPage(emptyList(), offset, false)
+                    val page = if (usingCustomEndpoint) {
+                        searchPage(query, "lyric", 7, offset, 30, ::parseSongs)
+                    } else {
+                        official.search(query, offset, 30, lyrics = true, parseSongs = ::parseSongs)
+                    }
+                    CloudPage(page.items.map { it.toSearchHit(category) }, page.nextOffset, page.hasMore, page.total)
                 }
                 SearchCategory.ALBUM -> searchPage(query, "album", 8, offset, 30) { rows ->
                     parseAlbums(rows).map { album ->

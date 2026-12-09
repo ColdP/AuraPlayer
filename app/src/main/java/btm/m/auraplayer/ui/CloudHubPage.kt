@@ -33,8 +33,8 @@ import btm.m.auraplayer.data.CatalogAlbum
 import btm.m.auraplayer.data.CloudFollow
 import btm.m.auraplayer.data.CloudPlaylist
 import btm.m.auraplayer.data.CloudVipInfo
-import btm.m.auraplayer.data.QQ_SEARCH_CATEGORIES
 import btm.m.auraplayer.data.SearchCategory
+import btm.m.auraplayer.data.SearchContentScope
 import btm.m.auraplayer.data.cloudSection
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -889,7 +889,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.qqSection(
     }
 }
 
-@Composable
 internal fun searchCategoryLabel(category: SearchCategory): String = when (category) {
     SearchCategory.ALL -> tr("search_all", "综合")
     SearchCategory.SONG -> tr("search_song", "单曲")
@@ -901,19 +900,15 @@ internal fun searchCategoryLabel(category: SearchCategory): String = when (categ
 }
 
 @Composable
-internal fun SearchFilters(model: AuraViewModel) {
+internal fun SearchFilters(model: AuraViewModel, navigationStyle: String, enabled: Boolean) {
     val settings = model.settings.value
     val searchConfig = settings.search
     val allowedScopes = searchConfig.effectiveSources(settings.cloudDisabled)
     val showScopeTabs = model.cloudEnabled && allowedScopes.size > 1
     val showCategoryTabs = searchConfig.showCategoryTabs
     if (!showScopeTabs && !showCategoryTabs) return
-    val types = when {
-        !model.searchCloud -> SearchCategory.entries.take(4)
-        settings.cloudSearchSource == "qq" -> QQ_SEARCH_CATEGORIES
-        else -> SearchCategory.entries
-    }
-    val navigationStyle = settings.navigation
+    val scope = if (model.searchCloud) SearchContentScope.CLOUD else SearchContentScope.LOCAL
+    val types = searchConfig.categories(scope, settings.cloudSearchSource)
     val material = rememberModuleNavigationMaterial(navigationStyle)
     Column {
         if (showScopeTabs) SoftGlassHeaderTabs(
@@ -921,7 +916,7 @@ internal fun SearchFilters(model: AuraViewModel) {
             if (model.searchCloud) 1 else 0,
             navigationStyle = navigationStyle,
             material = material,
-        ) { model.changeSearchScope(it == 1) }
+        ) { if (enabled) model.changeSearchScope(it == 1) }
         if (showCategoryTabs) SoftGlassHeaderTabs(
             types.map { searchCategoryLabel(it) },
             types.indexOf(model.searchCategory).coerceAtLeast(0),
@@ -929,6 +924,6 @@ internal fun SearchFilters(model: AuraViewModel) {
             scrollable = true,
             navigationStyle = navigationStyle,
             material = material,
-        ) { model.changeSearchCategory(types[it]) }
+        ) { if (enabled) model.changeSearchCategory(types[it]) }
     }
 }

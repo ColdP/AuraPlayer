@@ -983,47 +983,8 @@ internal fun PlaylistHeaderSearchBar(
         }
         return
     }
-    val backdrop = LocalToolbarBackdrop.current
     val scheme = MiuixTheme.colorScheme
-    val dark = scheme.surface.luminance() < .5f
-    val colorStyle = LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR
-    val advancedMaterial = LocalAdvancedMaterialEnabled.current
-    val glassAvailable = advancedMaterial && backdrop != null && isRuntimeShaderSupported()
     val shape = remember { Capsule(RoundedCornerStyle.Continuous) }
-    val surfaceTint = remember(scheme.surfaceContainer, scheme.primaryContainer, dark) {
-        lerp(scheme.surfaceContainer, scheme.primaryContainer, if (dark) .22f else .16f)
-    }
-    val collapsed = LocalToolbarCollapsed.current
-    val glassModifier: Modifier = if (glassAvailable) {
-        val activeBackdrop = requireNotNull(backdrop)
-        val drawTint = surfaceTint.copy(alpha = if (colorStyle) .62f else .58f)
-        Modifier.drawAppGlassBackdrop(
-            backdrop = activeBackdrop,
-            shape = { shape },
-            effects = {
-                vibrancy()
-                blur((if (colorStyle) 14.dp else 4.dp).toPx())
-                lens(
-                    10.dp.toPx(),
-                    (if (colorStyle) 0.dp else 24.dp).toPx(),
-                    depthEffect = true,
-                    chromaticAberration = !colorStyle,
-                )
-            },
-            highlight = { Highlight.Default.copy(alpha = if (colorStyle) .82f else .65f) },
-            shadow = {
-                Shadow.Default.copy(
-                    radius = 10.dp,
-                    color = if (!dark) Color.Gray else Color.Black,
-                    alpha = .14f + collapsed * .18f,
-                )
-            },
-            innerShadow = null,
-            onDrawSurface = { drawRect(drawTint) },
-        )
-    } else {
-        Modifier.background(surfaceTint.copy(alpha = if (!advancedMaterial) 1f else .92f), shape)
-    }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
@@ -1047,7 +1008,7 @@ internal fun PlaylistHeaderSearchBar(
                 .weight(1f)
                 .height(CouiSearchBarDefaults.surfaceHeight)
                 .clip(shape)
-                .then(glassModifier)
+                .playlistHeaderSearchSurface(shape)
                 .then(highlight.gestureModifier)
                 .then(highlight.modifier)
                 .clickable(interactionSource = null, indication = null) {
@@ -1125,7 +1086,7 @@ internal fun PlaylistHeaderSearchBar(
                     modifier = Modifier
                         .height(CouiSearchBarDefaults.surfaceHeight)
                         .clip(shape)
-                        .then(glassModifier)
+                        .playlistHeaderSearchSurface(shape)
                         .clickable {
                             focusManager.clearFocus()
                             keyboard?.hide()
@@ -1146,6 +1107,53 @@ internal fun PlaylistHeaderSearchBar(
             }
         }
     }
+}
+
+@Composable
+private fun Modifier.playlistHeaderSearchSurface(shape: Capsule): Modifier {
+    val backdrop = LocalToolbarBackdrop.current
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < .5f
+    val colorStyle = LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR
+    val advancedMaterial = LocalAdvancedMaterialEnabled.current
+    val surfaceTint = when {
+        LocalAuraColorStyle.current.isDynamicEnabled || usesHyperGlass() ->
+            lerp(scheme.surfaceContainer, scheme.primaryContainer, if (dark) .22f else .16f)
+        dark -> Color(0xFF242424)
+        else -> Color(0xFFF5F5F5)
+    }
+    if (backdrop == null || !advancedMaterial || !isRuntimeShaderSupported()) {
+        return background(surfaceTint.copy(alpha = if (advancedMaterial) .92f else 1f), shape)
+    }
+    val tintAlpha = when {
+        usesMochiGlass() -> if (colorStyle) .32f else .26f
+        colorStyle -> .62f
+        else -> .58f
+    }
+    val collapsed = LocalToolbarCollapsed.current
+    return drawAppGlassBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = {
+            vibrancy()
+            blur((if (colorStyle) 14.dp else 4.dp).toPx())
+            lens(
+                10.dp.toPx(),
+                (if (colorStyle) 0.dp else 24.dp).toPx(),
+                depthEffect = true,
+                chromaticAberration = !colorStyle,
+            )
+        },
+        highlight = { Highlight.Default.copy(alpha = if (colorStyle) .82f else .65f) },
+        shadow = {
+            Shadow.Default.copy(
+                radius = 10.dp,
+                color = if (dark) Color.Black else Color.Gray,
+                alpha = .14f + collapsed() * .18f,
+            )
+        },
+        onDrawSurface = { drawRect(surfaceTint.copy(alpha = tintAlpha)) },
+    )
 }
 
 internal fun resolvePlaylistCoverUri(

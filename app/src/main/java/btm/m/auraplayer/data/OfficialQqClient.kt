@@ -117,22 +117,26 @@ internal class OfficialQqClient(
         }
     }
 
-    private fun musicu(blocks: Map<String, JSONObject>): JSONObject {
-        val session = QqSession(cookie())
-        val payload = JSONObject().put("comm", JSONObject().apply {
-            put("ct", 24)
-            put("cv", 0)
-            put("format", "json")
-            put("uin", effectiveUin(session))
-            put("g_tk", session.gtk())
-            put("g_tk_new_20200303", session.gtk(modern = true))
-        })
+    private fun musicu(blocks: Map<String, JSONObject>, authenticated: Boolean = true): JSONObject {
+        val cookieHeader = if (authenticated) cookie() else ""
+        val payload = JSONObject()
+        if (authenticated) {
+            val session = QqSession(cookieHeader)
+            payload.put("comm", JSONObject().apply {
+                put("ct", 24)
+                put("cv", 0)
+                put("format", "json")
+                put("uin", effectiveUin(session))
+                put("g_tk", session.gtk())
+                put("g_tk_new_20200303", session.gtk(modern = true))
+            })
+        }
         blocks.forEach { (k, v) -> payload.put(k, v) }
         val request = Request.Builder().url("$uOrigin/cgi-bin/musicu.fcg").post(payload.toString().toRequestBody(jsonMedia))
             .header("Referer", "https://y.qq.com/")
             .header("Origin", "https://y.qq.com")
             .header("User-Agent", ua)
-            .apply { cookie().takeIf { it.isNotBlank() }?.let { header("Cookie", it) } }
+            .apply { if (cookieHeader.isNotBlank()) header("Cookie", cookieHeader) }
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw CloudApiException(response.code, "HTTP ${response.code}")
@@ -474,7 +478,9 @@ internal class OfficialQqClient(
         return CloudPage(parseSongs(rows).distinctBy { it.key }, nextOffset, hasMore, total)
     }
 
-    fun search(query: String, offset: Int, pageSize: Int, parseSongs: (JSONArray) -> List<Song>): CloudPage<Song> {
+    fun search(
+        query: String, offset: Int, pageSize: Int, parseSongs: (JSONArray) -> List<Song>, lyrics: Boolean = false,
+    ): CloudPage<Song> {
         val page = offset + 1
         val resp = musicu(mapOf("req_1" to JSONObject().apply {
             put("module", "music.search.SearchCgiService")
@@ -484,14 +490,32 @@ internal class OfficialQqClient(
                 put("num_per_page", pageSize)
                 put("page_num", page)
                 put("query", query)
-                put("search_type", 0)
+                put("search_type", if (lyrics) 7 else 0)
             })
-        }))
-        val data = resp.optJSONObject("req_1")?.optJSONObject("data") ?: JSONObject()
+        }), authenticated = !lyrics)
+        val result = resp.optJSONObject("req_1")
+        val code = result?.optInt("code") ?: 0
+        if (code != 0) throw CloudApiException(code, "QQ API $code")
+        val data = result?.optJSONObject("data") ?: JSONObject()
         val songObj = data.optJSONObject("body")?.optJSONObject("song") ?: JSONObject()
-        val songs = parseSongs(songObj.optJSONArray("list") ?: JSONArray())
-        val total = data.optJSONObject("meta")?.optInt("sum") ?: data.optInt("totalnum", 0)
-        return CloudPage(songs, page, songs.isNotEmpty() && (total == 0 || page * pageSize < total), total.takeIf { it > 0 })
+        val rows = songObj.optJSONArray("list") ?: JSONArray()
+        val matches = if (lyrics) JSONArray().apply {
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                // The service also returns title-only hits, with the lyric excerpt left empty.
+                if ((row.opt("lyric") as? String).isNullOrBlank()) continue
+                put(row)
+            }
+        } else rows
+        val meta = data.optJSONObject("meta")
+        val total = meta?.optInt("sum") ?: data.optInt("totalnum", 0)
+        val songs = parseSongs(matches)
+        val hasMore = if (lyrics && meta?.has("nextpage") == true) {
+            meta.optInt("nextpage") > page
+        } else {
+            (if (lyrics) rows.length() > 0 else songs.isNotEmpty()) && (total == 0 || page * pageSize < total)
+        }
+        return CloudPage(songs, page, hasMore, total.takeIf { it > 0 })
     }
 
     fun resolveBlocking(songmid: String, level: String = "standard"): String {

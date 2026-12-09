@@ -53,6 +53,7 @@ internal fun NavigationMaterialPage(model: AuraViewModel, padding: PaddingValues
     val material = materials[style] ?: NavigationMaterialSettings.defaults(style)
     val defaults = NavigationMaterialSettings.defaults(style)
     val cover = rememberRandomLocalCover(model)
+    val mochi = usesMochiGlass()
     var confirmReset by remember { mutableStateOf(false) }
     DisposableEffect(store) { onDispose { store.save() } }
 
@@ -62,25 +63,31 @@ internal fun NavigationMaterialPage(model: AuraViewModel, padding: PaddingValues
         }
         item(key = style.preferenceValue) {
             Group(tr("nav_material_parameters", "参数调整")) {
-                MaterialPercent(tr("nav_material_blur", "模糊度"), material.blur, 300, defaults.blur,
-                    { store.update(style) { value -> value.copy(blur = it) } }, store::save)
+                if (!mochi) {
+                    MaterialPercent(tr("nav_material_blur", "模糊度"), material.blur, 300, defaults.blur,
+                        { store.update(style) { value -> value.copy(blur = it) } }, store::save)
+                }
                 MaterialPercent(tr("nav_material_opacity", "背景不透明度"), material.opacity, 250, defaults.opacity,
                     { store.update(style) { value -> value.copy(opacity = it) } }, store::save)
-                MaterialPercent(tr("nav_material_refraction", "折射强度"), material.refraction, 200, defaults.refraction,
-                    { store.update(style) { value -> value.copy(refraction = it) } }, store::save)
-                MaterialPercent(tr("nav_material_thickness", "折射厚度"), material.thickness, 200, defaults.thickness,
-                    { store.update(style) { value -> value.copy(thickness = it) } }, store::save)
-                MaterialPercent(tr("nav_material_highlight", "高光强度"), material.highlight, 200, defaults.highlight,
-                    { store.update(style) { value -> value.copy(highlight = it) } }, store::save)
+                if (!mochi) {
+                    MaterialPercent(tr("nav_material_refraction", "折射强度"), material.refraction, 200, defaults.refraction,
+                        { store.update(style) { value -> value.copy(refraction = it) } }, store::save)
+                    MaterialPercent(tr("nav_material_thickness", "折射厚度"), material.thickness, 200, defaults.thickness,
+                        { store.update(style) { value -> value.copy(thickness = it) } }, store::save)
+                    MaterialPercent(tr("nav_material_highlight", "高光强度"), material.highlight, 200, defaults.highlight,
+                        { store.update(style) { value -> value.copy(highlight = it) } }, store::save)
+                }
                 if (style == NavigationStyle.HYPER_OS_FLOATING) {
                     MaterialPercent(tr("nav_material_selection", "选中胶囊不透明度"), material.selectionOpacity, 300, defaults.selectionOpacity,
                         { store.update(style) { value -> value.copy(selectionOpacity = it) } }, store::save)
-                } else {
+                } else if (!mochi) {
                     MaterialPercent(tr("nav_material_press", "按压折射增强"), material.pressBoost, 200, defaults.pressBoost,
                         { store.update(style) { value -> value.copy(pressBoost = it) } }, store::save)
                 }
-                SwitchPreference(tr("nav_material_dispersion", "色散"), checked = material.dispersion ?: (style == NavigationStyle.LIQUID_GLASS),
-                    onCheckedChange = { checked -> store.update(style) { it.copy(dispersion = checked) }; store.save() })
+                if (!mochi) {
+                    SwitchPreference(tr("nav_material_dispersion", "色散"), checked = material.dispersion ?: (style == NavigationStyle.LIQUID_GLASS),
+                        onCheckedChange = { checked -> store.update(style) { it.copy(dispersion = checked) }; store.save() })
+                }
                 Preference(tr("nav_material_reset", "恢复默认参数")) { confirmReset = true }
             }
         }
@@ -91,7 +98,19 @@ internal fun NavigationMaterialPage(model: AuraViewModel, padding: PaddingValues
         onDismissRequest = { confirmReset = false }) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassDialogButton({ confirmReset = false }, Modifier.weight(1f)) { Text(tr("cancel", "取消")) }
-            GlassDialogButton({ store.reset(style); confirmReset = false }, Modifier.weight(1f)) { Text(tr("nav_material_reset", "恢复默认参数")) }
+            GlassDialogButton({
+                if (mochi) {
+                    store.update(style) {
+                        it.copy(
+                            opacity = defaults.opacity,
+                            selectionOpacity = if (style == NavigationStyle.HYPER_OS_FLOATING) defaults.selectionOpacity
+                                else it.selectionOpacity,
+                        )
+                    }
+                    store.save()
+                } else store.reset(style)
+                confirmReset = false
+            }, Modifier.weight(1f)) { Text(tr("nav_material_reset", "恢复默认参数")) }
         }
     }
 }
@@ -154,7 +173,7 @@ private fun NavigationMaterialPreview(model: AuraViewModel, style: NavigationSty
                         .padding(bottom = bottom).padding(horizontal = PlayerNavigationGeometry.outerInset))
             }
             AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter),
-                searchMounted = false, searchProgress = 0f, secondaryProgress = 0f,
+                searchMounted = false, searchProgress = { 0f }, secondaryProgress = 0f,
                 onSearch = { searchPressed = !searchPressed }, onPositioned = {}, navigationStyle = style.preferenceValue)
         }
     }

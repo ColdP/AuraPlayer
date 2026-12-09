@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -51,8 +52,10 @@ import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.BottomNavigationTab
+import btm.m.auraplayer.data.LiquidGlassVersion
 import btm.m.auraplayer.data.NETEASE_CLOUD_DRIVE_SOURCE
 import btm.m.auraplayer.data.PROVIDER_QQ
+import btm.m.auraplayer.data.SearchMaterial
 import btm.m.auraplayer.data.SongSort
 import btm.m.auraplayer.data.netease
 import btm.m.auraplayer.update.AppUpdateManager
@@ -323,6 +326,12 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     var searchVisible by remember { mutableStateOf(false) }
     var searchProgress by remember { mutableFloatStateOf(0f) }
     var searchAnchor by remember { mutableStateOf(Rect.Zero) }
+    var searchReturnDepth by remember { mutableStateOf<Int?>(null) }
+    var searchRestored by remember { mutableStateOf(false) }
+    val searchStateHolder = rememberSaveableStateHolder()
+    val searchConfig = settings.search
+    val searchOwnsBack = searchVisible && searchReturnDepth == null
+    val searchBlurDp = 14f * searchConfig.fullScreenBlurScale
     var homeSidebarOpen by rememberSaveable { mutableStateOf(false) }
     var homeSidebarProgress by remember { mutableFloatStateOf(0f) }
     var homeSidebarDragProgress by remember { mutableStateOf<Float?>(null) }
@@ -347,14 +356,30 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     }
     val localSelectionActive by remember { derivedStateOf { localSelectionMode && selected.intValue == 2 } }
     val page = pages.lastOrNull()
-    BackHandler(enabled = page == null && localSelectionActive && !searchVisible && !playerOpen) {
+    BackHandler(enabled = page == null && localSelectionActive && !searchOwnsBack && !playerOpen) {
         localSelectionMode = false
         localSelectedKeys = emptySet()
     }
     val open: (String) -> Unit = { target ->
         if (!closing && pages.lastOrNull() != target) {
+            if (searchOpen) {
+                if (searchConfig.restoreSearchOnBack) searchReturnDepth = pages.size
+                searchOpen = false
+            }
             seamless.open(pages.size, enabled = false)
             pages += target
+        }
+    }
+    LaunchedEffect(pages.size, searchReturnDepth, searchConfig.restoreSearchOnBack) {
+        val depth = searchReturnDepth ?: return@LaunchedEffect
+        if (!searchConfig.restoreSearchOnBack) {
+            searchReturnDepth = null
+        } else if (pages.size <= depth) {
+            // Resume this search without applying the defaults for a new search.
+            searchReturnDepth = null
+            searchRestored = true
+            searchVisible = true
+            searchOpen = true
         }
     }
     val openFromPlayer: (String) -> Unit = { target ->
@@ -375,6 +400,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 pages.removeAt(index); seamless.entries.remove(index)
                 if (index == playerReturnIndex) playerReturnIndex = -1
                 else if (index < playerReturnIndex) playerReturnIndex--
+                val searchDepth = searchReturnDepth
+                if (searchDepth != null && index < searchDepth) searchReturnDepth = searchDepth - 1
             }
         }
     }
@@ -408,13 +435,13 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         }
     }
     val backState = rememberMomentumPredictiveBack(
-        enabled = page != null && settings.predictive && seamless.entries[pages.lastIndex] == null && !closing && !searchVisible && !playerOpen,
+        enabled = page != null && settings.predictive && seamless.entries[pages.lastIndex] == null && !closing && !searchOwnsBack && !playerOpen,
         maxProgress = settings.maxBackProgress, onBack = dismissPage)
     val exitDirection = remember(closingIndex) { backState.exitDirection }
     val momentumOwner = remember(backState.isSwiping) { pages.lastIndex to page }
     LaunchedEffect(pages.size) { if (pages.isNotEmpty()) backState.reset() }
-    BackHandler(enabled = page != null && (closing || !settings.predictive) && !searchVisible && !playerOpen, onBack = dismissPage)
-    SeamlessPredictiveBack(seamless.entries[pages.lastIndex], page != null && settings.predictive && !closing && !searchVisible && !playerOpen,
+    BackHandler(enabled = page != null && (closing || !settings.predictive) && !searchOwnsBack && !playerOpen, onBack = dismissPage)
+    SeamlessPredictiveBack(seamless.entries[pages.lastIndex], page != null && settings.predictive && !closing && !searchOwnsBack && !playerOpen,
         settings.maxBackProgress, dismissPage)
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
@@ -460,12 +487,13 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         LocalLyricShareTransition provides lyricShareTransition,
         LocalTagEditorExitGuard provides tagEditorExitGuard,
         LocalBannerOverviewOpener provides { bannerOverviewRequest = it },
-        LocalOpenTagEditor provides { song -> playerOpen = false; searchOpen = false; open(tagEditorRoute(song)) },
+        LocalOpenTagEditor provides { song -> playerOpen = false; open(tagEditorRoute(song)) },
         LocalSongActions provides { request -> songActions = request; songActionsOpen = true }) {
         // MIUIX PopupLayout(renderInRootScaffold=true) must be hosted outside recorded pages.
         Scaffold(containerColor = Color.Transparent) {
             val playerMorphVisible by remember { derivedStateOf { playerExpansion > .001f } }
             val bypassShellBackdropLayer = chromeHidden && searchProgress <= .001f && bannerOverviewProgress <= .001f && homeSidebarProgress <= .001f && !playerMorphVisible
+            val searchPageBackdrop = if (searchVisible) rememberLayerBackdrop { drawRect(surface); drawContent() } else null
             val usbHudBackdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
             var usbHudMounted by remember { mutableStateOf(false) }
             Box(Modifier.fillMaxSize().background(surface)) {
@@ -488,7 +516,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         // for each spring/gesture frame. Clamp keeps the screen edges filled.
                         val fullScreenBlurDp = (12f + settings.homeSidebar.fullScreenBlurOffset * 0.18f).coerceIn(0f, 28f)
                         val sidebarBlur = if (settings.homeSidebar.backdropBlur) homeSidebarProgress * fullScreenBlurDp else 0f
-                        val radius = ((searchProgress * 14f + bannerOverviewProgress * 18f + sidebarBlur).dp + playerTransitionBlurRadius(miniBlurRadius, playerExpansion)).toPx()
+                        val radius = ((searchProgress * searchBlurDp + bannerOverviewProgress * 18f + sidebarBlur).dp + playerTransitionBlurRadius(miniBlurRadius, playerExpansion)).toPx()
                         renderEffect = if (!covered && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                     }
                 }
@@ -497,8 +525,10 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 } else {
                     Modifier.fillMaxSize().layerBackdrop(backdrop)
                         .then(if (navigationBackdrop != null) Modifier.miuixLayerBackdrop(navigationBackdrop) else Modifier)
+                        .then(if (usesMochiGlass()) Modifier.graphicsLayer() else Modifier)
                 }
-                Box(pageBlurModifier) {
+                // Search samples the page after the fullscreen blur. Shell controls keep their original source.
+                Box(if (searchPageBackdrop != null) Modifier.layerBackdrop(searchPageBackdrop).then(pageBlurModifier) else pageBlurModifier) {
                 Box(pageBackdropModifier) {
                 val homeSwipeGesture = settings.homeSidebar.swipeGesture
                 Box(
@@ -614,6 +644,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             showLargeTitle = !immersiveHomeBanner,
                             topBarTint = homeBannerTheme?.topBarTint,
                             useLegacyTopBarBackdrop = false,
+                            rasterizeBackdropContent = tab == BottomNavigationTab.HOME.ordinal && usesMochiGlass(),
                             pageBackground = if (coloredHomeBg && homeBannerTheme != null && activeBannerConfig != null && activeStyleConfig != null) {
                                 {
                                     HomeBannerPageBackground(
@@ -800,13 +831,21 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     alpha = if (covered) 0f else (1f - playerHide) * (1f - bannerOverviewProgress * 0.45f) * (1f - homeSidebarProgress * 0.25f)
                     val fullScreenBlurDp = (12f + settings.homeSidebar.fullScreenBlurOffset * 0.18f).coerceIn(0f, 28f)
                     val sidebarBlur = if (settings.homeSidebar.backdropBlur) homeSidebarProgress * fullScreenBlurDp else 0f
-                    val radius = (searchProgress * 14f + bannerOverviewProgress * 18f + sidebarBlur).dp.toPx()
+                    val radius = (searchProgress * searchBlurDp + bannerOverviewProgress * 18f + sidebarBlur).dp.toPx()
                     renderEffect = if (!covered && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                 }.drawWithContent {
                     if (playerExpansion < 0.50f || searchProgress > .001f || bannerOverviewProgress > .001f || homeSidebarProgress > .001f) drawContent()
                 },
-                    searchVisible, searchProgress, secondaryProgress,
-                    { if (searchAnchor.width > 0f) { searchVisible = true; searchOpen = true; model.onSearchOpened() } },
+                    searchVisible, { searchProgress }, secondaryProgress,
+                    {
+                        if (searchAnchor.width > 0f && searchReturnDepth == null && !closing) {
+                            searchStateHolder.removeState("homeSearch")
+                            searchRestored = false
+                            model.onSearchOpened()
+                            searchVisible = true
+                            searchOpen = true
+                        }
+                    },
                     { if (!searchVisible && materialChromeExit < .01f) searchAnchor = it },
                     searchExitProgress = materialChromeExit, miuixBackdrop = navigationBackdrop,
                     tabs = navigationTabs)
@@ -835,9 +874,17 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     onOpenSettings = { open("home_sidebar_settings") },
                     onProgress = { homeSidebarProgress = it },
                 )
-                if (searchVisible) {
-                    CompositionLocalProvider(LocalToolbarBackdrop provides backdrop) {
-                        val searchConfig = settings.search
+                if (searchPageBackdrop != null) {
+                    val searchMaterial = searchConfig.material
+                    val explicitLiquid = searchMaterial == SearchMaterial.LIQUID_GLASS
+                    val searchNavigationStyle = if (explicitLiquid) NavigationStyle.LIQUID_GLASS.preferenceValue else settings.navigation
+                    CompositionLocalProvider(
+                        LocalToolbarBackdrop provides searchPageBackdrop,
+                        LocalAdvancedMaterialEnabled provides (LocalAdvancedMaterialEnabled.current && searchMaterial != SearchMaterial.SOLID),
+                        LocalAppGlassMaterial provides (searchMaterial.glassMaterial ?: settings.appGlassMaterial),
+                        LocalLiquidGlassVersion provides LiquidGlassVersion.V26,
+                        LocalAppUiStyle provides if (explicitLiquid) AppUiStyle.HYPER else LocalAppUiStyle.current,
+                    ) {
                         val allowedScopes = searchConfig.effectiveSources(settings.cloudDisabled)
                         val showScopeTabs = model.cloudEnabled && allowedScopes.size > 1
                         val emptyHint = when {
@@ -847,56 +894,71 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 tr("search_start_cloud_only", "搜索云端歌曲、艺术家或专辑")
                             else -> tr("category_search_start", "搜索本地与网易云歌曲、歌手或专辑")
                         }
-                        val results = model.searchHits.map { hit ->
-                            val songForMenu = hit.song?.takeIf {
-                                searchConfig.showResultMore &&
-                                    hit.kind != btm.m.auraplayer.data.SearchCategory.ALBUM &&
-                                    hit.kind != btm.m.auraplayer.data.SearchCategory.ARTIST
+                        val hits = model.searchHits
+                        val hasMore = model.searchHasMore
+                        val moreLabel = tr("load_more", "加载更多")
+                        val results = remember(hits, hasMore, settings, backdrop, I18n.language) {
+                            hits.map { hit ->
+                                val songForMenu = hit.song?.takeIf {
+                                    searchConfig.showResultMore &&
+                                        hit.kind != btm.m.auraplayer.data.SearchCategory.ALBUM &&
+                                        hit.kind != btm.m.auraplayer.data.SearchCategory.ARTIST
+                                }
+                                HomeSearchResult(
+                                    key = hit.key,
+                                    title = hit.title,
+                                    description = hit.subtitle,
+                                    scopes = searchCategoryLabel(hit.kind),
+                                    artwork = hit.artwork,
+                                    showVipBadge = hit.song?.shouldShowVipBadge(settings) == true,
+                                    requiresService = false,
+                                    onMore = songForMenu?.let { song ->
+                                        {
+                                            songActions = SongActionRequest(song, backdrop)
+                                            songActionsOpen = true
+                                        }
+                                    },
+                                    onClick = {
+                                        model.openSearchHit(hit)
+                                        val closeAfterPlayback = searchConfig.closeOnPlay && hit.kind in listOf(
+                                            btm.m.auraplayer.data.SearchCategory.SONG,
+                                            btm.m.auraplayer.data.SearchCategory.LYRICS,
+                                            btm.m.auraplayer.data.SearchCategory.VOICE,
+                                        )
+                                        if (closeAfterPlayback) searchOpen = false
+                                    },
+                                )
+                            }.let { items ->
+                                if (hasMore) items + HomeSearchResult("more", moreLabel, "", "", requiresService = false, onClick = model::loadMoreSearch)
+                                else items
                             }
-                            HomeSearchResult(
-                                key = hit.key,
-                                title = hit.title,
-                                description = hit.subtitle,
-                                scopes = searchCategoryLabel(hit.kind),
-                                artwork = hit.artwork,
-                                showVipBadge = hit.song?.shouldShowVipBadge(settings) == true,
-                                requiresService = false,
-                                onMore = songForMenu?.let { song ->
-                                    {
-                                        songActions = SongActionRequest(song, backdrop)
-                                        songActionsOpen = true
+                        }
+                        searchStateHolder.SaveableStateProvider("homeSearch") {
+                            HomeSearchOverlay(searchOpen, navigationStyle = searchNavigationStyle, anchorInWindow = searchAnchor,
+                                config = searchConfig,
+                                interactionEnabled = searchReturnDepth == null,
+                                query = model.searchQuery, onQueryChange = model::search, results = results, searching = model.searching,
+                                showScopeTabs = showScopeTabs,
+                                showCategoryTabs = searchConfig.showCategoryTabs,
+                                autoFocus = searchConfig.autoFocusKeyboard && !searchRestored,
+                                emptyHint = emptyHint,
+                                searchHistory = if (searchConfig.historyEnabled) model.searchHistory else emptyList(),
+                                onSubmitQuery = { model.recordSearchHistory() },
+                                onSelectHistory = { term -> model.search(term); model.recordSearchHistory(term) },
+                                onRemoveHistory = model::removeSearchHistoryItem,
+                                onClearHistory = model::clearSearchHistory,
+                                filterContent = { SearchFilters(model, searchNavigationStyle, enabled = searchOpen) },
+                                enabled = true,
+                                onDismiss = { searchOpen = false },
+                                onClosed = {
+                                    if (!searchOpen) {
+                                        searchVisible = false
+                                        searchProgress = 0f
                                     }
                                 },
-                                onClick = {
-                                    model.openSearchHit(hit)
-                                    val closeAfterClick = hit.kind in listOf(
-                                        btm.m.auraplayer.data.SearchCategory.ALBUM,
-                                        btm.m.auraplayer.data.SearchCategory.ARTIST,
-                                        btm.m.auraplayer.data.SearchCategory.BLOG,
-                                    ) || (searchConfig.closeOnPlay && hit.kind in listOf(
-                                        btm.m.auraplayer.data.SearchCategory.SONG,
-                                        btm.m.auraplayer.data.SearchCategory.LYRICS,
-                                        btm.m.auraplayer.data.SearchCategory.VOICE,
-                                    ))
-                                    if (closeAfterClick) searchOpen = false
-                                },
+                                onProgress = { searchProgress = it },
                             )
-                        }.toMutableList()
-                        if (model.searchHasMore) results += HomeSearchResult("more", tr("load_more", "加载更多"), "", "", requiresService = false, onClick = model::loadMoreSearch)
-                        HomeSearchOverlay(searchOpen, navigationStyle = settings.navigation, anchorInWindow = searchAnchor,
-                            miuixBackdrop = navigationBackdrop,
-                            query = model.searchQuery, onQueryChange = model::search, results = results, searching = model.searching,
-                            showScopeTabs = showScopeTabs,
-                            showCategoryTabs = searchConfig.showCategoryTabs,
-                            autoFocus = searchConfig.autoFocusKeyboard,
-                            emptyHint = emptyHint,
-                            searchHistory = if (searchConfig.historyEnabled) model.searchHistory else emptyList(),
-                            onSubmitQuery = { model.recordSearchHistory() },
-                            onSelectHistory = { term -> model.search(term); model.recordSearchHistory(term) },
-                            onRemoveHistory = model::removeSearchHistoryItem,
-                            onClearHistory = model::clearSearchHistory,
-                            filterContent = { SearchFilters(model) },
-                            enabled = true, onDismiss = { searchOpen = false }, onClosed = { searchVisible = false; searchProgress = 0f }, onProgress = { searchProgress = it })
+                        }
                     }
                 }
                 bannerOverviewRequest?.let { request ->
@@ -1015,6 +1077,7 @@ private fun AnimatedMainTabs(
     content: @Composable (Int) -> Unit,
 ) {
     val saveableTabs = rememberSaveableStateHolder()
+    val mochi = usesMochiGlass()
     AnimatedContent(
         targetState = tab,
         transitionSpec = {
@@ -1032,9 +1095,13 @@ private fun AnimatedMainTabs(
             if (state == EnterExitState.Visible) 0f else 12f
         }
         saveableTabs.SaveableStateProvider(visibleTab) {
+            val compositeHome = mochi && visibleTab == BottomNavigationTab.HOME.ordinal
             // Observe the animated radius in the layer so the page does not recompose each frame.
             Box(Modifier.fillMaxSize().graphicsLayer {
                 val radius = tabBlur.dp.toPx()
+                // The shell and glass sample one rasterized home tab. Keep the same layer
+                // while the outgoing tab is still visible during the slide and blur.
+                compositingStrategy = if (compositeHome) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                 clip = radius > 0f
                 renderEffect = if (clip) BlurEffect(radius, radius, TileMode.Clamp) else null
             }) {
@@ -1784,7 +1851,7 @@ internal fun bottomNavigationTabLabel(tab: BottomNavigationTab): String = when (
 
 @Composable
 internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, backdrop: com.kyant.backdrop.Backdrop,
-    modifier: Modifier, searchMounted: Boolean, searchProgress: Float, secondaryProgress: Float,
+    modifier: Modifier, searchMounted: Boolean, searchProgress: () -> Float, secondaryProgress: Float,
     onSearch: () -> Unit, onPositioned: (Rect) -> Unit,
     navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
     miuixBackdrop: MiuixBackdrop? = null,
@@ -1795,7 +1862,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     val view = LocalView.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.barHeight
-    val navExit = maxOf(searchPhase(searchProgress, 0f, .65f), secondaryProgress)
+    val navExit = { maxOf(searchPhase(searchProgress(), 0f, .65f), secondaryProgress) }
     val tabIds = tabs.map { it.ordinal }
     val labels = tabs.map { bottomNavigationTabLabel(it) }
     val onSelect: (Int) -> Unit = { index ->
@@ -1819,11 +1886,15 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
             heightEnabled = true, heightHundredths = ((heightFactor - 1f) * 10000f).roundToInt())
         val accent by animateColorAsState(MiuixTheme.colorScheme.primary, tween(420, easing = FastOutSlowInEasing))
         Box(Modifier.fillMaxSize().graphicsLayer {
+            val exit = navExit()
             translationX = shift.toPx()
-            translationY = navExit * (barHeight + navInset + 24.dp).toPx() + if (liquid) .44.dp.toPx() else 0f
-            alpha = 1f - navExit
-        }.blur(if (navExit < .999f) (navExit * 10f).dp else 0.dp).drawWithContent {
-            if (navExit < .999f) drawContent()
+            translationY = exit * (barHeight + navInset + 24.dp).toPx() + if (liquid) .44.dp.toPx() else 0f
+            alpha = 1f - exit
+            clip = exit > 0f && exit < .999f
+            val radius = (exit * 10f).dp.toPx()
+            renderEffect = if (clip) BlurEffect(radius, radius, TileMode.Clamp) else null
+        }.drawWithContent {
+            if (navExit() < .999f) drawContent()
         }) {
             key(tabIds) {
                 if (hyperGlass) {

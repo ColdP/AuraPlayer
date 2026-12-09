@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.*
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
@@ -59,7 +58,8 @@ internal fun Modifier.glassMenuSurface(backdrop: Backdrop?, shape: Shape): Modif
             .clip(shape)
             .background(solidTint, shape)
     }
-    return if (backdrop == null) background(tint, shape) else drawBackdrop(
+    val overlay = if (usesMochiGlass()) tint.copy(alpha = tint.alpha * .35f) else tint
+    return if (backdrop == null) background(tint, shape) else drawLiquidGlassBackdrop(
         backdrop = backdrop, shape = { shape },
         effects = {
             vibrancy()
@@ -68,6 +68,6 @@ internal fun Modifier.glassMenuSurface(backdrop: Backdrop?, shape: Shape): Modif
         },
         highlight = { Highlight.Default.copy(alpha = highlightAlpha) },
         shadow = { Shadow.Default.copy(radius = 12.dp, color = if (light) Color.Gray else Color.Black, alpha = .35f) },
-        innerShadow = null, onDrawSurface = { drawRect(tint) },
+        innerShadow = null, onDrawSurface = { drawRect(overlay) }, thick = true,
     )
 }

@@ -9,7 +9,10 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.ui.miuixHyperGlassSurface
+import btm.m.auraplayer.ui.mochiGlassBackdrop
+import btm.m.auraplayer.ui.rememberMochiSource
 import btm.m.auraplayer.ui.usesHyperGlass
+import btm.m.auraplayer.ui.usesMochiGlass
 import top.yukonga.miuix.kmp.blur.*
 import top.yukonga.miuix.kmp.material.EdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
@@ -27,6 +30,11 @@ internal fun Modifier.playerMenuMaterial(backdrop: Backdrop, tint: Color, radius
     }
     if (usesHyperGlass()) {
         return miuixHyperGlassSurface(backdrop, shape, fill = tint.copy(alpha = 1f))
+    }
+    if (usesMochiGlass()) {
+        return mochiGlassBackdrop(
+            rememberMochiSource(backdrop), shape, thick = true, tint = tint.copy(alpha = .32f), dark = !isLight,
+        )
     }
     val colors = BlurDefaults.blurColors(listOf(BlendColorEntry(tint.copy(alpha = if (isLight) .72f else .62f))), saturation = 1.12f)
     return drawBackdrop(

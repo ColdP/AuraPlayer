@@ -334,30 +334,45 @@ class LyricsRepository(
         }
     }
 
+    internal fun matchLocalLyrics(song: Song, matches: (String) -> Boolean): String? {
+        if (song.cloud) return null
+        fun snippet(lines: List<LyricLine>): String? = lines.firstNotNullOfOrNull { line ->
+            listOfNotNull(line.text, line.translation, line.roma, line.bg?.text).firstOrNull(matches)
+        }
+
+        return snippet(embeddedLocalLyrics(song, copyWhenMissingLyrics = false))
+            ?: snippet(sidecarLyrics(song))
+            ?: snippet(lyricLibraryProvider()?.lookup(song.title, song.artist).orEmpty())
+    }
+
     private fun local(song: Song): List<LyricLine> {
         if (song.cloud) return emptyList()
-        val embedded = runCatching { btm.m.auraplayer.tags.LocalAudioTags.embeddedLyrics(context, song) }.getOrDefault("")
-        if (embedded.isNotBlank()) {
-            val parsed = LyricParse.splitInlineTranslations(LyricParse.parse(embedded))
-            if (parsed.isNotEmpty()) return parsed
-        }
+        return embeddedLocalLyrics(song).ifEmpty { sidecarLyrics(song) }
+    }
+
+    private fun embeddedLocalLyrics(song: Song, copyWhenMissingLyrics: Boolean = true): List<LyricLine> {
+        val embedded = runCatching {
+            btm.m.auraplayer.tags.LocalAudioTags.embeddedLyrics(context, song, copyWhenMissingLyrics)
+        }.getOrDefault("")
+        return if (embedded.isBlank()) emptyList() else LyricParse.splitInlineTranslations(LyricParse.parse(embedded))
+    }
+
+    private fun sidecarLyrics(song: Song): List<LyricLine> {
         return runCatching {
             val uri = Uri.parse(song.uri)
-            val resolver = context.contentResolver
-            val columns = arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATA)
-            resolver.query(uri, columns, null, null, null)?.use { cursor ->
-                if (!cursor.moveToFirst()) return@use emptyList<LyricLine>()
-                val path = cursor.getString(1).orEmpty()
-                for (extension in listOf("ttml", "yrc", "lrc")) {
-                    val file = File(path.substringBeforeLast('.') + ".$extension")
-                    // Scoped storage may not expose sidecars; then continue with the catalogue.
-                    if (file.isFile && file.canRead() && file.length() <= 1024 * 1024) {
-                        val parsed = LyricParse.splitInlineTranslations(LyricParse.parse(file.readText()))
-                        if (parsed.isNotEmpty()) return@use parsed
-                    }
+            val path = if (uri.scheme == "file") uri.path else context.contentResolver
+                .query(uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
-                emptyList()
-            }.orEmpty()
+            if (path.isNullOrBlank()) return@runCatching emptyList()
+            for (extension in listOf("ttml", "yrc", "lrc")) {
+                val file = File(path.substringBeforeLast('.') + ".$extension")
+                if (file.isFile && file.canRead() && file.length() <= 1024 * 1024) {
+                    val parsed = LyricParse.splitInlineTranslations(LyricParse.parse(file.readText()))
+                    if (parsed.isNotEmpty()) return@runCatching parsed
+                }
+            }
+            emptyList()
         }.getOrDefault(emptyList())
     }
 }

@@ -4,6 +4,7 @@ internal fun localMusicSearch(
     songs: List<Song>,
     request: MusicSearchRequest,
     config: SearchSettingsConfig = SearchSettingsConfig(),
+    matchLyrics: (Song, (String) -> Boolean) -> String? = { _, _ -> null },
 ): CloudPage<MusicSearchHit> {
     val rawQuery = request.query.trim()
     if (rawQuery.isEmpty()) return CloudPage(emptyList(), 0, false)
@@ -62,6 +63,15 @@ internal fun localMusicSearch(
                 val song = it.first()
                 MusicSearchHit(song.artistId, SearchCategory.ARTIST, song.artist, "", song.artwork, song, cloud = false)
             }
+    }
+    if (config.searchLyrics && request.category in listOf(SearchCategory.ALL, SearchCategory.LYRICS)) {
+        val matchedSongKeys = hits.filter { it.kind == SearchCategory.SONG }.mapNotNullTo(mutableSetOf()) { it.song?.key }
+        for (song in songs) {
+            if (song.key in matchedSongKeys) continue
+            val snippet = matchLyrics(song, ::matchesText) ?: continue
+            val subtitle = listOf(song.artist, snippet).filter { it.isNotBlank() }.joinToString(" · ")
+            hits += MusicSearchHit(song.id, SearchCategory.LYRICS, song.title, subtitle, song.artwork, song, cloud = false)
+        }
     }
     return CloudPage(hits, hits.size, false)
 }

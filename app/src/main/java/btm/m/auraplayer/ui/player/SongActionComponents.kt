@@ -31,7 +31,8 @@ import btm.m.auraplayer.ui.*
 import com.kyant.backdrop.Backdrop
 import btm.m.auraplayer.ui.hyperGlassSurface
 import btm.m.auraplayer.ui.usesHyperGlass
-import com.kyant.backdrop.drawBackdrop
+import btm.m.auraplayer.ui.drawLiquidGlassBackdrop
+import btm.m.auraplayer.ui.usesMochiGlass
 import com.kyant.backdrop.effects.*
 import com.kyant.backdrop.highlight.Highlight
 import kotlinx.coroutines.CancellationException
@@ -70,14 +71,16 @@ internal fun Modifier.neutralSheetMaterial(backdrop: Backdrop?): Modifier {
     val light = MiuixTheme.colorScheme.surface.luminance() > .5f
     val solidSurface = if (light) Color(0xFFF5F5F5) else Color(0xFF202022)
     val tint = solidSurface.copy(alpha = .80f)
+    val overlay = if (usesMochiGlass()) tint.copy(alpha = .30f) else tint
     val shape = RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp)
     return if (backdrop == null || !LocalAdvancedMaterialEnabled.current) {
         clip(shape).background(if (!LocalAdvancedMaterialEnabled.current) solidSurface else tint, shape)
-    } else drawBackdrop(
+    } else drawLiquidGlassBackdrop(
         backdrop = backdrop, shape = { shape },
         effects = { vibrancy(); blur(8.dp.toPx()); lens(14.dp.toPx(), 22.dp.toPx(), chromaticAberration = true) },
         highlight = { Highlight.Default.copy(alpha = .55f) },
-        onDrawSurface = { drawRect(tint) },
+        onDrawSurface = { drawRect(overlay) },
+        thick = true,
     )
 }
 

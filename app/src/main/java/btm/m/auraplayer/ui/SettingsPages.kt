@@ -38,6 +38,7 @@ import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.LibraryFilter
 import btm.m.auraplayer.data.NAVIGATION_OFFSET_DP_RANGE
 import btm.m.auraplayer.data.AppGlassMaterial
+import btm.m.auraplayer.data.LiquidGlassVersion
 import btm.m.auraplayer.data.SettingsIconStyle
 import btm.m.auraplayer.data.homeContentSources
 import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
@@ -374,6 +375,7 @@ internal fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
     val value = model.settings.value
     val highlightId = when (key) {
         InlineSettingKey.APP_GLASS_MATERIAL -> "app_glass_material"
+        InlineSettingKey.LIQUID_GLASS_VERSION -> "liquid_glass_version"
         InlineSettingKey.SETTINGS_ICON_STYLE -> "settings_icon_style"
         InlineSettingKey.NAVIGATION_STYLE -> "navigation_style"
         InlineSettingKey.NAV_VERTICAL_OFFSET -> "nav_vertical_offset"
@@ -394,6 +396,14 @@ internal fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
                     value.appGlassMaterial.ordinal,
                     backdrop = LocalToolbarBackdrop.current,
                 ) { index -> model.updateSettings { it.copy(appGlassMaterial = AppGlassMaterial.entries[index]) } }
+            }
+            InlineSettingKey.LIQUID_GLASS_VERSION -> {
+                GlassDropdownPreference(
+                    tr("liquid_glass_version", "Liquid Glass 版本"),
+                    LiquidGlassVersion.entries.map { it.number.toString() },
+                    value.liquidGlassVersion.ordinal,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index -> model.updateSettings { it.copy(liquidGlassVersion = LiquidGlassVersion.entries[index]) } }
             }
             InlineSettingKey.SETTINGS_ICON_STYLE -> {
                 GlassDropdownPreference(

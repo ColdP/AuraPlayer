@@ -4,7 +4,7 @@
 
 <h1 align="center"><strong>Aura Player</strong></h1>
 
-<p align="center">An open-source local and cloud (NetEase Cloud Music / QQ Music) player for Android built with MIUIX and Backdrop.</p>
+<p align="center">An open-source Android player for offline music, NetEase Cloud Music, and QQ Music.</p>
 
 <p align="center">
   <a href="README.md">简体中文</a> |
@@ -29,7 +29,7 @@
 
 ## Overview
 
-Aura Player (`btm.m.auraplayer`) is an Android music player for Android 13 (API 33) and above. Built with MIUIX components, Backdrop glass materials, and Media3, it works both as a pure offline local player and as an optional NetEase Cloud Music & QQ Music client.
+Aura Player (`btm.m.auraplayer`) is a music player for Android 13 (API 33) and above. It uses MIUIX components, glass materials from Backdrop and Mochi Compose, and the Media3 audio engine.
 
 See `versionName` in [app/build.gradle.kts](app/build.gradle.kts) for the source version. APK downloads and release notes are available on [GitHub Releases](https://github.com/ColdP/AuraPlayer/releases).
 
@@ -44,7 +44,8 @@ Earlier changes are documented in the [1.0.1 release notes](RELEASE_NOTES_1.0.1.
 - Customizable Home banner supporting image, video, and Motion Photo playback and export, with banner theme color extraction and overview overlay.
 - Folder blacklist/whitelist, filename block rules & blocked songs management, minimum-duration filter, manual audio file import via Android SAF (up to 20 files at once), full or folder-scoped scanning, persistent sorting, pull-to-refresh, and categorized search.
 - Adaptive responsive layout: compact track rows with `44dp` covers, freeform/multi-window and landscape split-pane Now Playing scaling, multi-column grids on large screens, and preserved system font scaling.
-- **Song management and search** support selecting multiple tracks to add them to the queue or a playlist, plus a fast-scroll index. Set the default search source, category, and local matching rules, and choose whether to keep search history.
+- **Song management and search** support selecting multiple tracks to add them to the queue or a playlist, plus a fast-scroll index. Set the default search source, category, local matching rules, and search history preferences. Lyric search is enabled by default for your local library, NetEase, and QQ Music. The **Search lyrics** toggle is under **Settings → Search → Content & sources**.
+- **Search appearance and behavior** can be configured in **Settings → Search**. Choose a search material, adjust full-screen background blur, opacity, and darkening, and restore the search screen and its results when returning from a result’s details. Liquid Glass uses version 26 on the search screen.
 - The **Listening Archive** sidebar on Home shows listening time, an activity heatmap, and top songs and albums across local music, NetEase, and QQ Music. Filter by source and time period, then preview a poster with selectable sections and five resolutions. Save it as a PNG or share it through Android.
 
 ### Cloud Music (NetEase / QQ Music) and Downloads
@@ -71,8 +72,8 @@ Earlier changes are documented in the [1.0.1 release notes](RELEASE_NOTES_1.0.1.
   - **Aura Sing (On-Device Vocal / Instrumental Separation)**: streaming zero-OOM vocal and instrumental stem separation powered by shared `ONNX Runtime 1.31.0`, offering fast lightweight MDX-Net models (`KUIELab B Vocals`, `UVR Inst HQ 4`, `Kim Vocal 2`) alongside `HTDemucs INT8 / FP16` for on-demand download, live Now Playing vocal mix slider and dual-track spectrum visualizer, **hardware acceleration switch** with Snapdragon 8 Elite+ QNN NPU/GPU auto-benchmarking, and multi-select batch WAV / ZIP stem cache export.
   - **Rear Display Mode**: optional secondary rear-screen Now Playing & lyrics display powered by Root or Shizuku (with AMOLED pure black mode, lyric spacing, and screen-awake toggle).
 - **Multi-Source & LLM AI Lyrics**: Fetches from NetEase, QQ Music, Kuwo, Kugou, LrcLib, AMLL, and TTML Hub; supports word-by-word timing, translations, pronunciation, duet alignment, edge fade/blur shader, tap-to-seek, 3-second browse focus auto-return, independent main/secondary lyric scaling, and built-in **OpenAI-compatible LLM lyric translation** (auto-language skip rules, cache editor, and raw response history inspector).
-- You can prefer embedded lyrics for local tracks. AI lyric translation supports custom prompts, cache search, and importing translations from files or pasted text.
-- **Floating lyrics and Super Island lyrics** show synced lyrics outside Aura Player. Toggle the floating overlay from the media notification and customize its position, single- or dual-line layout, and word-by-word highlighting. Compatible Xiaomi HyperOS devices can also display synced lyrics through Super Island and Focus Notifications.
+- The **local lyric library** in **Settings → Lyrics** manages LRC and TTML files and supports ZIP import and batch export. You can give matching library entries or lyrics embedded in audio files priority during playback. AI lyric translation supports custom prompts, cache search, and importing translations from files or pasted text.
+- **Floating lyrics and Super Island lyrics** show synced lyrics outside Aura Player. Toggle the floating overlay from the media notification and customize its position, single- or dual-line layout, and word-by-word highlighting. On compatible Xiaomi HyperOS devices, use Super Island and Focus Notifications to display synced lyrics, or share lyrics and playback state with HyperLyrics Enhanced through Lyricon Provider.
 - With **Lyric Bookmarks**, long-press lyrics in Now Playing and save the selected lines. In the library, organize bookmarks into folders, add notes, play the corresponding audio snippets, or share customized cards. Import and export backups as JSON.
 - **Lyric Share Studio**: 12 classic card templates (Aura Mesh, Cinema, Paper, Polaroid, Vinyl, Swiss, etc.) plus all **12 Now Playing lyric themes** (24 templates total; frameless/pill-free lyric theme layouts) with light/dark mode, fonts, custom backgrounds, film filters, line spacing, corner radius, export quality, and blur-animated time-of-day, landmark, and snow/rain weather dropdowns for the **3D Tokyo** template.
 
@@ -87,7 +88,8 @@ Earlier changes are documented in the [1.0.1 release notes](RELEASE_NOTES_1.0.1.
 ### Visual Customization and Localization
 
 - Three interface styles (**Hyper**, **Material**, and **One**) built across MIUIX 0.9.5-rc03, Material 3 Expressive, and OneUI_Kit; light, dark, and system themes, Monet color generation (Classic 2021 / Expressive 2025 specs, Monet curve theming, app-wide Oklab color mode, per-theme player color themes, One UI CIELAB semantic tones, multiple palettes, and custom colors), animated OOBE onboarding cards, and a global **Disable advanced materials** solid-color fallback switch.
-- Bottom navigation styles include the HyperOS bottom bar, floating HyperOS, floating HarmonyOS, Liquid Glass, Material, and One UI. Switch the app-wide material between Glass and Hyper Glass in Settings → Appearance → Material. Floating HyperOS, floating HarmonyOS, and Liquid Glass offer adjustable blur, opacity, refraction, highlight, and dispersion.
+- Bottom navigation styles include the HyperOS bottom bar, floating HyperOS, floating HarmonyOS, Liquid Glass, Material, and One UI. Choose Hyper Glass or Liquid Glass as the global material in **Settings → Appearance → Theme & material**. Liquid Glass offers versions 26 (Backdrop, default) and 27 (Mochi Compose). With version 26, floating HyperOS, floating HarmonyOS, and Liquid Glass offer adjustable blur, opacity, refraction, highlight, and dispersion. Version 27 uses Mochi's optical presets and supports adjusting background opacity.
+- In **Settings → Appearance → Gestures & display**, choose an interface scale preset or set a custom scale from 40% to 200%. Scaling applies to the interface and Now Playing lyrics.
 - Theme colors can follow the current cover art, and bottom navigation tabs can be shown or hidden. Search Settings to jump to a preference, or open the Performance Monitor for rendering and memory metrics.
 - Built-in Simplified Chinese, English, and Japanese interfaces and localized legal documents (User Agreement, Disclaimer, Privacy Policy), extensible via [languages/example.json](languages/example.json).
 
@@ -164,8 +166,11 @@ Issues and pull requests are welcome. Read the [English contributing guide](CONT
 
 ## License and Acknowledgments
 
-This project is distributed under the [GNU AGPL-3.0-or-later](LICENSE) license. Ported components and third-party dependencies retain their respective licenses; see [NOTICE.md](NOTICE.md) for complete attribution and modification notes:
+Aura Player is distributed under GNU AGPL-3.0-or-later. Ported components and third-party dependencies retain their respective licenses. Find third-party attribution in **Settings → About → Open source notices**. [Project license](LICENSE) · [Repository NOTICE](NOTICE.md) · [In-app notices](app/src/main/assets/NOTICE)
 
+- Liquid Glass 27 uses Mochi Compose 0.3.0 (Apache-2.0). [Mochi Compose](https://github.com/feice11/mochi-compose/tree/v0.3.0)
+- Super Island lyrics integration uses Lyricon Provider 0.1.85 (Apache-2.0). [Lyricon API](https://github.com/tomakino/lyricon-api)
+- Software audio decoding uses Jellyfin's Media3 FFmpeg decoder 1.9.0+1 (GPL-3.0). [Jellyfin AndroidX Media](https://github.com/jellyfin/jellyfin-androidx-media/releases/tag/v1.9.0%2B1)
 - UI styling, glass components, navigation motion, and About/Donate layouts from [HyperChanger](https://github.com/ColdP/HyperChanger) (AGPL-3.0-or-later); Spatial Cover on-device inference, model catalog, and layered parallax pipeline adapted from [HyperChanger Depth Wallpaper](https://github.com/ColdP/HyperChanger-Depth-Wallpaper) (AGPL-3.0-or-later) with dual-layer parallax references from [HyperExtreme](https://github.com/22Frederic/HyperExtreme) (AGPL-3.0).
 - Home structure and MediaStore sorting adapted from [Retro Music](https://github.com/RetroMusicPlayer/RetroMusicPlayer) (GPL-3.0-or-later).
 - UI widgets and visual systems powered by [MIUIX 0.9.5-rc03](https://github.com/compose-miuix-ui/miuix) (Apache-2.0) and [Backdrop / Shapes](https://github.com/Kyant0/AndroidLiquidGlass) (Apache-2.0); playlist title-bar search uses [COUI-Kit](https://github.com/ItosEO/COUI-Kit) (MPL-2.0); the `One` interface style and native interactive widgets (`MonetTones`, `OneUiPalette`, `BoSwitchView`, `DragOnlySeekBar`) adapt [OneUI_Kit](https://github.com/TGP258/OneUI_Kit) (MIT, originating from [OneUIProject/oneui-design](https://github.com/OneUIProject/oneui-design) & [OneUIProject/oneui-core](https://github.com/OneUIProject/oneui-core)).

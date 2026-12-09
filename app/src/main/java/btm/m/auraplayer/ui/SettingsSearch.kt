@@ -129,6 +129,7 @@ internal enum class SettingsSearchCategory {
 
 internal enum class InlineSettingKey {
     APP_GLASS_MATERIAL,
+    LIQUID_GLASS_VERSION,
     SETTINGS_ICON_STYLE,
     NAVIGATION_STYLE,
     NAV_VERTICAL_OFFSET,
@@ -378,6 +379,18 @@ internal fun buildSettingsSearchEntries(
                 target = SettingsSearchTarget.Route("appearance_settings"),
             ),
         )
+        if (settings.appGlassMaterial == AppGlassMaterial.GLASS) {
+            add(
+                SettingsSearchEntry(
+                    id = "liquid_glass_version",
+                    category = SettingsSearchCategory.APPEARANCE,
+                    title = tr("liquid_glass_version", "Liquid Glass 版本"),
+                    summary = settings.liquidGlassVersion.number.toString(),
+                    path = listOf(appearance),
+                    target = SettingsSearchTarget.Route("appearance_settings"),
+                ),
+            )
+        }
         add(
             SettingsSearchEntry(
                 id = "settings_icon_style",
@@ -586,9 +599,16 @@ internal fun buildSettingsSearchEntries(
                 summary = formatSearchSourcesSummary(settings.search.sources, settings.cloudDisabled),
                 keywords = listOf(
                     features,
+                    tr("appearance", "外观"),
+                    tr("app_glass_material", "材质"),
+                    tr("search_fullscreen_background_blur", "全屏背景模糊"),
+                    tr("search_fullscreen_background_opacity", "全屏背景不透明度"),
+                    tr("search_fullscreen_background_darken", "全屏背景压暗"),
                     tr("search_settings_scope", "搜索内容与来源"),
+                    tr("search_lyrics", "搜索歌词"),
                     tr("search_settings_local", "本地搜索匹配"),
                     tr("search_settings_behavior", "交互与体验"),
+                    tr("search_restore_on_back", "保留搜索界面"),
                     tr("search_settings_history", "搜索历史"),
                     "search", "history", "拼音", "热搜",
                 ),

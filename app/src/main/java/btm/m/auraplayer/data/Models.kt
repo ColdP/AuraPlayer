@@ -107,3 +107,16 @@ data class MusicSearchHit(val id: Long, val kind: SearchCategory, val title: Str
                           val artwork: String = "", val song: Song? = null, val artistId: Long = 0, val cloud: Boolean = true) {
     val key: String get() = "${if (cloud) "cloud" else "local:${song?.volume.orEmpty()}"}:${kind.name}:$id"
 }
+
+internal fun searchPreviews(pages: List<CloudPage<MusicSearchHit>>): CloudPage<MusicSearchHit> {
+    val songKeys = mutableSetOf<String>()
+    val hits = pages.flatMap { page ->
+        page.items.asSequence().filter { hit ->
+            when (hit.kind) {
+                SearchCategory.SONG, SearchCategory.LYRICS -> hit.song?.key?.let(songKeys::add) ?: true
+                else -> true
+            }
+        }.take(6).toList()
+    }
+    return CloudPage(hits, 0, false)
+}

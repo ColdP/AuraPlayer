@@ -4,7 +4,7 @@
 
 <h1 align="center"><strong>Aura Player</strong></h1>
 
-<p align="center">基于 MIUIX 与 Backdrop 的开源 Android 本地与云端（网易云音乐 / QQ音乐）播放器。</p>
+<p align="center">支持离线播放、网易云音乐和 QQ 音乐的开源 Android 播放器。</p>
 
 <p align="center">
   <strong>简体中文</strong> |
@@ -29,7 +29,7 @@
 
 ## 项目简介
 
-Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）及以上的音乐播放器，结合 MIUIX 界面组件、Backdrop 玻璃材质与 Media3 音频引擎，同时支持纯离线本地播放与可选的网易云音乐、QQ音乐在线服务。
+Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）及以上的音乐播放器，使用 MIUIX 界面组件、Backdrop 与 Mochi Compose 玻璃材质，以及 Media3 音频引擎。
 
 源码版本见 [app/build.gradle.kts](app/build.gradle.kts) 中的 `versionName`。APK 下载和版本更新记录见 [GitHub Releases](https://github.com/ColdP/AuraPlayer/releases)。
 
@@ -44,7 +44,8 @@ Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）
 - 支持自定义首页横幅图片、视频及动态照片（Motion Photo）播放与导出，并提供横幅动态取色与概览浮层。
 - 支持文件夹黑白名单、按文件名规则屏蔽与已屏蔽歌曲管理、最小时长过滤、通过系统文件选择器手动导入单曲（单次最多 20 首）、全量/增量文件夹扫描、持久化排序、下拉刷新与分类搜索。
 - 采用自适应响应式布局：紧凑歌曲行与 `44dp` 封面；支持自由小窗、分屏、横屏分栏与大屏多列布局并保留系统字体缩放。
-- **歌曲管理与搜索**支持多选歌曲后批量添加到队列或歌单，并提供快速滚动索引。可配置音乐搜索的默认来源、分类和本地匹配规则，也可保存或清除搜索历史。
+- **歌曲管理与搜索**支持多选歌曲后批量添加到队列或歌单，并提供快速滚动索引。音乐搜索支持配置默认来源、分类、本地匹配规则及搜索历史。默认可按歌词搜索本地歌曲、网易云音乐和 QQ 音乐，开关位于「设置 → 搜索 → 搜索内容与来源」。
+- **搜索外观与交互**可在「设置 → 搜索」中单独选择材质，调节全屏背景的模糊、不透明度和压暗程度，并设置从结果详情返回时恢复搜索界面和当前结果。搜索界面的 Liquid Glass 使用 26 版。
 - **听歌档案**在首页侧栏汇总本地、网易云音乐和 QQ 音乐的播放时长、活跃热图及常听歌曲和专辑，可按来源和时间筛选。海报支持预览、自选内容和五档分辨率，可保存为 PNG 或通过系统分享。
 
 ### 云端音乐（网易云音乐 / QQ音乐）与缓存下载
@@ -71,8 +72,8 @@ Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）
   - **Aura Sing 端侧伴唱**：基于共享 `ONNX Runtime 1.31.0` 实现本地流式人声/伴奏分离，内置极速轻量的 `KUIELab B Vocals`、`UVR Inst HQ 4`、`Kim Vocal 2`（MDX-Net）与高精 `HTDemucs INT8 / FP16` 模型按需下载，支持播放页实时伴唱比例调节与双轨频谱显示、**硬件加速开关**（支持骁龙 8 Elite 及以上 QNN NPU / GPU 自动测速选优）以及多选自由组合导出分离后的无损 WAV / ZIP 音轨文件。
   - **背屏控制与歌词**：支持配合 Root 或 Shizuku 在副屏/背屏启动独立播放与歌词界面（支持 AMOLED 纯黑、歌词间距与背屏常亮开关）。
 - **多源与 LLM AI 歌词翻译**：集成网易云、QQ 音乐、酷我、酷狗、LrcLib、AMLL 与 TTML Hub 歌词；支持逐字、翻译、发音、对唱、边缘渐隐模糊、点击跳转与浏览焦点 3 秒自动回位、主歌词与翻译/音译独立字号缩放，并内置 **OpenAI 兼容 LLM AI 歌词翻译**（支持自动语言识别规则、缓存管理与原始返回记录排查）。
-- 本地歌曲可设置为优先使用音频文件内嵌歌词。AI 歌词翻译支持自定义提示词，并可搜索缓存或从文件和粘贴的文本导入译文。
-- **悬浮歌词与超级岛歌词**支持通过媒体通知切换应用外悬浮歌词，并调整位置、单行或双行显示及逐字高亮。在兼容的小米 HyperOS 设备上，还可通过超级岛和焦点通知显示同步歌词。
+- **本地歌词库**位于「设置 → 歌词」，支持管理 LRC / TTML 歌词和 ZIP 导入、批量导出。播放时可设置优先使用匹配的歌词库条目或音频文件内嵌的歌词。AI 歌词翻译支持自定义提示词、搜索缓存，以及从文件或粘贴的文本导入译文。
+- **悬浮歌词与超级岛歌词**支持通过媒体通知切换应用外悬浮歌词，并调整位置、单行或双行显示及逐字高亮。在兼容的小米 HyperOS 设备上，还可通过超级岛和焦点通知显示同步歌词，或通过 Lyricon Provider 向 HyperLyrics Enhanced 提供歌词和播放状态。
 - **歌词收藏夹**可长按播放页歌词并保存选中的片段，在资料库中按文件夹整理、添加笔记、试听原曲片段或分享自定义卡片。支持 JSON 备份导入和导出。
 - **歌词分享工作室**：内置经典版式（Aura Mesh、Cinema、Paper、Polaroid、Vinyl、Swiss 等 12 款）与全量 **12 款歌词主题模板**（共 24 款；歌词主题采用通透无框无胶囊排版），支持明暗模式切换、字体、自定义背景、胶片滤镜、行距、圆角、导出画质选择以及选中 **3D 东京** 时以模糊动画展开时段、东京场景与雪/雨天气下拉调节并导出图片。
 
@@ -87,7 +88,8 @@ Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）
 ### 外观定制与多语言
 
 - 支持 **Hyper / Material / One** 三套界面风格，基于 MIUIX 0.9.5-rc03、Material 3 Expressive 规范及 OneUI_Kit 构建；支持浅色、深色、跟随系统、Monet 动态取色（经典 2021 / 表现力 2025 规范、Monet 曲线、全局 Oklab 色彩模式、按播放页主题独立配色、One UI CIELAB 语义色、多种调色板及自定义颜色）、带动态功能卡片的 OOBE 首次启动引导与全局“停用高级材质”纯色回退开关。
-- 支持 HyperOS 底部导航栏、HyperOS 悬浮、HarmonyOS 悬浮、液态玻璃、Material 与 One UI 导航样式。「设置 → 外观 → 材质」可全局切换 Glass / Hyper Glass。HyperOS 悬浮、HarmonyOS 悬浮和液态玻璃支持自定义模糊、不透明度、折射、高光与色散。
+- 支持 HyperOS 底部导航栏、HyperOS 悬浮、HarmonyOS 悬浮、液态玻璃、Material 与 One UI 导航样式。在「设置 → 外观 → 主题与材质」可全局切换 Hyper Glass 和 Liquid Glass。选择 Liquid Glass 后，可切换 26（Backdrop，默认）和 27（Mochi Compose）。使用 26 时，HyperOS 悬浮、HarmonyOS 悬浮和液态玻璃支持调节模糊、不透明度、折射、高光与色散。27 采用 Mochi 的光学配方，支持调节背景不透明度。
+- 在「设置 → 外观 → 手势与显示」可选择界面整体缩放预设，或在 40%–200% 范围内自定义比例。缩放会应用到界面和播放页歌词。
 - 支持随当前歌曲封面动态调整主题色，可选择显示哪些底部导航标签。设置页可搜索并定位选项，也提供用于查看渲染、内存等数据的性能监控页面。
 - 内置简体中文、English、日本語三语界面及完整多语言法律文档（用户协议、免责声明、隐私政策），可参考 [languages/example.json](languages/example.json) 扩展翻译。
 
@@ -164,8 +166,11 @@ Aura-Player/
 
 ## 许可证与致谢
 
-本项目整体采用 [GNU AGPL-3.0-or-later](LICENSE) 开源分发。部分移植模块与第三方依赖保留各自原有协议，完整来源、版权归属与修改说明见 [NOTICE.md](NOTICE.md)：
+本项目按 GNU AGPL-3.0-or-later 分发，移植模块与第三方依赖保留各自的许可。应用内可在「设置 → 关于 → 开源代码声明」查看第三方归属。[项目许可证](LICENSE) · [仓库 NOTICE](NOTICE.md) · [应用内声明](app/src/main/assets/NOTICE)
 
+- Liquid Glass 27 使用 Mochi Compose 0.3.0（Apache-2.0）。[Mochi Compose](https://github.com/feice11/mochi-compose/tree/v0.3.0)
+- 超级岛歌词集成使用 Lyricon Provider 0.1.85（Apache-2.0）。[Lyricon API](https://github.com/tomakino/lyricon-api)
+- 软件音频解码使用 Jellyfin 打包的 Media3 FFmpeg 解码扩展 1.9.0+1（GPL-3.0）。[Jellyfin AndroidX Media](https://github.com/jellyfin/jellyfin-androidx-media/releases/tag/v1.9.0%2B1)
 - 界面风格、玻璃组件、导航动画及关于/捐赠页面布局来源：[HyperChanger](https://github.com/ColdP/HyperChanger)（AGPL-3.0-or-later）；空间封面端侧推理、模型清单与多层视差管线适配自 [HyperChanger Depth Wallpaper](https://github.com/ColdP/HyperChanger-Depth-Wallpaper)（AGPL-3.0-or-later）并参考 [HyperExtreme](https://github.com/22Frederic/HyperExtreme)（AGPL-3.0）。
 - 首页结构与 MediaStore 排序逻辑适配自 [Retro Music](https://github.com/RetroMusicPlayer/RetroMusicPlayer)（GPL-3.0-or-later）。
 - 控件与风格组件基于 [MIUIX 0.9.5-rc03](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）、[Backdrop / Shapes](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0），歌单标题栏搜索组件使用 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（MPL-2.0），`One` 界面风格与交互控件（`MonetTones`、`OneUiPalette`、`BoSwitchView`、`DragOnlySeekBar`）移植自 [OneUI_Kit](https://github.com/TGP258/OneUI_Kit)（MIT，源自 [OneUIProject/oneui-design](https://github.com/OneUIProject/oneui-design) 与 [OneUIProject/oneui-core](https://github.com/OneUIProject/oneui-core)）。

@@ -557,6 +557,7 @@ internal fun ProvideAuraAppTheme(
         LocalDensity provides density,
         LocalAdvancedMaterialEnabled provides !settings.disableAdvancedMaterial,
         LocalAppGlassMaterial provides settings.appGlassMaterial,
+        LocalLiquidGlassVersion provides settings.liquidGlassVersion,
         LocalAdaptIrregularCovers provides settings.adaptIrregularCovers,
         LocalAuraColorStyle provides colorStyle,
     ) {

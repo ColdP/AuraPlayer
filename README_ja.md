@@ -4,7 +4,7 @@
 
 <h1 align="center"><strong>Aura Player</strong></h1>
 
-<p align="center">MIUIX と Backdrop で構築された、オープンソースのローカル＆クラウド（NetEase Cloud Music / QQ Music）プレイヤー。</p>
+<p align="center">オフライン再生、NetEase Cloud Music、QQ Music に対応するオープンソースの Android プレイヤー。</p>
 
 <p align="center">
   <a href="README.md">简体中文</a> |
@@ -29,7 +29,7 @@
 
 ## 概要
 
-Aura Player（パッケージ名 `btm.m.auraplayer`）は、Android 13（API 33）以上向けの音楽プレイヤーです。MIUIX の UI コンポーネント、Backdrop のガラスマテリアル、Media3 オーディオエンジンを組み合わせ、完全オフラインのローカル再生と任意の NetEase Cloud Music / QQ Music オンライン機能の両方に対応しています。
+Aura Player（パッケージ名 `btm.m.auraplayer`）は、Android 13（API 33）以上向けの音楽プレイヤーです。MIUIX の UI コンポーネント、Backdrop と Mochi Compose のガラスマテリアル、Media3 オーディオエンジンを使用しています。
 
 ソースコードのバージョンは [app/build.gradle.kts](app/build.gradle.kts) の `versionName` で確認できます。APK と更新履歴は [GitHub Releases](https://github.com/ColdP/AuraPlayer/releases) にあります。
 
@@ -44,7 +44,8 @@ Aura Player（パッケージ名 `btm.m.auraplayer`）は、Android 13（API 33�
 - ホームバナーのカスタマイズ：画像・動画・モーションフォト（Motion Photo）の再生およびエクスポート、バナーからのテーマ配色抽出、オーバーレイ概要表示に対応しています。
 - フォルダーのブラックリスト／ホワイトリスト、ファイル名ブロックルールとブロック済み曲管理、最短再生時間フィルター、Android SAF による音声ファイルの手動インポート（1 回最大 20 ファイル）、全曲／フォルダー単位スキャン、並べ替え設定の保存、引っ張って更新、分類検索に対応しています。
 - レスポンシブレイアウト：コンパクトな曲行と `44dp` カバーアートを採用し、フリーフォーム／マルチウィンドウ、横画面2ペイン表示、大画面マルチカラムに対応しつつシステムの文字サイズ倍率を維持します。
-- **曲の管理と検索**では、複数の曲をキューやプレイリストにまとめて追加でき、高速スクロール用のインデックスも使えます。既定の検索元やカテゴリ、ローカル検索の一致条件、検索履歴の保存を設定できます。
+- **曲の管理と検索**では、複数の曲をキューやプレイリストにまとめて追加でき、高速スクロール用のインデックスも使えます。既定の検索元やカテゴリ、ローカル検索の一致条件、検索履歴の保存を設定できます。ローカルライブラリ、NetEase、QQ Music の歌詞検索は既定で有効です。「設定 → 検索 → 検索対象とソース」の「歌詞を検索」で切り替えられます。
+- **検索画面の外観と操作**は「設定 → 検索」で設定できます。検索画面のマテリアルを個別に選び、全画面の背景のぼかし、不透明度、暗さを調整できます。検索結果の詳細から戻るときに検索画面と結果を復元する設定もあります。検索画面の Liquid Glass にはバージョン 26 が使われます。
 - ホームのサイドバーにある **聴取アーカイブ**では、ローカル、NetEase、QQ Music の再生時間、ヒートマップ、よく聴く曲とアルバムを確認できます。期間とソースで絞り込み、掲載項目と 5 段階の解像度を選んでポスターをプレビューし、PNG で保存したり Android の共有機能で送ったりできます。
 
 ### クラウド音楽（NetEase / QQ Music）とダウンロード
@@ -71,8 +72,8 @@ Aura Player（パッケージ名 `btm.m.auraplayer`）は、Android 13（API 33�
   - **Aura Sing（端末内ボーカル・伴奏分離）**：共有 `ONNX Runtime 1.31.0` を用いたストリーミング音声分離に対応し、高速軽量な MDX-Net（`KUIELab B Vocals`、`UVR Inst HQ 4`、`Kim Vocal 2`）および `HTDemucs INT8 / FP16` モデルをオンデマンド取得できます。再生画面でのボーカル音量調整、2 チャンネルリアルタイムスペクトラム表示、**ハードウェアアクセラレーション切り替え**（Snapdragon 8 Elite 以降の QNN NPU / GPU 自動ベンチマーク対応）、複数選択でのロスレス WAV / ZIP 一括エクスポートに対応しています。
   - **背面ディスプレイ表示**：Root または Shizuku を利用し、対応端末の背面ディスプレイでの歌詞・再生操作に対応しています（AMOLED ピュアブラック、歌詞行間隔、画面常時点灯に対応）。
 - **マルチソース歌詞と LLM AI 翻訳**：NetEase、QQ Music、Kuwo、Kugou、LrcLib、AMLL、TTML Hub から歌詞を取得し、字単位同期、翻訳、発音、デュエット配置、端のぼかしフェードシェーダー、タップシーク、3 秒後の自動フォーカス復帰、メイン／翻訳・発音それぞれの独立倍率設定に加え、**OpenAI 互換 LLM による AI 歌詞翻訳**（自動言語スキップルール、キャッシュ編集、生レスポンス履歴ビューア）に対応しています。
-- ローカル曲では、音声ファイルに埋め込まれた歌詞を優先できます。AI 歌詞翻訳では、プロンプトのカスタマイズ、キャッシュの検索、ファイルや貼り付けたテキストからの訳文インポートに対応しています。
-- **フローティング歌詞とスーパーアイランド歌詞**では、アプリ外に同期歌詞を表示できます。フローティング表示はメディア通知から切り替えられ、位置、1 行または 2 行表示、字単位のハイライトを調整できます。対応する Xiaomi HyperOS 端末では、スーパーアイランドやフォーカス通知にも歌詞を表示できます。
+- 「設定 → 歌詞」の **歌詞ライブラリ**では、LRC / TTML ファイルの管理、ZIP のインポート、一括エクスポートができます。再生時には、曲に一致するライブラリの歌詞や音声ファイルに埋め込まれた歌詞を優先できます。AI 歌詞翻訳では、プロンプトのカスタマイズ、キャッシュの検索、ファイルや貼り付けたテキストからの訳文インポートに対応しています。
+- **フローティング歌詞とスーパーアイランド歌詞**では、アプリ外に同期歌詞を表示できます。フローティング表示はメディア通知から切り替えられ、位置、1 行または 2 行表示、字単位のハイライトを調整できます。対応する Xiaomi HyperOS 端末では、スーパーアイランドやフォーカス通知に同期歌詞を表示したり、Lyricon Provider 経由で HyperLyrics Enhanced に歌詞と再生状態を送ったりできます。
 - **歌詞お気に入り**では、再生画面で歌詞を長押しして選んだフレーズを保存できます。ライブラリからフォルダーで整理したり、メモを付けたり、該当する音声を試聴したり、カスタマイズしたカードを共有したりできます。JSON バックアップのインポートとエクスポートにも対応しています。
 - **歌詞共有スタジオ**：従来の 12 種テンプレート（Aura Mesh、Cinema、Paper、Polaroid、Vinyl、Swiss など）に加え、全 **12 種の歌詞テーマ**（計 24 種；歌詞テーマは枠線やカプセル背景のない透過レイアウト）を備え、ライト／ダーク切替、フォント、背景、フィルター、行間、角丸、出力画質を調整できるほか、**3D 東京** 選択時にはぼかしアニメーション付きで時間帯・ランドマーク・雪／雨エフェクトのドロップダウンを展開できます。
 
@@ -87,7 +88,8 @@ Aura Player（パッケージ名 `btm.m.auraplayer`）は、Android 13（API 33�
 ### 外観カスタマイズと多言語
 
 - MIUIX 0.9.5-rc03、Material 3 Expressive、OneUI_Kit に基づく **Hyper / Material / One** の 3 つのインターフェーススタイルと、ライト・ダーク・システム連動テーマ、Monet 動的配色（2021 / 2025 仕様、Monet カーブテーマ、アプリ全体の Oklab カラーモード、再生テーマごとの独立カラー設定、One UI CIELAB セマンティック配色、各種パレット、カスタムカラー）、アニメーション付き OOBE オンボーディング、およびすべての高度マテリアルを単色へフォールバックする**高度なマテリアルを無効化**設定に対応しています。
-- HyperOS 下部ナビゲーションバー、HyperOS フローティング、HarmonyOS フローティング、液体ガラス、Material、One UI を選択できます。「設定 → 外観 → マテリアル」でアプリ全体の Glass / Hyper Glass を切り替えられます。HyperOS フローティング、HarmonyOS フローティング、液体ガラスでは、ぼかし、不透明度、屈折、ハイライト、色分散を調整できます。
+- HyperOS 下部ナビゲーションバー、HyperOS フローティング、HarmonyOS フローティング、Liquid Glass、Material、One UI を選択できます。「設定 → 外観 → テーマとマテリアル」では、アプリ全体のマテリアルを Hyper Glass と Liquid Glass から選べます。Liquid Glass には 26（Backdrop、既定）と 27（Mochi Compose）があります。26 では HyperOS フローティング、HarmonyOS フローティング、Liquid Glass のぼかし、不透明度、屈折、ハイライト、色分散を調整できます。27 では Mochi の光学設定を使用し、背景の不透明度を調整できます。
+- 「設定 → 外観 → ジェスチャーと表示」では、画面全体の拡大率をプリセットから選ぶか、40%～200% の範囲で細かく設定できます。拡大率はインターフェースと再生画面の歌詞に適用されます。
 - 再生中のカバー画像に合わせてテーマ色を変えたり、下部ナビゲーションのタブを表示・非表示にしたりできます。設定検索で目的の項目に移動でき、パフォーマンスモニターでは描画やメモリの情報を確認できます。
 - 簡体字中国語、English、日本語の UI と三言語の法的文書（利用規約、免責事項、プライバシーポリシー）を内蔵し、[languages/example.json](languages/example.json) を用いて翻訳を拡張できます。
 
@@ -164,8 +166,11 @@ Issue や Pull Request を歓迎します。参加前に [日本語コントリ�
 
 ## ライセンスと謝辞
 
-本プロジェクトは [GNU AGPL-3.0-or-later](LICENSE) ライセンスの下で公開されています。一部移植モジュールおよび外部ライブラリには各自のライセンスが適用されます。詳細は [NOTICE.md](NOTICE.md) をご覧ください：
+Aura Player は GNU AGPL-3.0-or-later で配布されています。移植したコンポーネントと外部ライブラリには、それぞれのライセンスが適用されます。アプリ内の表示は「設定 → このアプリについて → オープンソース声明」にあります。[プロジェクトのライセンス](LICENSE) · [リポジトリの NOTICE](NOTICE.md) · [アプリ内の声明](app/src/main/assets/NOTICE)
 
+- Liquid Glass 27 は Mochi Compose 0.3.0（Apache-2.0）を使用しています。[Mochi Compose](https://github.com/feice11/mochi-compose/tree/v0.3.0)
+- スーパーアイランド歌詞の連携には Lyricon Provider 0.1.85（Apache-2.0）を使用しています。[Lyricon API](https://github.com/tomakino/lyricon-api)
+- 音声のソフトウェアデコードには、Jellyfin が配布する Media3 FFmpeg デコーダー 1.9.0+1（GPL-3.0）を使用しています。[Jellyfin AndroidX Media](https://github.com/jellyfin/jellyfin-androidx-media/releases/tag/v1.9.0%2B1)
 - UI スタイル、ガラスコンポーネント、ナビゲーションアニメーション、アプリ情報／寄付画面レイアウト：[HyperChanger](https://github.com/ColdP/HyperChanger)（AGPL-3.0-or-later）；空間カバーの端末内推論・モデル一覧・多層視差パイプラインは [HyperChanger Depth Wallpaper](https://github.com/ColdP/HyperChanger-Depth-Wallpaper)（AGPL-3.0-or-later）を移植し、[HyperExtreme](https://github.com/22Frederic/HyperExtreme)（AGPL-3.0）の二層視差表現を参照しています。
 - ホーム構成と MediaStore ソート処理の参考・移植：[Retro Music](https://github.com/RetroMusicPlayer/RetroMusicPlayer)（GPL-3.0-or-later）。
 - UI コンポーネントと各種スタイル表現：[MIUIX 0.9.5-rc03](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）、[Backdrop / Shapes](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）；プレイリストタイトルバーの検索コンポーネントは [COUI-Kit](https://github.com/ItosEO/COUI-Kit)（MPL-2.0）、`One` スタイルおよびスイッチ・シークバー（`MonetTones`、`OneUiPalette`、`BoSwitchView`、`DragOnlySeekBar`）は [OneUI_Kit](https://github.com/TGP258/OneUI_Kit)（MIT、[OneUIProject/oneui-design](https://github.com/OneUIProject/oneui-design) および [OneUIProject/oneui-core](https://github.com/OneUIProject/oneui-core) 由来）を使用しています。

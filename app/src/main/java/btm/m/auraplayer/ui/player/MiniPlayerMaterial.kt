@@ -17,9 +17,9 @@ import btm.m.auraplayer.ui.LocalAuraExpressiveScheme
 import btm.m.auraplayer.ui.rememberAuraExpressiveScheme
 import btm.m.auraplayer.ui.rememberModuleNavigationMaterial
 import btm.m.auraplayer.ui.miuixHyperGlassSurface
+import btm.m.auraplayer.ui.drawLiquidGlassBackdrop
 import btm.m.auraplayer.ui.navigation.NavigationStyle
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
@@ -123,7 +123,7 @@ internal fun Modifier.miniPlayerMaterial(
     val lensFade = (1f - progress / .12f).coerceIn(0f, 1f)
     val backingAlpha = if (settledBaseColor != null) (progress / .24f).coerceIn(0f, 1f) else 0f
     val material = rememberModuleNavigationMaterial(style)
-    return drawBackdrop(backdrop = backdrop, shape = { shape }, effects = {
+    return drawLiquidGlassBackdrop(backdrop = backdrop, shape = { shape }, effects = {
         vibrancy()
         blur(playerMiniBlurRadius(style, material.blur).toPx())
         if (lensFade > .01f) {
@@ -152,5 +152,5 @@ internal fun Modifier.miniPlayerMaterial(
         onDrawSurface = {
             if (glassFade > .001f) drawRect(tint.copy(alpha = material.alpha(tint.alpha) * glassFade))
             if (settledBaseColor != null && backingAlpha > .001f) drawRect(base.copy(alpha = backingAlpha))
-        })
+        }, glassAlpha = glassFade)
 }

@@ -16,11 +16,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.LocalSearchField
-import btm.m.auraplayer.data.QQ_SEARCH_CATEGORIES
+import btm.m.auraplayer.data.SEARCH_BACKGROUND_DARKEN_PERCENT_RANGE
+import btm.m.auraplayer.data.SEARCH_BACKGROUND_PERCENT_RANGE
 import btm.m.auraplayer.data.SEARCH_DEBOUNCE_MS_RANGE
 import btm.m.auraplayer.data.SEARCH_HISTORY_LIMITS
-import btm.m.auraplayer.data.SearchCategory
 import btm.m.auraplayer.data.SearchContentScope
+import btm.m.auraplayer.data.SearchMaterial
 import btm.m.auraplayer.data.SearchSettingsConfig
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
@@ -29,6 +30,32 @@ import kotlin.math.roundToInt
 internal fun searchContentScopeLabel(scope: SearchContentScope): String = when (scope) {
     SearchContentScope.LOCAL -> tr("local", "本地")
     SearchContentScope.CLOUD -> tr("cloud", "云端")
+}
+
+private fun searchMaterialLabel(material: SearchMaterial): String = when (material) {
+    SearchMaterial.FOLLOW_GLOBAL -> tr("search_material_follow_global", "跟随全局")
+    SearchMaterial.HYPER_GLASS -> tr("app_glass_material_hyper", "Hyper Glass")
+    SearchMaterial.LIQUID_GLASS -> tr("app_glass_material_glass", "Liquid Glass")
+    SearchMaterial.SOLID -> tr("search_material_solid", "纯色")
+}
+
+@Composable
+private fun SearchBackgroundSlider(
+    title: String,
+    value: Int,
+    range: IntRange = SEARCH_BACKGROUND_PERCENT_RANGE,
+    onChange: (Int) -> Unit,
+) {
+    val signed = range.first < 0
+    SliderPreference(
+        title = title,
+        value = value.toFloat(),
+        range = range.first.toFloat()..range.last.toFloat(),
+        valueText = if (signed && value > 0) "+${value}%" else "${value}%",
+        steps = range.last - range.first - 1,
+        defaultValue = 0f,
+        centerValue = if (signed) 0f else null,
+    ) { onChange(it.roundToInt()) }
 }
 
 internal fun formatSearchSourcesSummary(
@@ -106,17 +133,46 @@ internal fun SearchSettingsPage(model: AuraViewModel, padding: PaddingValues) {
         idx.takeIf { scope in activeScopes }
     }.toSet()
     val effectiveDefaultScope = search.effectiveDefaultScope(cloudDisabled)
-    val defaultCategories = when {
-        effectiveDefaultScope == SearchContentScope.LOCAL -> SearchCategory.entries.take(4)
-        settings.cloudSearchSource == "qq" -> QQ_SEARCH_CATEGORIES
-        else -> SearchCategory.entries
-    }
+    val defaultCategories = search.categories(effectiveDefaultScope, settings.cloudSearchSource)
 
     LazyColumn(
         pageContentModifier(),
         contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "appearance") {
+            Group(tr("appearance", "外观")) {
+                val materials = SearchMaterial.entries
+                GlassDropdownPreference(
+                    title = tr("app_glass_material", "材质"),
+                    items = materials.map(::searchMaterialLabel),
+                    selectedIndex = search.material.ordinal,
+                    backdrop = backdrop,
+                ) { index ->
+                    updateSearch { it.copy(material = materials[index]) }
+                }
+                SearchBackgroundSlider(
+                    title = tr("search_fullscreen_background_blur", "全屏背景模糊"),
+                    value = search.fullScreenBlurPercent,
+                ) { value ->
+                    updateSearch { it.copy(fullScreenBlurPercent = value) }
+                }
+                SearchBackgroundSlider(
+                    title = tr("search_fullscreen_background_opacity", "全屏背景不透明度"),
+                    value = search.fullScreenOpacityPercent,
+                ) { value ->
+                    updateSearch { it.copy(fullScreenOpacityPercent = value) }
+                }
+                SearchBackgroundSlider(
+                    title = tr("search_fullscreen_background_darken", "全屏背景压暗"),
+                    value = search.fullScreenDarkenPercent,
+                    range = SEARCH_BACKGROUND_DARKEN_PERCENT_RANGE,
+                ) { value ->
+                    updateSearch { it.copy(fullScreenDarkenPercent = value) }
+                }
+            }
+        }
+
         item(key = "scope") {
             Group(tr("search_settings_scope", "搜索内容与来源")) {
                 GlassMultiSelectDropdownPreference(
@@ -165,6 +221,12 @@ internal fun SearchSettingsPage(model: AuraViewModel, padding: PaddingValues) {
                     }
                 }
 
+                SwitchPreference(
+                    title = tr("search_lyrics", "搜索歌词"),
+                    summary = tr("search_lyrics_summary", "在综合搜索中匹配歌词，并显示歌词分类"),
+                    checked = search.searchLyrics,
+                    onCheckedChange = { checked -> updateSearch { it.copy(searchLyrics = checked) } },
+                )
                 SwitchPreference(
                     title = tr("search_show_category_tabs", "显示分类筛选栏"),
                     summary = tr("search_show_category_tabs_summary", "关闭后隐藏搜索界面中的综合、单曲、专辑等分类标签，结果列表自动上移"),
@@ -233,6 +295,12 @@ internal fun SearchSettingsPage(model: AuraViewModel, padding: PaddingValues) {
                     summary = tr("search_auto_focus_summary", "打开搜索界面时自动聚焦输入框并唤起输入法"),
                     checked = search.autoFocusKeyboard,
                     onCheckedChange = { checked -> updateSearch { it.copy(autoFocusKeyboard = checked) } },
+                )
+                SwitchPreference(
+                    title = tr("search_restore_on_back", "保留搜索界面"),
+                    summary = tr("search_restore_on_back_summary", "从搜索结果进入详情后，返回时恢复搜索界面与当前结果"),
+                    checked = search.restoreSearchOnBack,
+                    onCheckedChange = { checked -> updateSearch { it.copy(restoreSearchOnBack = checked) } },
                 )
                 SwitchPreference(
                     title = tr("search_remember_query", "保留上次搜索关键词"),

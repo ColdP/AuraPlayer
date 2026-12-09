@@ -45,6 +45,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import btm.m.auraplayer.data.SearchMaterial
+import btm.m.auraplayer.data.SearchSettingsConfig
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.navigation.DampedDragAnimation
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
@@ -52,9 +54,9 @@ import btm.m.auraplayer.ui.navigation.NavigationStyle
 import btm.m.auraplayer.ui.navigation.HyperOsGlassSearchButton
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
@@ -93,14 +95,28 @@ internal data class HomeSearchResult(
     val onClick: () -> Unit,
 )
 
-private data class SearchResultsState(val query: String, val searching: Boolean, val results: List<HomeSearchResult>)
+private data class SearchResultsState(val query: String, val searching: Boolean, val results: List<HomeSearchResult>) {
+    val contentKey = Triple(query, searching, results.map { it.key })
+}
 
-/** Only the result layer is recorded. The header and exit control consume that sibling. */
+internal fun searchBackgroundOpacity(opacityPercent: Int): Float {
+    val defaultOpacity = .26f
+    val offset = opacityPercent / 100f
+    return if (offset < 0f) defaultOpacity * (1f + offset)
+    else defaultOpacity + (1f - defaultOpacity) * offset
+}
+
+internal fun searchBackgroundTint(surface: Color, config: SearchSettingsConfig): Color {
+    val tint = surface.copy(alpha = searchBackgroundOpacity(config.fullScreenOpacityPercent))
+    return Color.Black.copy(alpha = config.fullScreenDarkenPercent / 100f).compositeOver(tint)
+}
+
 @Composable
 internal fun HomeSearchOverlay(
     expanded: Boolean,
     primaryButton: Boolean = false,
     navigationStyle: String,
+    config: SearchSettingsConfig,
     interactionEnabled: Boolean = true,
     anchorInWindow: Rect,
     query: String,
@@ -121,7 +137,6 @@ internal fun HomeSearchOverlay(
     onDismiss: () -> Unit,
     onClosed: () -> Unit,
     onProgress: (Float) -> Unit,
-    miuixBackdrop: MiuixBackdrop? = null,
 ) {
     val motion = remember { Animatable(0f) }
     val latestOnClosed by rememberUpdatedState(onClosed)
@@ -133,9 +148,7 @@ internal fun HomeSearchOverlay(
         if (!expanded) latestOnClosed()
     }
     BackHandler(enabled = interactionEnabled) { onDismiss() }
-    val base = LocalToolbarBackdrop.current ?: rememberLayerBackdrop()
-    val resultsBackdrop = rememberLayerBackdrop()
-    val foregroundBackdrop = rememberCombinedBackdrop(base, resultsBackdrop)
+    val pageBackdrop = LocalToolbarBackdrop.current ?: rememberLayerBackdrop()
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(Offset.Zero) }
     val searchTitle = tr("category_search_title", "搜索")
@@ -143,10 +156,20 @@ internal fun HomeSearchOverlay(
     SideEffect { onProgress(progress) }
     val contentAlpha = searchPhase(progress, .08f, .95f)
     val hyperGlass = usesHyperGlass()
+    val resultsState = remember(query, searching, results) { SearchResultsState(query, searching, results) }
     val material = rememberModuleNavigationMaterial(navigationStyle)
     val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
     val colorStyle = LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR
     val surface = MiuixTheme.colorScheme.surfaceContainer
+    val tint = searchBackgroundTint(MiuixTheme.colorScheme.surface, config)
+    val backgroundTint = tint.copy(alpha = tint.alpha * progress)
+    val base = rememberBackdrop(pageBackdrop) { drawPage ->
+        if (backgroundTint.alpha < 1f) drawPage()
+        if (backgroundTint.alpha > 0f) drawRect(backgroundTint)
+    }
+    val resultsBackdrop = rememberLayerBackdrop()
+    val foregroundBackdrop = rememberCombinedBackdrop(base, resultsBackdrop)
+    val headerBlur = 3.6.dp * config.fullScreenBlurScale
     val deviceCorner = rememberBottomScreenCornerRadius(0.dp, android.view.RoundedCorner.POSITION_BOTTOM_RIGHT)
     BoxWithConstraints(
         Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }
@@ -174,8 +197,9 @@ internal fun HomeSearchOverlay(
         val targetTop = maxHeight - cornerInset - buttonSize
         val sourceLeft = with(density) { source.center.x.toDp() } - buttonSize / 2
         val sourceTop = with(density) { source.center.y.toDp() } - buttonSize / 2
-        Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface.copy(alpha = .26f * progress))
-            .clickable(interactionSource = null, indication = null, onClick = onDismiss)
+        Box(Modifier.fillMaxSize()
+            .background(backgroundTint)
+            .clickable(enabled = interactionEnabled, interactionSource = null, indication = null, onClick = onDismiss)
             .clearAndSetSemantics {})
         // The scroll viewport starts at the screen top. Padding sets the initial position;
         // scrolling cards continue behind the header instead of hitting a hard viewport edge.
@@ -201,8 +225,8 @@ internal fun HomeSearchOverlay(
             // travel behind the header while the visible list fades out softly.
             .layerBackdrop(resultsBackdrop)) {
             AnimatedContent(
-                targetState = SearchResultsState(query, searching, results),
-                contentKey = { Triple(it.query, it.searching, it.results.map { result -> result.key }) },
+                targetState = resultsState,
+                contentKey = { it.contentKey },
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
                     (fadeIn(tween(260)) + slideInVertically(tween(320, easing = FastOutSlowInEasing)) { with(density) { 18.dp.roundToPx() } })
@@ -268,7 +292,7 @@ internal fun HomeSearchOverlay(
             }
         }
         // Unmasked cards remain available to the field and progressive header material.
-        if (LocalAdvancedMaterialEnabled.current) {
+        if (LocalAdvancedMaterialEnabled.current && headerBlur > 0.dp) {
             val fadeHeight = 104.dp
             val headerHeight = if (hyperGlass) resultsFadeEnd else resultsTop + 36.dp
             val header = Modifier.fillMaxWidth().height(headerHeight).graphicsLayer {
@@ -290,12 +314,12 @@ internal fun HomeSearchOverlay(
                             blendMode = BlendMode.DstIn,
                         )
                     }.hyperGlassProgressiveBlur(
-                        foregroundBackdrop, 3.6.dp, ((headerHeight - fadeHeight) / headerHeight).coerceIn(0f, 1f),
+                        foregroundBackdrop, headerBlur, ((headerHeight - fadeHeight) / headerHeight).coerceIn(0f, 1f),
                     )
                 } else header.drawPlainBackdrop(
                         backdrop = foregroundBackdrop, shape = { RectangleShape },
                         effects = {
-                            blur(3.6.dp.toPx())
+                            blur(headerBlur.toPx())
                             runtimeShaderEffect("search-header-fade", SearchHeaderFadeShader, "content") {
                                 setFloatUniform("height", size.height)
                                 setFloatUniform("fadeHeight", fadeHeight.toPx())
@@ -329,7 +353,10 @@ internal fun HomeSearchOverlay(
         val transitionBlur = sin(PI.toFloat() * progress).coerceAtLeast(0f)
         SearchRoundButton(
             backdrop = foregroundBackdrop, size = buttonSize, primary = primaryButton, navigationStyle = navigationStyle,
-            miuixBackdrop = miuixBackdrop,
+            miuixBackdrop = if (navigationStyle == NavigationStyle.HYPER_OS.preferenceValue && config.material == SearchMaterial.FOLLOW_GLOBAL) {
+                rememberMiuixBackdropFromKyant(foregroundBackdrop)
+            } else null,
+            useSearchMaterial = config.material != SearchMaterial.FOLLOW_GLOBAL,
             closeProgress = searchPhase(progress, .15f, .85f),
             motionAlpha = 1f - .25f * transitionBlur,
             motionBlur = (transitionBlur * 4f).dp,
@@ -518,9 +545,10 @@ internal fun SearchRoundButton(
     motionAlpha: Float = 1f,
     motionBlur: Dp = 0.dp,
     miuixBackdrop: MiuixBackdrop? = null,
+    useSearchMaterial: Boolean = false,
     onClick: () -> Unit,
 ) {
-    if (navigationStyle == NavigationStyle.HYPER_OS.preferenceValue) {
+    if (!useSearchMaterial && navigationStyle == NavigationStyle.HYPER_OS.preferenceValue) {
         HyperOsGlassSearchButton(
             backdrop = miuixBackdrop,
             size = size,
@@ -534,7 +562,7 @@ internal fun SearchRoundButton(
         return
     }
     val chromeStyle = resolveBottomBarChromeUiStyle(navigationStyle)
-    if (iconRes == null && chromeStyle == AppUiStyle.ONE) {
+    if (!useSearchMaterial && iconRes == null && chromeStyle == AppUiStyle.ONE) {
         OneUiSearchButton(
             size = size,
             primary = primary,
@@ -547,7 +575,7 @@ internal fun SearchRoundButton(
         )
         return
     }
-    if (iconRes == null && chromeStyle == AppUiStyle.MATERIAL) {
+    if (!useSearchMaterial && iconRes == null && chromeStyle == AppUiStyle.MATERIAL) {
         MaterialExpressiveSearchButton(
             size = size,
             primary = primary,
@@ -593,7 +621,17 @@ internal fun SearchRoundButton(
         else -> (if (dark) Color.Black else Color(0xFFF5F5F5))
             .copy(alpha = if (harmony) { if (dark) .36f else .48f } else { if (dark) .30f else .42f })
     }
-    val surface = if (useEffects) Modifier.drawBackdrop(
+    val surfaceTransform: GraphicsLayerScope.() -> Unit = {
+        scaleX = drag.scaleX
+        scaleY = drag.scaleY
+        translationX = drag.value * 5.dp.toPx()
+    }
+    val surface = if (useSearchMaterial) {
+        Modifier.graphicsLayer(surfaceTransform).searchGlass(
+            backdrop, CircleShape, MiuixTheme.colorScheme.surfaceContainer, navigationStyle, material, dark,
+            LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR,
+        )
+    } else if (useEffects) Modifier.drawLiquidGlassBackdrop(
         backdrop = backdrop, shape = { CircleShape },
         effects = {
             vibrancy()
@@ -606,14 +644,10 @@ internal fun SearchRoundButton(
         },
         highlight = { Highlight.Default.copy(alpha = highlightAlpha) },
         shadow = { Shadow.Default }, innerShadow = null,
-        layerBlock = {
-            scaleX = drag.scaleX
-            scaleY = drag.scaleY
-            translationX = drag.value * 5.dp.toPx()
-        },
+        layerBlock = surfaceTransform,
         onDrawSurface = { drawRect(baseTint.copy(alpha = material.alpha(baseTint.alpha))) },
     ) else Modifier.background(baseTint, CircleShape)
-    val outerShadow = if (floating) Modifier.shadow(
+    val outerShadow = if (floating && !useSearchMaterial) Modifier.shadow(
         elevation = 6.dp, shape = CircleShape, clip = false,
         ambientColor = Color.Black.copy(alpha = .35f), spotColor = Color.Black.copy(alpha = .35f),
     ) else Modifier
@@ -671,7 +705,7 @@ private fun Modifier.searchGlass(
     }
     val spec = resolveFloatingGlassMaterialSpec(navigationStyle, material, dark, colorStyle)
     val tint = surfaceColor.copy(alpha = spec.surfaceAlpha)
-    return if (isRuntimeShaderSupported()) drawBackdrop(
+    return if (isRuntimeShaderSupported()) drawLiquidGlassBackdrop(
         backdrop = backdrop, shape = { shape },
         effects = {
             vibrancy()

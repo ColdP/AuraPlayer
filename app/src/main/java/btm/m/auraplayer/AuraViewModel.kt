@@ -788,11 +788,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (before.heartbeatEnabled && !after.heartbeatEnabled) leaveHeartbeat()
         if (!before.cloudDisabled && after.cloudDisabled) shutdownCloud()
         else if (before.cloudDisabled && !after.cloudDisabled) { restoreAccount(); refreshQq() }
-        if (before.cloudSearchSource != after.cloudSearchSource && searchCloud) {
-            if (after.cloudSearchSource == "qq" && searchCategory !in QQ_SEARCH_CATEGORIES) searchCategory = SearchCategory.ALL
-            submitSearch()
-        }
-        if (before.search != after.search || before.cloudDisabled != after.cloudDisabled) {
+        val providerChanged = searchCloud && before.cloudSearchSource != after.cloudSearchSource
+        if (before.search != after.search || before.cloudDisabled != after.cloudDisabled || providerChanged) {
             if (searchHistory.size > after.search.historyLimit) {
                 val trimmed = searchHistory.take(after.search.historyLimit)
                 searchHistory = trimmed
@@ -809,7 +806,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     before.search.ignoreCase != after.search.ignoreCase ||
                     before.search.prioritizeTitleMatch != after.search.prioritizeTitleMatch
                 )
-            if ((scopeOrCategoryChanged || localMatchChanged) && searchQuery.isNotBlank()) submitSearch()
+            val lyricSearchChanged = before.search.searchLyrics != after.search.searchLyrics
+            if ((scopeOrCategoryChanged || localMatchChanged || providerChanged || lyricSearchChanged) &&
+                searchQuery.isNotBlank()
+            ) submitSearch()
         }
         if (before.whitelist != after.whitelist || before.blacklist != after.blacklist || before.filenameBlockRules != after.filenameBlockRules ||
             before.durationFilter != after.durationFilter || before.minimumSeconds != after.minimumSeconds) refreshLibrary(debounce = true)
@@ -1789,11 +1789,19 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     /** Cloud search uses its own provider preference, independent of the Cloud tab's display. */
     private suspend fun cloudSearch(query: String, category: SearchCategory, offset: Int, source: String): CloudPage<MusicSearchHit> {
         if (!cloudEnabled) return CloudPage(emptyList(), 0, false)
-        return if (source == "qq") qqApiSnapshot().searchCategory(query, category, offset)
-        else app.api.searchCategory(query, category, offset)
+        val searchLyrics = settings.value.search.searchLyrics
+        return if (source == PROVIDER_QQ) qqApiSnapshot().searchCategory(query, category, offset, searchLyrics)
+        else app.api.searchCategory(query, category, offset, searchLyrics)
     }
-    private suspend fun localSearch(request: MusicSearchRequest): CloudPage<MusicSearchHit> = withContext(Dispatchers.Default) {
-        localMusicSearch(songs, request, settings.value.search)
+    private suspend fun localSearch(request: MusicSearchRequest): CloudPage<MusicSearchHit> {
+        val library = songs
+        val config = settings.value.search
+        return withContext(Dispatchers.IO) {
+            localMusicSearch(library, request, config) { song, matches ->
+                ensureActive()
+                lyricRepository.matchLocalLyrics(song, matches)
+            }
+        }
     }
 
     fun search(query: String) { if (query != searchQuery) { searchQuery = query; submitSearch() } }
@@ -1812,13 +1820,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             forceDefaults -> cfg.effectiveDefaultScope(settings.value.cloudDisabled) == SearchContentScope.CLOUD
             else -> searchCloud && cloudEnabled && SearchContentScope.CLOUD in allowed
         }
-        var wantedCategory = if (forceDefaults) cfg.defaultCategory else searchCategory
-        if (wantedCloud && settings.value.cloudSearchSource == "qq" && wantedCategory !in QQ_SEARCH_CATEGORIES) {
-            wantedCategory = SearchCategory.ALL
-        }
-        if (!wantedCloud && wantedCategory.apiType > 100) {
-            wantedCategory = SearchCategory.ALL
-        }
+        val category = if (forceDefaults) cfg.defaultCategory else searchCategory
+        val wantedCategory = availableSearchCategory(category, wantedCloud)
         val changed = wantedCloud != searchCloud || wantedCategory != searchCategory
         searchCloud = wantedCloud
         searchCategory = wantedCategory
@@ -1852,11 +1855,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val allowed = settings.value.search.effectiveSources(settings.value.cloudDisabled)
         val nextCloud = cloud && cloudEnabled && SearchContentScope.CLOUD in allowed
         searchCloud = if (SearchContentScope.LOCAL !in allowed && cloudEnabled) true else nextCloud
-        if (searchCloud && settings.value.cloudSearchSource == "qq" && searchCategory !in QQ_SEARCH_CATEGORIES) searchCategory = SearchCategory.ALL
-        if (!searchCloud && searchCategory.apiType > 100) searchCategory = SearchCategory.ALL
+        searchCategory = availableSearchCategory(searchCategory, searchCloud)
         submitSearch()
     }
-    fun changeSearchCategory(category: SearchCategory) { searchCategory = category; submitSearch() }
+    private fun availableSearchCategory(category: SearchCategory, cloud: Boolean): SearchCategory {
+        val appearance = settings.value
+        val scope = if (cloud) SearchContentScope.CLOUD else SearchContentScope.LOCAL
+        return category.takeIf { it in appearance.search.categories(scope, appearance.cloudSearchSource) } ?: SearchCategory.ALL
+    }
+    fun changeSearchCategory(category: SearchCategory) {
+        searchCategory = availableSearchCategory(category, searchCloud)
+        submitSearch()
+    }
     private fun submitSearch() {
         searchJob?.cancel(); searchHits = emptyList(); searchResults = emptyList(); searchHasMore = false
         searching = searchQuery.isNotBlank()

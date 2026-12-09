@@ -4,9 +4,11 @@
 - Retro Music — Hemanth Savarala and contributors; GPL-3.0-or-later. `RetroHomePage.kt` and `HomeLibrary.kt` adapt HomeFragment/HomeAdapter, default home XML geometry, Repository, LastAddedRepository and TopPlayedRepository to MIUIX Compose. MediaLibrary follows its merged MediaStore collection and in-memory locale sorting approach.
 - MIUIX — Yukonga and contributors; Apache-2.0. UI, preference components, extended icons and progressive blur. The files in `ui/cascade/` adapt WindowIconCascadingDropdownMenu, CascadingListPopupLayout, CascadingMorphContent, MorphHeaderRow and the popup reveal mask from MIUIX; changes replace popup hosting and surfaces with the HyperChanger Backdrop recipe.
 - Backdrop / Shapes — Kyant and contributors; Apache-2.0 (`io.github.kyant0:backdrop:2.0.0`, `io.github.kyant0:shapes:1.2.0`). Glass rendering and squircle shapes.
+- Mochi Compose 0.3.0 — feice11 and contributors (Apache-2.0). `io.github.feice11:mochi-compose:0.3.0` renders Liquid Glass 27 through Aura Player’s `MochiGlassMaterial.kt` adapter. Upstream credits the Liquid Glass port from liquid.refract.im, the inverse layer transform from Kyant’s Backdrop, and overscroll code adapted from Cresto / Glasense. The full Apache-2.0 text is included in `app/src/main/assets/licenses/Apache-2.0.txt`. [Upstream source](https://github.com/feice11/mochi-compose/tree/v0.3.0) · [Upstream third-party notices](https://github.com/feice11/mochi-compose/blob/v0.3.0/THIRD_PARTY_NOTICES.md)
 - NeteaseCloudMusicApiEnhanced — MIT. `OfficialNeteaseClient.kt` ports request field mapping and WEAPI/EAPI encryption from module files and util/crypto.js to Kotlin/JCA. This includes the Heartbeat, daily and discovery song recommendations, and user following request mappings. The Node service remains an optional separate deployment. The original MIT license is included in `app/src/main/assets/licenses/NeteaseCloudMusicApiEnhanced-MIT.txt`.
 - QQMusicApi (`jsososo/QQMusicApi`) — https://github.com/jsososo/QQMusicApi; GPL-3.0. `OfficialQqClient.kt` and `QqMusicApi.kt` reference its endpoint conventions and official `u.y.qq.com` / `c.y.qq.com` request/parameter mappings (compatible under GPLv3/AGPLv3). A self-hosted `QQMusicApi` server remains an optional separate deployment. Complete GPL-3.0 text is included in `app/src/main/assets/licenses/HyperMusicCover-GPL-3.0.txt`.
 - AndroidX (Core, Activity Compose, Lifecycle, WorkManager), AndroidX Media3, JetBrains Compose Multiplatform, Coil, and OkHttp retain their respective upstream notices and licenses (Apache-2.0).
+- Jellyfin Media3 FFmpeg decoder 1.9.0+1 — Jellyfin contributors (GPL-3.0). `org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1` provides the FFmpeg software audio decoding extension for Media3. The tagged upstream source contains the build scripts and pins the AndroidX Media and FFmpeg source revisions. The full GPL-3.0 text is included in `app/src/main/assets/licenses/HyperMusicCover-GPL-3.0.txt`. [Upstream source and build files](https://github.com/jellyfin/jellyfin-androidx-media/tree/v1.9.0%2B1)
 - jaudiotagger — LGPL-2.1, https://github.com/Adonai/jaudiotagger-android. Used for local audio tag editing; the complete license is included in `app/src/main/assets/licenses/jaudiotagger-LGPL-2.1.txt`.
 
 The HyperChanger About/Donate assets and author references are retained at the user's explicit request.
@@ -35,9 +37,13 @@ Apache-2.0: Kuwo provider and LunaBeat TTML Hub client; headers retained.
 
 Accompanist Lyrics Core 0.4.7 — https://github.com/6xingyv/Accompanist-Lyrics
 Copyright its respective contributors, Apache-2.0; used unmodified as a dependency.
-MaterialKolor 5.0.0 — https://github.com/jordond/MaterialKolor
-Copyright Jordon de Hoog and contributors, MIT.
-Material Color Utilities — Copyright Google / Material Foundation, Apache-2.0.
+
+Lyricon Provider 0.1.85 — tomakino and contributors (Apache-2.0).
+`io.github.proify.lyricon:provider:0.1.85` lets Aura Player publish synced lyrics and playback state through Lyricon Central for HyperLyrics Enhanced. The full Apache-2.0 text is included in `app/src/main/assets/licenses/Apache-2.0.txt`. [Upstream source](https://github.com/tomakino/lyricon-api)
+
+MaterialKolor Color Utilities 6.1.0 (`com.materialkolor:material-color-utilities:6.1.0`) — Jordon de Hoog and contributors (MIT).
+Upstream Material Color Utilities is attributed to Google / Material Foundation (Apache-2.0).
+Both license texts are included in `app/src/main/assets/licenses/` as `MaterialKolor-MIT.txt` and `Apache-2.0.txt`. [MaterialKolor source](https://github.com/jordond/MaterialKolor)
 Monet seed quantization and ambient orbit adapted from HyperChanger's
 ContributorsGallery.kt. No Material UI widgets are exposed.
 

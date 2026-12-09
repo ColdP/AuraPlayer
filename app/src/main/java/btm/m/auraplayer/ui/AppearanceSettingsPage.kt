@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
+import btm.m.auraplayer.data.AppGlassMaterial
 import btm.m.auraplayer.data.DEFAULT_UI_SCALE_PERCENT
 import btm.m.auraplayer.data.UI_SCALE_PERCENT_HUNDREDTHS_RANGE
 import btm.m.auraplayer.data.UiScalePreset
@@ -129,6 +130,9 @@ fun AppearanceSettingsPage(
                     Preference(tr("theme_color", "主题与颜色")) { open("theme") }
                 }
                 InlineSettingControl(InlineSettingKey.APP_GLASS_MATERIAL, model)
+                if (value.appGlassMaterial == AppGlassMaterial.GLASS) {
+                    InlineSettingControl(InlineSettingKey.LIQUID_GLASS_VERSION, model)
+                }
                 InlineSettingControl(InlineSettingKey.SETTINGS_ICON_STYLE, model)
             }
         }

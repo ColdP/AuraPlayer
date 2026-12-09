@@ -1011,14 +1011,19 @@ class NeteaseApi(
         val albums = parseAlbums(response.optJSONArray("hotAlbums") ?: JSONArray())
         return CloudPage(albums, offset + albums.size, albums.isNotEmpty() && response.optBoolean("more", albums.size == 30))
     }
-    suspend fun searchCategory(query: String, category: SearchCategory, offset: Int = 0): CloudPage<MusicSearchHit> {
+    suspend fun searchCategory(
+        query: String, category: SearchCategory, offset: Int = 0, searchLyrics: Boolean = true,
+    ): CloudPage<MusicSearchHit> {
+        if (category == SearchCategory.LYRICS && !searchLyrics) return CloudPage(emptyList(), offset, false)
         if (category == SearchCategory.ALL) {
             val pages = kotlinx.coroutines.coroutineScope {
-                listOf(SearchCategory.SONG, SearchCategory.ALBUM, SearchCategory.ARTIST).map { type ->
-                    async { searchCategory(query, type, 0) }
-                }.map { it.await() }
+                val metadata = listOf(SearchCategory.SONG, SearchCategory.ALBUM, SearchCategory.ARTIST).map { type ->
+                    async { searchCategory(query, type) }
+                }
+                val lyrics = if (searchLyrics) async { cloudSection { searchCategory(query, SearchCategory.LYRICS) } } else null
+                metadata.map { it.await() } + listOfNotNull(lyrics?.await())
             }
-            return CloudPage(pages.flatMap { it.items.take(6) }, 0, false)
+            return searchPreviews(pages)
         }
         val response = request(if (category == SearchCategory.VOICE) "search" else "cloudsearch",
             mapOf("keywords" to query, "type" to "${category.apiType}", "limit" to "50", "offset" to "$offset"))

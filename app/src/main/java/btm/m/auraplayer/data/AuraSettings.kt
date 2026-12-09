@@ -27,6 +27,22 @@ internal val HOME_SIDEBAR_TOP_SONG_LIMITS = listOf(3, 6, 10)
 internal val HOME_SIDEBAR_TOP_ALBUM_LIMITS = listOf(2, 4, 6)
 internal val SEARCH_DEBOUNCE_MS_RANGE = 100..800
 internal val SEARCH_HISTORY_LIMITS = listOf(5, 10, 15, 20)
+internal val SEARCH_BACKGROUND_PERCENT_RANGE = -100..100
+internal val SEARCH_BACKGROUND_DARKEN_PERCENT_RANGE = 0..100
+
+enum class SearchMaterial(
+    val key: String,
+    val glassMaterial: AppGlassMaterial?,
+) {
+    FOLLOW_GLOBAL("follow_global", null),
+    HYPER_GLASS("hyper_glass", AppGlassMaterial.HYPER_GLASS),
+    LIQUID_GLASS("liquid_glass", AppGlassMaterial.GLASS),
+    SOLID("solid", AppGlassMaterial.GLASS);
+
+    companion object {
+        fun fromKey(key: String?): SearchMaterial = entries.firstOrNull { it.key == key } ?: FOLLOW_GLOBAL
+    }
+}
 
 enum class SearchContentScope(val key: String) {
     LOCAL("local"),
@@ -60,6 +76,7 @@ data class SearchSettingsConfig(
     val ignoreCase: Boolean = true,
     val prioritizeTitleMatch: Boolean = true,
     val autoFocusKeyboard: Boolean = true,
+    val restoreSearchOnBack: Boolean = false,
     val rememberQuery: Boolean = true,
     val rememberFilters: Boolean = false,
     val historyEnabled: Boolean = true,
@@ -67,7 +84,25 @@ data class SearchSettingsConfig(
     val debounceMs: Int = 300,
     val closeOnPlay: Boolean = false,
     val showResultMore: Boolean = true,
+    val material: SearchMaterial = SearchMaterial.FOLLOW_GLOBAL,
+    val fullScreenBlurPercent: Int = 0,
+    val fullScreenOpacityPercent: Int = 0,
+    val fullScreenDarkenPercent: Int = 0,
+    val searchLyrics: Boolean = true,
 ) {
+    internal val fullScreenBlurScale: Float get() = 1f + fullScreenBlurPercent / 100f
+
+    internal fun categories(scope: SearchContentScope, cloudSource: String): List<SearchCategory> {
+        val netease = scope == SearchContentScope.CLOUD && cloudSource != PROVIDER_QQ
+        return SearchCategory.entries.filter { category ->
+            when (category) {
+                SearchCategory.LYRICS -> searchLyrics
+                SearchCategory.VOICE, SearchCategory.BLOG -> netease
+                else -> true
+            }
+        }
+    }
+
     fun effectiveSources(cloudDisabled: Boolean): Set<SearchContentScope> =
         if (cloudDisabled) setOf(SearchContentScope.LOCAL)
         else sources.ifEmpty { setOf(SearchContentScope.LOCAL) }
@@ -89,6 +124,9 @@ data class SearchSettingsConfig(
             localFields = safeFields,
             historyLimit = safeHistoryLimit,
             debounceMs = safeDebounce.coerceIn(SEARCH_DEBOUNCE_MS_RANGE),
+            fullScreenBlurPercent = fullScreenBlurPercent.coerceIn(SEARCH_BACKGROUND_PERCENT_RANGE),
+            fullScreenOpacityPercent = fullScreenOpacityPercent.coerceIn(SEARCH_BACKGROUND_PERCENT_RANGE),
+            fullScreenDarkenPercent = fullScreenDarkenPercent.coerceIn(SEARCH_BACKGROUND_DARKEN_PERCENT_RANGE),
         )
     }
 }
@@ -290,6 +328,15 @@ enum class AppGlassMaterial(val preferenceValue: String) {
     }
 }
 
+enum class LiquidGlassVersion(val number: Int) {
+    V26(26),
+    V27(27);
+
+    companion object {
+        fun fromPreference(value: Int): LiquidGlassVersion = entries.firstOrNull { it.number == value } ?: V26
+    }
+}
+
 enum class SettingsIconStyle(val preferenceValue: String) {
     NONE("none"),
     ELEMENT("element"),
@@ -330,6 +377,7 @@ enum class BottomNavigationTab(val key: String) {
 data class Appearance(
     val navigation: String = "hyper_os_floating",
     val appGlassMaterial: AppGlassMaterial = AppGlassMaterial.GLASS,
+    val liquidGlassVersion: LiquidGlassVersion = LiquidGlassVersion.V26,
     val settingsIconStyle: SettingsIconStyle = SettingsIconStyle.ROUNDED,
     val navigationOffsetDp: Int = 0,
     val uiScalePreset: UiScalePreset = UiScalePreset.PERCENT_100,
@@ -493,6 +541,7 @@ class AuraSettings(context: Context) {
         return Appearance(
             navigation = prefs.getString("navigation", "hyper_os_floating")!!,
             appGlassMaterial = AppGlassMaterial.fromPreference(prefs.getString("navigationGlassMaterial", null)),
+            liquidGlassVersion = LiquidGlassVersion.fromPreference(prefs.getInt("liquidGlassVersion", 26)),
             settingsIconStyle = SettingsIconStyle.fromPreference(prefs.getString("settingsIconStyle", null)),
             navigationOffsetDp = prefs.getInt("navigationOffsetDp", 0).coerceIn(NAVIGATION_OFFSET_DP_RANGE),
             uiScalePreset = UiScalePreset.fromPreference(prefs.getString("uiScalePreset", null)),
@@ -586,6 +635,7 @@ class AuraSettings(context: Context) {
         }
         prefs.edit().putString("navigation", v.navigation).putString("labels", v.labels)
             .putString("navigationGlassMaterial", v.appGlassMaterial.preferenceValue)
+            .putInt("liquidGlassVersion", v.liquidGlassVersion.number)
             .putString("settingsIconStyle", v.settingsIconStyle.preferenceValue)
             .putInt("navigationOffsetDp", v.navigationOffsetDp)
             .putString("uiScalePreset", v.uiScalePreset.name)
@@ -849,6 +899,7 @@ class AuraSettings(context: Context) {
                 ignoreCase = json.optBoolean("ignoreCase", true),
                 prioritizeTitleMatch = json.optBoolean("prioritizeTitleMatch", true),
                 autoFocusKeyboard = json.optBoolean("autoFocusKeyboard", true),
+                restoreSearchOnBack = json.optBoolean("restoreSearchOnBack", false),
                 rememberQuery = json.optBoolean("rememberQuery", true),
                 rememberFilters = json.optBoolean("rememberFilters", false),
                 historyEnabled = json.optBoolean("historyEnabled", true),
@@ -856,6 +907,11 @@ class AuraSettings(context: Context) {
                 debounceMs = json.optInt("debounceMs", 300),
                 closeOnPlay = json.optBoolean("closeOnPlay", false),
                 showResultMore = json.optBoolean("showResultMore", true),
+                material = SearchMaterial.fromKey(json.optString("material")),
+                fullScreenBlurPercent = json.optInt("fullScreenBlurPercent", 0),
+                fullScreenOpacityPercent = json.optInt("fullScreenOpacityPercent", 0),
+                fullScreenDarkenPercent = json.optInt("fullScreenDarkenPercent", 0),
+                searchLyrics = json.optBoolean("searchLyrics", true),
             ).normalized()
         }
 
@@ -871,6 +927,7 @@ class AuraSettings(context: Context) {
                 put("ignoreCase", n.ignoreCase)
                 put("prioritizeTitleMatch", n.prioritizeTitleMatch)
                 put("autoFocusKeyboard", n.autoFocusKeyboard)
+                put("restoreSearchOnBack", n.restoreSearchOnBack)
                 put("rememberQuery", n.rememberQuery)
                 put("rememberFilters", n.rememberFilters)
                 put("historyEnabled", n.historyEnabled)
@@ -878,6 +935,11 @@ class AuraSettings(context: Context) {
                 put("debounceMs", n.debounceMs)
                 put("closeOnPlay", n.closeOnPlay)
                 put("showResultMore", n.showResultMore)
+                put("material", n.material.key)
+                put("fullScreenBlurPercent", n.fullScreenBlurPercent)
+                put("fullScreenOpacityPercent", n.fullScreenOpacityPercent)
+                put("fullScreenDarkenPercent", n.fullScreenDarkenPercent)
+                put("searchLyrics", n.searchLyrics)
             }.toString()
         }
         fun normalizeCloudSearchSource(raw: String?, previousDisplaySource: String? = null): String = when (raw) {
