@@ -41,6 +41,11 @@ enum class HyperIslandBypassMode {
     CUSTOM,
 }
 
+enum class HyperIslandLyricsProvider {
+    AURA_PLAYER,
+    HYPERLYRICS_ENHANCED,
+}
+
 internal const val HYPER_ISLAND_MAX_CHARS_MIN = 6
 internal const val HYPER_ISLAND_MAX_CHARS_MAX = 24
 internal const val HYPER_ISLAND_MAX_CHARS_DEFAULT = 12
@@ -68,6 +73,7 @@ fun isXiaomiOrRedmiBrand(brand: String = Build.BRAND.orEmpty()): Boolean {
 
 data class HyperIslandLyricsConfig(
     val enabled: Boolean = false,
+    val provider: HyperIslandLyricsProvider = HyperIslandLyricsProvider.AURA_PLAYER,
     val leftIconMode: HyperIslandLeftIconMode = HyperIslandLeftIconMode.SONG_COVER,
     val summaryLayout: HyperIslandSummaryLayout = HyperIslandSummaryLayout.ICON_LEFT_LYRIC_RIGHT,
     val expandedStyle: HyperIslandExpandedStyle = HyperIslandExpandedStyle.PROGRESS_CARD,
@@ -124,6 +130,7 @@ object HyperIslandLyricsCodec {
         val safe = config.normalized()
         return JSONObject()
             .put("enabled", safe.enabled)
+            .put("provider", safe.provider.name)
             .put("leftIconMode", safe.leftIconMode.name)
             .put("summaryLayout", safe.summaryLayout.name)
             .put("expandedStyle", safe.expandedStyle.name)
@@ -152,6 +159,7 @@ object HyperIslandLyricsCodec {
         val defaults = HyperIslandLyricsConfig()
         return HyperIslandLyricsConfig(
             enabled = json.optBoolean("enabled", defaults.enabled),
+            provider = parseEnum(json.optString("provider"), HyperIslandLyricsProvider.entries, defaults.provider),
             leftIconMode = parseEnum(json.optString("leftIconMode"), HyperIslandLeftIconMode.entries, defaults.leftIconMode),
             summaryLayout = parseEnum(json.optString("summaryLayout"), HyperIslandSummaryLayout.entries, defaults.summaryLayout),
             expandedStyle = parseEnum(json.optString("expandedStyle"), HyperIslandExpandedStyle.entries, defaults.expandedStyle),

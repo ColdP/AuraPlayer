@@ -43,9 +43,11 @@ import btm.m.auraplayer.data.HyperIslandBypassMode
 import btm.m.auraplayer.data.HyperIslandColorMode
 import btm.m.auraplayer.data.HyperIslandExpandedStyle
 import btm.m.auraplayer.data.HyperIslandLeftIconMode
+import btm.m.auraplayer.data.HyperIslandLyricsProvider
 import btm.m.auraplayer.data.HyperIslandSummaryLayout
 import btm.m.auraplayer.playback.HyperIslandPostResult
 import btm.m.auraplayer.playback.HyperIslandXmsfBypass
+import btm.m.auraplayer.playback.LyriconProviderConnection
 import btm.m.auraplayer.playback.queryHyperFocusPermission
 import btm.m.auraplayer.playback.queryHyperFocusProtocolVersion
 import btm.m.auraplayer.rear.RearPrivilegeState
@@ -65,6 +67,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
     val previewColor by store.previewColor.collectAsState()
     val privilegeState by privilegeManager.state.collectAsState()
     val bypassActive by HyperIslandXmsfBypass.active.collectAsState()
+    val lyriconConnection by app.lyriconProviderController.connection.collectAsState()
     val islandPosted by controller.islandPosted.collectAsState()
     val backdrop = LocalToolbarBackdrop.current
     val scope = rememberCoroutineScope()
@@ -121,6 +124,10 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         tr("island_lyrics_icon_app", "应用图标"),
         tr("island_lyrics_icon_cover", "歌曲封面"),
     )
+    val providerLabels = listOf(
+        tr("island_lyrics_provider_aura", "Aura Player 自有实现"),
+        tr("island_lyrics_provider_hyperlyrics_enhanced", "HyperLyrics Enhanced 兼容实现"),
+    )
     val summaryLayoutLabels = listOf(
         tr("island_lyrics_layout_icon_lyric", "左图标 + 右歌词"),
         tr("island_lyrics_layout_lyric_ring", "左图标歌词 + 右进度环"),
@@ -168,7 +175,24 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Standalone master switch card
+        item("island_lyrics_provider") {
+            SeamlessCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 22.5.dp,
+                insideMargin = PaddingValues(0.dp),
+            ) {
+                GlassDropdownPreference(
+                    title = tr("island_lyrics_provider", "超级岛歌词实现"),
+                    items = providerLabels,
+                    selectedIndex = config.provider.ordinal,
+                    backdrop = backdrop,
+                ) { index ->
+                    store.update { it.copy(provider = HyperIslandLyricsProvider.entries[index]) }
+                }
+            }
+        }
+
+        // Master switch stays separate from the implementation selector.
         item("island_lyrics_master") {
             SeamlessCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -177,22 +201,31 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
             ) {
                 SwitchPreference(
                     title = tr("island_lyrics_title", "超级岛歌词"),
-                    summary = if (hasNotifPerm) {
-                        tr(
-                            "island_lyrics_master_summary",
-                            "通过小米超级岛 / 焦点通知实时同步当前歌词，支持自定义摘要态图标与展开卡片",
+                    summary = when (config.provider) {
+                        HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED -> tr(
+                            "island_lyrics_provider_hyperlyrics_enhanced_summary",
+                            "当前以 Lyricon Provider 身份向 Lyricon Central 注册，向 HyperLyrics Enhanced 提供 Aura Player 歌词。",
                         )
-                    } else {
+                        HyperIslandLyricsProvider.AURA_PLAYER -> if (hasNotifPerm) {
+                            tr(
+                                "island_lyrics_master_summary",
+                                "通过小米超级岛 / 焦点通知实时同步当前歌词，支持自定义摘要态图标与展开卡片",
+                            )
+                        } else {
                         tr(
                             "island_lyrics_notif_perm_needed",
                             "需要授予通知权限后才能向小米超级岛投放歌词通知",
                         )
+                        }
                     },
-                    checked = config.enabled && hasNotifPerm,
+                    checked = config.enabled &&
+                        (config.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED || hasNotifPerm),
                 ) { checked ->
                     if (!checked) {
                         pendingEnableAfterPerm = false
                         store.update { it.copy(enabled = false) }
+                    } else if (config.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED) {
+                        store.update { it.copy(enabled = true) }
                     } else if (controller.hasNotificationPermission()) {
                         hasNotifPerm = true
                         store.update { it.copy(enabled = true) }
@@ -206,8 +239,30 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
             }
         }
 
-        // Status & Test push card
+        // Lyricon Provider connection state is shown only in HyperLyrics Enhanced mode.
         item("island_lyrics_status_group") {
+            BlurAnimatedVisibility(
+                visible = config.enabled && config.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED,
+                label = "lyricon-provider-status",
+            ) {
+                Group(tr("lyricon_provider_group", "HyperLyrics Enhanced / Lyricon 状态")) {
+                    val connectionLabel = when (lyriconConnection) {
+                        LyriconProviderConnection.DISABLED -> tr("lyricon_provider_disabled", "未启用")
+                        LyriconProviderConnection.CONNECTING -> tr("lyricon_provider_connecting", "正在连接 Lyricon Central")
+                        LyriconProviderConnection.CONNECTED -> tr("lyricon_provider_connected", "已注册为 Lyricon Provider")
+                        LyriconProviderConnection.DISCONNECTED -> tr("lyricon_provider_disconnected", "等待 Lyricon Central，正在自动重试")
+                    }
+                    Preference(
+                        title = tr("lyricon_provider_status", "Lyricon Provider 连接"),
+                        summary = connectionLabel,
+                    ) { app.lyriconProviderController.retryRegistration() }
+                }
+            }
+
+            BlurAnimatedVisibility(
+                visible = config.provider == HyperIslandLyricsProvider.AURA_PLAYER,
+                label = "aura-island-status-and-test",
+            ) {
             Group(tr("island_lyrics_group_status", "设备状态与测试")) {
                 Preference(
                     title = tr("island_lyrics_env_title", "超级岛环境检测"),
@@ -286,10 +341,15 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                     }
                 }
             }
+            }
         }
 
         // Appearance: Summary & Expanded customization
         item("island_lyrics_appearance_group") {
+            BlurAnimatedVisibility(
+                visible = config.provider == HyperIslandLyricsProvider.AURA_PLAYER,
+                label = "aura-island-appearance-settings",
+            ) {
             Group(tr("island_lyrics_group_appearance", "摘要态与展开态")) {
                 GlassDropdownPreference(
                     title = tr("island_lyrics_left_icon", "摘要态左侧图标"),
@@ -425,10 +485,15 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                     store.update { it.copy(outerGlow = checked) }
                 }
             }
+            }
         }
 
         // Display behavior card
         item("island_lyrics_behavior_group") {
+            BlurAnimatedVisibility(
+                visible = config.provider == HyperIslandLyricsProvider.AURA_PLAYER,
+                label = "aura-island-behavior-settings",
+            ) {
             Group(tr("island_lyrics_group_behavior", "显示与刷新行为")) {
                 SwitchPreference(
                     title = tr("island_lyrics_hide_in_app", "应用内自动隐藏"),
@@ -474,10 +539,15 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                     store.update { it.copy(minUpdateIntervalMs = value.roundToInt()) }
                 }
             }
+            }
         }
 
         // Optional Shizuku restriction bypass card (NoRootIsland-style)
         item("island_lyrics_shizuku_group") {
+            BlurAnimatedVisibility(
+                visible = config.provider == HyperIslandLyricsProvider.AURA_PLAYER,
+                label = "aura-island-shizuku-settings",
+            ) {
             Group(tr("island_lyrics_group_shizuku", "Shizuku 限制绕过（可选）")) {
                 Preference(
                     title = tr("island_lyrics_shizuku_status", "Shizuku 权限状态"),
@@ -563,6 +633,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                 ) {
                     openNotificationSettings(context)
                 }
+            }
             }
         }
     }

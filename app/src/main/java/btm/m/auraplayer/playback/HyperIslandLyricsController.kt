@@ -37,6 +37,7 @@ import btm.m.auraplayer.data.HyperIslandBypassMode
 import btm.m.auraplayer.data.HyperIslandColorMode
 import btm.m.auraplayer.data.HyperIslandExpandedStyle
 import btm.m.auraplayer.data.HyperIslandLeftIconMode
+import btm.m.auraplayer.data.HyperIslandLyricsProvider
 import btm.m.auraplayer.data.HyperIslandLyricsConfig
 import btm.m.auraplayer.data.HyperIslandLyricsSettings
 import btm.m.auraplayer.data.HyperIslandSummaryLayout
@@ -198,6 +199,9 @@ class HyperIslandLyricsController(
             store.state.collect { cfg ->
                 val turnedOff = lastObservedEnabled && !cfg.enabled
                 lastObservedEnabled = cfg.enabled
+                app.lyriconProviderController.setEnabled(
+                    cfg.enabled && cfg.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED,
+                )
                 if (turnedOff) {
                     manualTestActive = false
                 }
@@ -388,7 +392,8 @@ class HyperIslandLyricsController(
 
     private fun reconcileRunningState(forceImmediate: Boolean) {
         val config = store.state.value
-        if (!config.enabled || !hasNotificationPermission()) {
+        val needsAuraNotification = config.provider == HyperIslandLyricsProvider.AURA_PLAYER
+        if (!config.enabled || (needsAuraNotification && !hasNotificationPermission())) {
             stopTickLoop()
             unregisterReceivers()
             if (!manualTestActive || !hasNotificationPermission()) {
@@ -448,7 +453,7 @@ class HyperIslandLyricsController(
 
     private fun refreshIslandNotification(forceImmediate: Boolean) {
         val config = store.state.value
-        if (!config.enabled || !hasNotificationPermission()) {
+        if (!config.enabled) {
             dismissCurrentIsland()
             return
         }
@@ -456,6 +461,21 @@ class HyperIslandLyricsController(
         val playback = currentPlaybackSnapshot()
         val song = playback?.song
         ensureLyricsLoaded(song)
+        if (config.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED) {
+            dismissCurrentIsland()
+            app.lyriconProviderController.updatePlayback(
+                song = song,
+                lyrics = currentLyrics,
+                positionMs = playback?.let(::interpolatedPositionMs) ?: 0L,
+                isPlaying = playback?.isPlaying == true,
+                translationEnabled = config.showTranslation,
+            )
+            return
+        }
+        if (!hasNotificationPermission()) {
+            dismissCurrentIsland()
+            return
+        }
         ensureCoverLoaded(song?.artwork)
 
         val isPlaying = playback?.isPlaying == true

@@ -34,6 +34,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var floatingLyrics: FloatingLyricsSettings; private set
     lateinit var floatingLyricsController: btm.m.auraplayer.ui.FloatingLyricsOverlayController; private set
     lateinit var hyperIslandLyrics: HyperIslandLyricsSettings; private set
+    lateinit var lyriconProviderController: btm.m.auraplayer.playback.LyriconProviderController; private set
     lateinit var hyperIslandLyricsController: btm.m.auraplayer.playback.HyperIslandLyricsController; private set
     internal lateinit var navigationMaterial: btm.m.auraplayer.ui.navigation.NavigationMaterialStore; private set
     lateinit var history: LibraryHistory; private set
@@ -99,6 +100,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         floatingLyrics = FloatingLyricsSettings(this)
         floatingLyricsController = btm.m.auraplayer.ui.FloatingLyricsOverlayController(this, floatingLyrics)
         hyperIslandLyrics = HyperIslandLyricsSettings(this)
+        lyriconProviderController = btm.m.auraplayer.playback.LyriconProviderController(this)
         hyperIslandLyricsController = btm.m.auraplayer.playback.HyperIslandLyricsController(this, hyperIslandLyrics)
         btm.m.auraplayer.download.MusicDownloads.resume(this)
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {

@@ -186,7 +186,6 @@ class PlayerLyricView(context: Context) : View(context) {
     private val pvPath = Path()
     private val pvRect = RectF()
     private val timestampPaint = paint(12f, 600).apply { textAlign = Paint.Align.RIGHT }
-    private val timeGutter = max(44f * d, timestampPaint.measureText("000:00") + 12f * d)
     private var lastPosition = 0L
     private var jumped = false
     private var primeAppearance = true
@@ -343,6 +342,35 @@ class PlayerLyricView(context: Context) : View(context) {
             .setIncludePad(false).setAlignment(if (opposite) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL)
             .setBreakStrategy(LineBreaker.BREAK_STRATEGY_BALANCED).build()
 
+    private fun timestampOverlapsLyrics(
+        stampLeft: Float,
+        stampRight: Float,
+        stampTop: Float,
+        stampBottom: Float,
+    ): Boolean {
+        val rowLeft = horizontalInsetDp * d
+        for ((index, row) in rows.withIndex()) {
+            val rowY = height * .15f + singing.position(index, base) - scroll[index] + manual
+            val layouts = listOfNotNull(
+                row.main to 0f,
+                row.bg?.let { it to (row.main.height + 3f * d) },
+                row.below?.let { it to (row.main.height + (row.bg?.height?.plus(3f * d) ?: 0f) + 5f * d) },
+            )
+            for ((textLayout, verticalOffset) in layouts) {
+                for (line in 0 until textLayout.lineCount) {
+                    val textLeft = rowLeft + textLayout.getLineLeft(line)
+                    val textRight = rowLeft + textLayout.getLineRight(line)
+                    val textTop = rowY + verticalOffset + textLayout.getLineTop(line)
+                    val textBottom = rowY + verticalOffset + textLayout.getLineBottom(line)
+                    if (stampLeft < textRight && stampRight > textLeft &&
+                        stampTop < textBottom && stampBottom > textTop
+                    ) return true
+                }
+            }
+        }
+        return false
+    }
+
     private fun rebuild() {
         val owner = scope ?: return
         if (width <= 0) return
@@ -496,12 +524,11 @@ class PlayerLyricView(context: Context) : View(context) {
             if (y + row.height < -40 * d || y > height + 40 * d) continue
             if (i == browseSelected && browseAlpha > 0f) {
                 val boxHorizontalInset = kotlin.math.max(0f, horizontalInsetDp - 14f) * d
-                val stampRightInset = kotlin.math.max(8f, horizontalInsetDp) * d
                 browsePaint.color = inkArgb
                 browsePaint.alpha = (browseAlpha * .10f * 255).toInt()
                 canvas.drawRoundRect(
                     boxHorizontalInset,
-                    y - 8 * d,
+                    y - 8f * d,
                     width - boxHorizontalInset,
                     y + row.height + 8 * d,
                     16 * d,
@@ -513,7 +540,40 @@ class PlayerLyricView(context: Context) : View(context) {
                 val metrics = timestampPaint.fontMetrics
                 val seconds = row.line.start.coerceAtLeast(0) / 1000
                 val stamp = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
-                canvas.drawText(stamp, width - stampRightInset, y + row.height / 2 - (metrics.ascent + metrics.descent) / 2, timestampPaint)
+                val stampWidth = timestampPaint.measureText(stamp)
+                val stampInset = max(8f * d, horizontalInsetDp * d)
+                val stampLeft: Float
+                val stampRight: Float
+                val stampX: Float
+                if (row.line.opposite) {
+                    timestampPaint.textAlign = Paint.Align.LEFT
+                    stampX = stampInset
+                    stampLeft = stampX
+                    stampRight = stampX + stampWidth
+                } else {
+                    timestampPaint.textAlign = Paint.Align.RIGHT
+                    stampX = width - stampInset
+                    stampLeft = stampX - stampWidth
+                    stampRight = stampX
+                }
+                var stampBaseline = y + row.height / 2f - (metrics.ascent + metrics.descent) / 2f
+                val step = 5f * d
+                val maxShift = row.height + 24f * d
+                var shift = 0f
+                while (timestampOverlapsLyrics(
+                        stampLeft = stampLeft,
+                        stampRight = stampRight,
+                        stampTop = stampBaseline + metrics.ascent,
+                        stampBottom = stampBaseline + metrics.descent,
+                    ) && shift < maxShift
+                ) {
+                    stampBaseline += step
+                    shift += step
+                }
+                // Keep the time label beside left-aligned lyrics and on the opposite side
+                // for right-aligned lyrics, moving it down only when their glyph bounds collide.
+                canvas.drawText(stamp, stampX, stampBaseline, timestampPaint)
+                timestampPaint.textAlign = Paint.Align.RIGHT
             }
             // The shader fades/defocuses pixels individually, including partial text rows.
             val alpha = (.4f + .6f * lit[i]) * transition.alpha(i)

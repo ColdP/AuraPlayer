@@ -52,16 +52,16 @@ Earlier changes are documented in the [1.0.1 release notes](RELEASE_NOTES_1.0.1.
 - **Official Direct Sign-In and Multi-Account Switching**: Both NetEase Cloud Music (`music.163.com`) and QQ Music (`y.qq.com`) support signing in directly via their official HTTPS login pages by default with no self-hosted backend or manual cookie copying required; session cookies are encrypted via Android Keystore, with multi-account saving, switching, deletion, and per-line cookie inspection/copying for both providers, and active credentials cleared on logout or service URL change.
 - **Optional Custom APIs**: Advanced connection settings support connecting to a self-hosted [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) server (including SMS verification login, with ready-to-run Node.js and Docker Compose files in `server/`) or [jsososo/QQMusicApi](https://github.com/jsososo/QQMusicApi).
 - **Cloud Home and Heartbeat**: Choose Local, NetEase, or QQ Music for Home. Both cloud home pages offer refreshable song recommendations. The QQ Music home starts with Daily 30, a most-saved playlist, and new song picks. Both services share the same chart tabs and card layout. NetEase also offers a Following page and a Heartbeat repeat mode that restores the previous queue and position when turned off. The Heartbeat option can be disabled in NetEase settings.
-- **Cloud Source Filter and Pure Local Mode**: Under Settings → Features, **Cloud content display** selects `NetEase Cloud Music / QQ Music / Show All`, while the independent **Cloud search content** dropdown selects `NetEase Cloud Music / QQ Music`. QQ Music's personal playlists appear above recommendations. **Disable all cloud features** hides cloud UI entries, cancels cloud jobs, and strips cloud tracks from the queue to turn Aura Player into a pure local player.
+- **Cloud display and local-only mode** let you choose which services to show and which service to search under Settings → Cloud → General. QQ Music personal playlists appear above recommendations. Turn on **Disable all cloud features** under Settings → Features to hide cloud entries, stop cloud tasks, and remove cloud tracks from the queue.
 - **Cloud Browsing and Details**: Both NetEase and QQ Music offer album discovery, categorized charts, song, album, artist and lyrics search, album and artist details, and audio quality selection. QQ Music chart tracks load in pages, and its home sections for charts and album discovery can be reordered or hidden. The NetEase Listen Report supports period swipes and pull-to-refresh. VIP track badges can be toggled in settings.
 - After signing in, browse purchased albums and tracks and view account VIP status on either service. Set the default streaming quality separately for each provider. NetEase **Music Cloud Drive** lets you browse uploaded tracks and upload local audio.
-- **Downloads and Tagging**: Downloads selected qualities via the Android system downloader; WorkManager decodes NCM containers in the background and writes FLAC/MP3 tags and artwork to `Music/Aura Player` (subject to NetEase account and regional rights).
-- **Cache and data usage settings** let you inspect and clear caches by category. The cloud playback audio cache defaults to 2 GiB and can be set from 512 MiB to 8 GiB under NetEase cache settings. The image disk cache, local artwork thumbnail cache, and cloud metadata cache are capped at 256 MiB, 128 MiB, and 32 MiB respectively. Cellular streaming quality and preloading are configurable.
+- **NetEase downloads** save tracks in an audio quality available to your account under `Music/Aura Player`. WorkManager decodes NCM files as needed and embeds tags and artwork in FLAC and MP3 files in the background.
+- **Cache and data usage settings** are under Settings → Cloud → General → Traffic & cache. Inspect and clear caches by category, set cellular streaming quality, and limit animated artwork to Wi-Fi. The cloud playback audio cache defaults to 2 GiB and can be set from 512 MiB to 8 GiB. The image disk cache, local cover thumbnail cache, and cloud metadata cache are capped at 256 MiB, 128 MiB, and 32 MiB respectively.
 
 ### Now Playing, Lyrics, and Lyric Sharing
 
-- **Media3 Playback and Gestures**: Background playback with media notifications, 0.5–3x playback speed, sleep timer, volume controls, blurred drag-to-reorder queue, horizontal swipe track switching, mini-player to full-screen continuous morphing, swipe-down collapse, and predictive back. The sleep timer can stop playback after a delay or at the end of the current album or queue.
-- **Home screen widgets** include `2×1`, `2×2`, `4×1`, `4×2`, `4×3`, and `4×4` player widgets and a `4×4` cover widget. Customize colors, backgrounds, progress bars, and playback controls with a live preview.
+- **Media3 Playback and Gestures**: Background playback with media notifications, 0.5–3x playback speed, volume controls, blurred drag-to-reorder queue, horizontal swipe track switching, mini-player to full-screen continuous morphing, swipe-down collapse, and predictive back. The sleep timer can stop playback after a delay or at the end of the current album or queue.
+- **Home screen widgets** include `2×1`, `2×2`, `4×1`, `4×2`, `4×3`, and `4×4` player widgets and a `4×4` cover widget. Customize colors, backgrounds, progress bars, and playback controls with a live preview. Xiaomi widget updates are supported.
 - The **cutout ring indicator** can show song progress, volume, audio level, or the sleep timer around the front camera cutout, with an optional overlay outside the app and automatic hiding in landscape.
 - **Player Appearance and Cover Themes**: Aurora, Blurred Aurora, Blur, Solid Color, Full-Screen, Material, and One themes; snow and rain effects; glow progress bars (`Hyper` / `One`); **Square / 3D Coverflow / Tiled cover wall** themes (landscape auto-Coverflow option, adjustable center-hold duration in Tiled mode, and model-free gyroscope 3D tilt parallax with sensitivity sliders); Immersive Cover (bottom feather mask and screen-corner collapse morphing); **Apple Music animated artwork & artist visuals** (motion covers on Now Playing/albums/artists, high-res artist portraits, and artist wordmark logos); 8 cover transitions; keep-screen-on in lyrics mode; and auto-hiding immersive controls.
 - **12 Stylized Lyric Themes & 3D Tokyo Cityscape**: Reworked AGSL shader backgrounds plus a Cel-Shaded **3D Tokyo** theme with seamless **City Walk** auto-transitions across Shibuya Crossing, Tokyo Tower, Shinjuku Neon Street, Asakusa Nakamise, and Odaiba Rainbow Bay with 6 time-of-day presets or system-time sync.
@@ -88,7 +88,7 @@ Earlier changes are documented in the [1.0.1 release notes](RELEASE_NOTES_1.0.1.
 
 - Three interface styles (**Hyper**, **Material**, and **One**) built across MIUIX 0.9.5-rc03, Material 3 Expressive, and OneUI_Kit; light, dark, and system themes, Monet color generation (Classic 2021 / Expressive 2025 specs, Monet curve theming, app-wide Oklab color mode, per-theme player color themes, One UI CIELAB semantic tones, multiple palettes, and custom colors), animated OOBE onboarding cards, and a global **Disable advanced materials** solid-color fallback switch.
 - Bottom navigation styles include the HyperOS bottom bar, floating HyperOS, floating HarmonyOS, Liquid Glass, Material, and One UI. Switch the app-wide material between Glass and Hyper Glass in Settings → Appearance → Material. Floating HyperOS, floating HarmonyOS, and Liquid Glass offer adjustable blur, opacity, refraction, highlight, and dispersion.
-- Theme colors can follow the current cover art, and bottom navigation tabs can be shown, hidden, or reordered. Search Settings to jump to a preference, or open the Performance Monitor for rendering and memory metrics.
+- Theme colors can follow the current cover art, and bottom navigation tabs can be shown or hidden. Search Settings to jump to a preference, or open the Performance Monitor for rendering and memory metrics.
 - Built-in Simplified Chinese, English, and Japanese interfaces and localized legal documents (User Agreement, Disclaimer, Privacy Policy), extensible via [languages/example.json](languages/example.json).
 
 ## Compatibility and Requirements
@@ -108,12 +108,14 @@ Use JDK 21 to match CI, Android SDK 37.2 (`platforms;android-37.2`), the Android
 git clone https://github.com/ColdP/AuraPlayer.git
 cd AuraPlayer
 ./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest
 ```
 
 On Windows, use PowerShell.
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest
 ```
 
 Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`. See [.github/workflows/android.yml](.github/workflows/android.yml) for the CI workflow.
@@ -128,7 +130,7 @@ npm ci
 npm start
 ```
 
-The default port is `3000` (configurable via `PORT`), or run `docker compose up -d` inside `server/`. Enter your LAN or HTTPS URL under Settings → NetEase Music → Advanced connection settings.
+The default port is `3000` (configurable via `PORT`), or run `docker compose up -d` inside `server/`. Enter your LAN or HTTPS URL under Settings → Cloud → NetEase Music → Advanced connection settings.
 
 ## Project Structure
 
