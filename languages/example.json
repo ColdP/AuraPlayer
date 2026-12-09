@@ -1507,6 +1507,8 @@
     "top_artists": "热门艺术家",
     "top_songs": "热门歌曲",
     "treasure_radar": "宝藏雷达",
+    "ui_scale": "界面整体缩放",
+    "ui_scale_custom": "自定义缩放比例",
     "unblock_song": "取消屏蔽",
     "unfavorite": "取消收藏",
     "unknown_error": "未知错误",

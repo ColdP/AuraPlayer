@@ -3,6 +3,7 @@ package btm.m.auraplayer.ui
 import btm.m.auraplayer.data.Appearance
 import btm.m.auraplayer.data.AuraSettings
 import btm.m.auraplayer.data.BottomNavigationTab
+import btm.m.auraplayer.data.UiScalePreset
 import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
 import btm.m.auraplayer.ui.navigation.NavigationStyle
 import dev.pascal.oneuikit.MonetTones
@@ -16,6 +17,21 @@ class UiStyleAndNavigationTest {
     @Test
     fun appearanceDefaultsToHyperUiStyle() {
         assertEquals("hyper", Appearance().uiStyle)
+    }
+
+    @Test
+    fun interfaceScaleUsesSavedPresetOrCustomHundredths() {
+        val appearance = Appearance(customUiScalePercentHundredths = 12_345)
+        assertEquals(UiScalePreset.PERCENT_100, UiScalePreset.fromPreference(null))
+        assertEquals(UiScalePreset.PERCENT_100, UiScalePreset.fromPreference("unknown"))
+        assertEquals(1f, appearance.uiScale, 0f)
+
+        val preset = UiScalePreset.fromPreference(UiScalePreset.PERCENT_75.name)
+        assertEquals(0.75f, appearance.copy(uiScalePreset = preset).uiScale, 0f)
+
+        val custom = UiScalePreset.fromPreference(UiScalePreset.CUSTOM.name)
+        assertEquals(1.2345f, appearance.copy(uiScalePreset = custom).uiScale, 0.000001f)
+        assertEquals(1f, Appearance(uiScalePreset = custom).uiScale, 0f)
     }
 
     @Test

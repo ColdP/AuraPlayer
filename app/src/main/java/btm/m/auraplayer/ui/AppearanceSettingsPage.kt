@@ -23,7 +23,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,10 +39,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
+import btm.m.auraplayer.data.DEFAULT_UI_SCALE_PERCENT
+import btm.m.auraplayer.data.UI_SCALE_PERCENT_HUNDREDTHS_RANGE
+import btm.m.auraplayer.data.UiScalePreset
 import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
 import btm.m.auraplayer.ui.navigation.NavigationStyle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun AppearanceSettingsPage(
@@ -65,7 +72,7 @@ fun AppearanceSettingsPage(
             "navigation_style", "navigation_material", "bottom_navigation_content",
             "navigation_labels", "nav_vertical_offset",
             -> 2
-            "predictive_back", "back_maximum", "adapt_irregular_covers", "select_language" -> 3
+            "predictive_back", "back_maximum", "adapt_irregular_covers", "select_language", "ui_scale" -> 3
             else -> null
         }
     }
@@ -149,7 +156,46 @@ fun AppearanceSettingsPage(
                 InlineSettingControl(InlineSettingKey.BACK_MAXIMUM, model)
                 InlineSettingControl(InlineSettingKey.ADAPT_IRREGULAR_COVERS, model)
                 InlineSettingControl(InlineSettingKey.SELECT_LANGUAGE, model)
+                SettingsHighlightItem("ui_scale") { UiScalePreference(model) }
             }
+        }
+    }
+}
+
+@Composable
+private fun UiScalePreference(model: AuraViewModel) {
+    val settings = model.settings.value
+    val presets = UiScalePreset.entries
+    Column {
+        GlassDropdownPreference(
+            title = tr("ui_scale", "界面整体缩放"),
+            items = presets.map { preset -> preset.percent?.let { "$it%" } ?: tr("custom", "自定义") },
+            selectedIndex = settings.uiScalePreset.ordinal,
+            backdrop = LocalToolbarBackdrop.current,
+        ) { index ->
+            model.updateSettings { it.copy(uiScalePreset = presets[index]) }
+        }
+        BlurAnimatedVisibility(
+            visible = settings.uiScalePreset == UiScalePreset.CUSTOM,
+            label = "ui-scale-custom-slider",
+        ) {
+            val savedPercent = settings.customUiScalePercentHundredths
+            var draftPercent by remember(savedPercent) { mutableIntStateOf(savedPercent) }
+            val range = UI_SCALE_PERCENT_HUNDREDTHS_RANGE
+            EditableSliderPreference(
+                title = tr("ui_scale_custom", "自定义缩放比例"),
+                value = draftPercent / 100f,
+                valueText = String.format(Locale.US, "%.2f%%", draftPercent / 100f),
+                valueRange = (range.first / 100f)..(range.last / 100f),
+                steps = if (LocalAppUiStyle.current == AppUiStyle.ONE) range.last - range.first - 1 else 0,
+                defaultValue = DEFAULT_UI_SCALE_PERCENT.toFloat(),
+                onValueChange = { draftPercent = (it * 100).roundToInt() },
+                onValueChangeFinished = {
+                    if (draftPercent != savedPercent) {
+                        model.updateSettings { it.copy(customUiScalePercentHundredths = draftPercent) }
+                    }
+                },
+            )
         }
     }
 }

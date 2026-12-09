@@ -341,10 +341,10 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
             },
         )
     }
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val layout = LocalAuraLayout.current
     val hostActiveCoverTheme = resolveActiveCoverTheme(
         appearance.coverTheme,
-        isLandscapePlayerLayout(configuration.screenWidthDp.dp, configuration.screenHeightDp.dp),
+        isLandscapePlayerLayout(layout.width.dp, layout.height.dp),
         appearance.landscapeAutoCoverflow,
     )
     val stageGyroParallaxActive = open && foreground && !compactOpen && !shareActive && (
@@ -2035,34 +2035,37 @@ private fun FullPlayerChromeAndLyricsLayer(
                     )
                 }
             } else {
-                AndroidView(
-                    factory = { PlayerLyricView(it) },
-                    update = {
-                        val lyricTilt = if (appearance.spatialLyrics) {
-                            scaleSpatialParallaxTilt(spatialTilt, appearance.spatialLyricsSensitivity)
-                        } else {
-                            Offset.Zero
-                        }
-                        it.lyricTheme(appearance.lyricTheme)
-                        it.tokyoLandmark(appearance.tokyoSceneLandmark)
-                        it.spatialLyrics(appearance.spatialLyrics)
-                        it.spatialTilt(lyricTilt.x, lyricTilt.y)
-                        it.inkColor(lyricInk.toArgb())
-                        it.submit(
-                            lines = model.lyrics,
-                            translation = model.showTranslation,
-                            pronunciation = model.showPronunciation,
-                            textScale = mainLyricScale,
-                            horizontalPaddingDp = lyricHorizontalPadDp,
-                            bgTextScale = bgLyricScale,
-                        )
-                        it.position(model.position, model.playing)
-                        it.onSeek = model::seekTo
-                        it.onLongPress = { index -> openSharePage(index, it.rowBoundsInWindow(index)?.toComposeRect(), it.viewportBoundsInWindow().toComposeRect()) }
-                        it.keepScreenOn = appearance.keepLyricsAwake && active && lyricsOpen
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                val uiScale = model.settings.value.uiScale
+                key(uiScale) {
+                    AndroidView(
+                        factory = { PlayerLyricView(it, uiScale) },
+                        update = {
+                            val lyricTilt = if (appearance.spatialLyrics) {
+                                scaleSpatialParallaxTilt(spatialTilt, appearance.spatialLyricsSensitivity)
+                            } else {
+                                Offset.Zero
+                            }
+                            it.lyricTheme(appearance.lyricTheme)
+                            it.tokyoLandmark(appearance.tokyoSceneLandmark)
+                            it.spatialLyrics(appearance.spatialLyrics)
+                            it.spatialTilt(lyricTilt.x, lyricTilt.y)
+                            it.inkColor(lyricInk.toArgb())
+                            it.submit(
+                                lines = model.lyrics,
+                                translation = model.showTranslation,
+                                pronunciation = model.showPronunciation,
+                                textScale = mainLyricScale,
+                                horizontalPaddingDp = lyricHorizontalPadDp,
+                                bgTextScale = bgLyricScale,
+                            )
+                            it.position(model.position, model.playing)
+                            it.onSeek = model::seekTo
+                            it.onLongPress = { index -> openSharePage(index, it.rowBoundsInWindow(index)?.toComposeRect(), it.viewportBoundsInWindow().toComposeRect()) }
+                            it.keepScreenOn = appearance.keepLyricsAwake && active && lyricsOpen
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }

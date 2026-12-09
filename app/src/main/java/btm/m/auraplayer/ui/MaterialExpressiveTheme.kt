@@ -109,6 +109,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -547,7 +548,13 @@ internal fun ProvideAuraAppTheme(
         AuraColorStyle(mode = settings.colorExtractionMode, palette = settings.palette)
     }
     val colorTransitionMs = if (previewColor != null) THEME_COLOR_PREVIEW_MS else THEME_COLOR_TRANSITION_MS
+    val systemDensity = LocalDensity.current
+    val uiScale = settings.uiScale
+    val density = remember(systemDensity, uiScale) {
+        if (uiScale == 1f) systemDensity else Density(systemDensity.density * uiScale, systemDensity.fontScale)
+    }
     CompositionLocalProvider(
+        LocalDensity provides density,
         LocalAdvancedMaterialEnabled provides !settings.disableAdvancedMaterial,
         LocalAppGlassMaterial provides settings.appGlassMaterial,
         LocalAdaptIrregularCovers provides settings.adaptIrregularCovers,

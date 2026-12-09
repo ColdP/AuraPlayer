@@ -1910,6 +1910,8 @@
     "translation_source_llm": "LLM 翻訳",
     "translation_source_network": "ネットワーク検索",
     "treasure_radar": "宝探しレーダー",
+    "ui_scale": "画面全体の拡大率",
+    "ui_scale_custom": "カスタム拡大率",
     "unblock_song": "ブロック解除",
     "unfavorite": "お気に入りから削除",
     "unknown_error": "不明なエラー",

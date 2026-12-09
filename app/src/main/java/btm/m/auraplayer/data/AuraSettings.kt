@@ -16,6 +16,8 @@ internal fun normalizeHomeContent(value: String?) = when (value) {
 }
 
 internal val NAVIGATION_OFFSET_DP_RANGE = -64..96
+internal val UI_SCALE_PERCENT_HUNDREDTHS_RANGE = 4_000..20_000
+internal const val DEFAULT_UI_SCALE_PERCENT = 100
 internal val LOCAL_BANNER_HEIGHT_DP_RANGE = 80..360
 internal val HOME_BACKGROUND_BLUR_DP_RANGE = 8..120
 internal val HOME_SIDEBAR_WIDTH_PERCENT_RANGE = 76..92
@@ -301,6 +303,20 @@ enum class SettingsIconStyle(val preferenceValue: String) {
     }
 }
 
+enum class UiScalePreset(val percent: Int?) {
+    PERCENT_50(50),
+    PERCENT_75(75),
+    PERCENT_100(DEFAULT_UI_SCALE_PERCENT),
+    PERCENT_125(125),
+    PERCENT_150(150),
+    CUSTOM(null);
+
+    companion object {
+        fun fromPreference(value: String?): UiScalePreset =
+            entries.firstOrNull { it.name == value } ?: PERCENT_100
+    }
+}
+
 enum class BottomNavigationTab(val key: String) {
     HOME("home"),
     CLOUD("cloud"),
@@ -316,6 +332,8 @@ data class Appearance(
     val appGlassMaterial: AppGlassMaterial = AppGlassMaterial.GLASS,
     val settingsIconStyle: SettingsIconStyle = SettingsIconStyle.ROUNDED,
     val navigationOffsetDp: Int = 0,
+    val uiScalePreset: UiScalePreset = UiScalePreset.PERCENT_100,
+    val customUiScalePercentHundredths: Int = DEFAULT_UI_SCALE_PERCENT * 100,
     val labels: String = "icon_and_text",
     val predictive: Boolean = true,
     val maxBackProgress: Float = .9f,
@@ -371,6 +389,8 @@ data class Appearance(
     val monet: Boolean get() = colorExtractionMode == ColorExtractionMode.MONET
     val isOklabColor: Boolean get() = colorExtractionMode == ColorExtractionMode.OKLAB
     val dynamicColorEnabled: Boolean get() = colorExtractionMode != ColorExtractionMode.OFF
+    internal val uiScale: Float get() = uiScalePreset.percent?.let { it / 100f }
+        ?: (customUiScalePercentHundredths / 10_000f)
 
     fun visibleBottomNavigationTabs(): List<BottomNavigationTab> = BottomNavigationTab.entries.filter { tab ->
         tab in bottomNavigationTabs && !(cloudDisabled && tab == BottomNavigationTab.CLOUD)
@@ -475,6 +495,9 @@ class AuraSettings(context: Context) {
             appGlassMaterial = AppGlassMaterial.fromPreference(prefs.getString("navigationGlassMaterial", null)),
             settingsIconStyle = SettingsIconStyle.fromPreference(prefs.getString("settingsIconStyle", null)),
             navigationOffsetDp = prefs.getInt("navigationOffsetDp", 0).coerceIn(NAVIGATION_OFFSET_DP_RANGE),
+            uiScalePreset = UiScalePreset.fromPreference(prefs.getString("uiScalePreset", null)),
+            customUiScalePercentHundredths = prefs.getInt("customUiScalePercentHundredths", DEFAULT_UI_SCALE_PERCENT * 100)
+                .coerceIn(UI_SCALE_PERCENT_HUNDREDTHS_RANGE),
             labels = prefs.getString("labels", "icon_and_text")!!,
             predictive = prefs.getBoolean("predictive", true),
             maxBackProgress = prefs.getFloat("backMaximum", .9f).coerceIn(.1f, 1f),
@@ -541,6 +564,7 @@ class AuraSettings(context: Context) {
             it.copy(uiStyle = normalizeUiStyle(it.uiStyle), cloudSearchSource = normalizeCloudSearchSource(it.cloudSearchSource),
                 neteaseShowCloudUpload = !it.cloudDisabled && it.neteaseShowCloudUpload,
                 navigationOffsetDp = it.navigationOffsetDp.coerceIn(NAVIGATION_OFFSET_DP_RANGE),
+                customUiScalePercentHundredths = it.customUiScalePercentHundredths.coerceIn(UI_SCALE_PERCENT_HUNDREDTHS_RANGE),
                 bottomNavigationTabs = it.bottomNavigationTabs.ifEmpty { BottomNavigationTab.defaults },
                 minimumSeconds = it.minimumSeconds.coerceIn(SCAN_MINIMUM_SECONDS_RANGE),
                 localBannerGlassRefraction = it.localBannerGlassRefraction.coerceIn(0, 200),
@@ -564,6 +588,8 @@ class AuraSettings(context: Context) {
             .putString("navigationGlassMaterial", v.appGlassMaterial.preferenceValue)
             .putString("settingsIconStyle", v.settingsIconStyle.preferenceValue)
             .putInt("navigationOffsetDp", v.navigationOffsetDp)
+            .putString("uiScalePreset", v.uiScalePreset.name)
+            .putInt("customUiScalePercentHundredths", v.customUiScalePercentHundredths)
             .putStringSet("bottomNavigationTabs", v.bottomNavigationTabs.mapTo(mutableSetOf()) { it.key })
             .putBoolean("predictive", v.predictive).putFloat("backMaximum", v.maxBackProgress)
             .putString("theme", v.theme).putString("uiStyle", v.uiStyle)

@@ -118,7 +118,7 @@ internal class LyricTapSeekGuard {
 }
 
 /** Uses the original per-row springs, stagger, emphasis, depth blur and syllable renderer. */
-class PlayerLyricView(context: Context) : View(context) {
+class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private data class Row(val line: LyricLine, val main: StaticLayout, val below: StaticLayout?,
                            val paint: TextPaint, val underPaint: TextPaint, val xs: FloatArray,
                            val glow: LyricGlowMask?, val bg: StaticLayout?, val bgPaint: TextPaint,
@@ -151,8 +151,8 @@ class PlayerLyricView(context: Context) : View(context) {
     private var spatialTiltY = 0f
     private val camera = android.graphics.Camera()
     private val cameraMatrix = Matrix()
-    private val d = resources.displayMetrics.density
-    private val sd = resources.displayMetrics.scaledDensity
+    private val d = resources.displayMetrics.density * uiScale
+    private val sd = resources.displayMetrics.scaledDensity * uiScale
     private var base = FloatArray(0); private var heights = FloatArray(0)
     private var scroll = FloatArray(0); private var aim = FloatArray(0); private var next = FloatArray(0)
     private var velocity = FloatArray(0); private var aimAt = LongArray(0)

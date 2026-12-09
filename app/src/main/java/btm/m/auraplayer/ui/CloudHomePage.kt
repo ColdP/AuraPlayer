@@ -35,9 +35,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -882,7 +882,7 @@ private fun CloudHomeBannerStack(items: List<CloudHomeItem>, model: AuraViewMode
     val context = LocalContext.current
     val density = LocalDensity.current
     val overviewOpener = LocalBannerOverviewOpener.current
-    val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val screenWidthPx = LocalWindowInfo.current.containerSize.width.toFloat()
     val overviewThresholdPx = screenWidthPx * 0.35f
 
     val drag = remember(items) { Animatable(0f) }

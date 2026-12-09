@@ -1910,6 +1910,8 @@
     "translation_source_llm": "LLM translation",
     "translation_source_network": "Online lookup",
     "treasure_radar": "Treasure radar",
+    "ui_scale": "Interface scale",
+    "ui_scale_custom": "Custom scale",
     "unblock_song": "Unblock",
     "unfavorite": "Remove from favorites",
     "unknown_error": "Unknown error",

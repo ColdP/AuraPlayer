@@ -107,10 +107,11 @@ fun WindowDialog(
 ) {
     val backdrop = LocalDialogBackdrop.current
     val activeBackdrop = if (Build.VERSION.SDK_INT >= 33) backdrop else null
-    val windowInfo = LocalWindowInfo.current
+    val windowSize = LocalWindowInfo.current.containerSize
     val density = LocalDensity.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val isLargeScreen = windowInfo.containerDpSize.height >= 480.dp && windowInfo.containerDpSize.width >= 840.dp
+    val windowHeight = with(density) { windowSize.height.toDp() }
+    val isLargeScreen = windowHeight >= 480.dp && with(density) { windowSize.width.toDp() } >= 840.dp
     val animationProgress = remember { Animatable(0f, visibilityThreshold = 0.0001f) }
     val dimProgress = remember { Animatable(0f) }
     val internalVisible = remember { mutableStateOf(false) }
@@ -222,16 +223,14 @@ fun WindowDialog(
         )
         val contentAlignment = if (isLargeScreen || materialUi) Alignment.Center else Alignment.BottomCenter
         val imeBottomSafetyOffsetPx = if (imeInsets.getBottom(density) > 0) {
-            with(density) {
-                (windowInfo.containerDpSize.height * imeBottomSafetyFraction.coerceIn(0f, 1f)).toPx()
-            }
+            windowSize.height * imeBottomSafetyFraction.coerceIn(0f, 1f)
         } else {
             0f
         }
         val contentModifier = modifier
             .widthIn(max = DialogDefaults.MaxWidth)
             .heightIn(
-                max = if (isLargeScreen || materialUi) windowInfo.containerDpSize.height * (2f / 3f)
+                max = if (isLargeScreen || materialUi) windowHeight * (2f / 3f)
                 else androidx.compose.ui.unit.Dp.Unspecified,
             )
             .onGloballyPositioned { dialogHeightPx.intValue = it.size.height }
@@ -252,9 +251,9 @@ fun WindowDialog(
                             navigationBottomInsetPx + outsideMargin.height.toPx()
                         }
                     } else {
-                        windowInfo.containerDpSize.height.toPx()
+                        windowSize.height.toFloat()
                     }
-                    translationY = (1f - progress) * windowInfo.containerDpSize.height.toPx() +
+                    translationY = (1f - progress) * windowSize.height +
                         backProgress.value * maxOffset + dialogOffsetPx + imeBottomSafetyOffsetPx
                 }
             }

@@ -21,7 +21,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
@@ -62,9 +61,6 @@ import top.yukonga.miuix.kmp.icon.symbol.Theme
 import top.yukonga.miuix.kmp.icon.symbol.Update
 import top.yukonga.miuix.kmp.icon.symbol.WeatherForecastPlay
 import top.yukonga.miuix.kmp.icon.symbol.Widget
-import top.yukonga.miuix.kmp.material.EdgeStrokes
-import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
-import top.yukonga.miuix.kmp.material.drawEdgeStroke
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
@@ -198,12 +194,18 @@ fun SettingsPage(
                     )
                 }
             }
+        val hyperBlue = Color(0xFF3480FC)
+        val hyperGreen = Color(0xFF1CCC38)
+        val hyperPurple = Color(0xFF7464FC)
+        val hyperRed = Color(0xFFFC3430)
+        val hyperYellow = Color(0xFFFCB810)
+        val hyperGray = Color(0xFF8C9CAC)
         item {
             SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
                 SettingsHighlightItem("appearance_settings") {
                     Preference(
                         title = tr("appearance", "外观"),
-                        startAction = iconSlot(MiuixIcons.Symbol.Theme.toImageVector(), Color(0xFF4A78B8)),
+                        startAction = iconSlot(MiuixIcons.Symbol.Theme.toImageVector(), hyperPurple),
                     ) { open("appearance_settings") }
                 }
             }
@@ -213,24 +215,24 @@ fun SettingsPage(
                 BlurAnimatedVisibility(visible = !value.cloudDisabled, label = "cloud-settings-entry") {
                     Preference(
                         title = tr("cloud", "云端"),
-                        startAction = iconSlot(MiuixIcons.Symbol.CloudFill.toImageVector(), Color(0xFF5690C4)),
+                        startAction = iconSlot(MiuixIcons.Symbol.CloudFill.toImageVector(), hyperBlue),
                     ) { open("cloud_settings") }
                 }
                 Preference(
                     title = tr("local", "本地"),
-                    startAction = iconSlot(MiuixIcons.Symbol.MyDevice.toImageVector(), Color(0xFF4E9A6F)),
+                    startAction = iconSlot(MiuixIcons.Symbol.MyDevice.toImageVector(), hyperGreen),
                 ) { open("local_settings") }
                 Preference(
                     title = tr("category_search_title", "搜索"),
-                    startAction = iconSlot(MiuixIcons.Symbol.Search.toImageVector(), Color(0xFFC88B4B)),
+                    startAction = iconSlot(MiuixIcons.Symbol.Search.toImageVector(), hyperYellow),
                 ) { open("search_settings") }
                 Preference(
                     title = tr("home_sidebar", "首页侧边栏"),
-                    startAction = iconSlot(MiuixIcons.Symbol.Sidebar.toImageVector(), Color(0xFF6B6CA8)),
+                    startAction = iconSlot(MiuixIcons.Symbol.Sidebar.toImageVector(), hyperPurple),
                 ) { open("home_sidebar_settings") }
                 Preference(
                     title = tr("artist_and_album", "艺术家与专辑"),
-                    startAction = iconSlot(MiuixIcons.Symbol.SharedMembers.toImageVector(), Color(0xFFC26478)),
+                    startAction = iconSlot(MiuixIcons.Symbol.SharedMembers.toImageVector(), hyperRed),
                 ) { open("artist_album_settings") }
             }
         }
@@ -238,19 +240,19 @@ fun SettingsPage(
             SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
                 Preference(
                     title = tr("now_playing_page", "正在播放界面"),
-                    startAction = iconSlot(MiuixIcons.Symbol.WeatherForecastPlay.toImageVector(), Color(0xFF8C68A8)),
+                    startAction = iconSlot(MiuixIcons.Symbol.WeatherForecastPlay.toImageVector(), hyperPurple),
                 ) { open("now_playing_settings") }
                 Preference(
                     title = tr("lyrics", "歌词"),
-                    startAction = iconSlot(MiuixIcons.Symbol.PptNotes.toImageVector(), Color(0xFF4F96A8)),
+                    startAction = iconSlot(MiuixIcons.Symbol.PptNotes.toImageVector(), hyperBlue),
                 ) { open("lyrics_settings") }
                 Preference(
                     title = tr("audio_settings", "音频"),
-                    startAction = iconSlot(MiuixIcons.Symbol.Audio.toImageVector(), Color(0xFFC4625A)),
+                    startAction = iconSlot(MiuixIcons.Symbol.Audio.toImageVector(), hyperRed),
                 ) { open("audio_settings") }
                 Preference(
                     title = tr("audio_effects", "音效"),
-                    startAction = iconSlot(MiuixIcons.Symbol.SoundWave.toImageVector(), Color(0xFF489B96)),
+                    startAction = iconSlot(MiuixIcons.Symbol.SoundWave.toImageVector(), hyperGreen),
                 ) { open("audio_effects") }
             }
         }
@@ -258,16 +260,16 @@ fun SettingsPage(
             SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
                 Preference(
                     title = tr("desktop_widgets", "桌面小部件"),
-                    startAction = iconSlot(MiuixIcons.Symbol.Widget.toImageVector(), Color(0xFF5280BC)),
+                    startAction = iconSlot(MiuixIcons.Symbol.Widget.toImageVector(), hyperBlue),
                 ) { open("desktop_widget_settings") }
                 Preference(
                     title = tr("cutout_ring", "挖孔光环"),
-                    startAction = iconSlot(MiuixIcons.Symbol.Camera1.toImageVector(), Color(0xFF6E75B0)),
+                    startAction = iconSlot(MiuixIcons.Symbol.Camera1.toImageVector(), hyperYellow),
                 ) { open("cutout_ring") }
                 if (rearScreenSupported) {
                     Preference(
                         title = tr("rear_screen", "背屏"),
-                        startAction = iconSlot(MiuixIcons.Symbol.RearScreen.toImageVector(), Color(0xFF54997D)),
+                        startAction = iconSlot(MiuixIcons.Symbol.RearScreen.toImageVector(), hyperGreen),
                     ) { open("rear_screen") }
                 }
             }
@@ -276,19 +278,19 @@ fun SettingsPage(
             SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
                 Preference(
                     title = tr("performance_monitor", "性能监控"),
-                    startAction = iconSlot(MiuixIcons.Symbol.SearchDevice.toImageVector(), Color(0xFFC27B4E)),
+                    startAction = iconSlot(MiuixIcons.Symbol.SearchDevice.toImageVector(), hyperGreen),
                 ) { open("performance_monitor") }
                 Preference(
                     title = tr("software_update", "软件更新"),
-                    startAction = iconSlot(MiuixIcons.Symbol.Update.toImageVector(), Color(0xFF569A6E)),
+                    startAction = iconSlot(MiuixIcons.Symbol.Update.toImageVector(), hyperBlue),
                 ) { open("software_update") }
                 Preference(
                     title = tr("about", "关于"),
-                    startAction = iconSlot(MiuixIcons.Symbol.Info.toImageVector(), Color(0xFF7A828F)),
+                    startAction = iconSlot(MiuixIcons.Symbol.Info.toImageVector(), hyperGray),
                 ) { open("about") }
                 Preference(
                     title = tr("donate", "捐赠"),
-                    startAction = iconSlot(MiuixIcons.Symbol.Financial.toImageVector(), Color(0xFFC29248)),
+                    startAction = iconSlot(MiuixIcons.Symbol.Financial.toImageVector(), hyperYellow),
                 ) { open("donate") }
             }
         }
@@ -306,10 +308,6 @@ private fun SettingsEntryIcon(
     val dark = scheme.surface.luminance() < 0.5f
     val accent = if (dynamicColorEnabled) scheme.primary else tint
     val glyphOnFilled = if (dynamicColorEnabled && accent.luminance() > 0.62f) scheme.onPrimary else Color.White
-    val miuixHighlight = remember(dark) {
-        (if (dark) GlassEdgeStrokes.MiddleDark else EdgeStrokes.Default).copy(width = 0.55.dp)
-    }
-    val highlightAlpha = if (dark) 0.42f else 0.60f
 
     @Composable
     fun FilledBadge(shape: Shape) {
@@ -318,17 +316,13 @@ private fun SettingsEntryIcon(
                 .padding(end = 4.dp)
                 .size(29.dp)
                 .clip(shape)
-                .background(accent)
-                .drawWithContent {
-                    drawContent()
-                    drawEdgeStroke(shape, miuixHighlight, alpha = highlightAlpha)
-                },
+                .background(accent),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(17.5.dp),
+                modifier = Modifier.size(18.dp),
                 tint = glyphOnFilled,
             )
         }
@@ -351,27 +345,23 @@ private fun SettingsEntryIcon(
                 )
             }
         }
-        SettingsIconStyle.ROUNDED -> FilledBadge(RoundedCornerShape(8.5.dp))
+        SettingsIconStyle.ROUNDED -> FilledBadge(RoundedCornerShape(9.dp))
         SettingsIconStyle.CIRCLE -> FilledBadge(CircleShape)
         SettingsIconStyle.HOLLOW -> {
-            val badgeShape = RoundedCornerShape(8.5.dp)
+            val badgeShape = RoundedCornerShape(9.dp)
             Box(
                 modifier = Modifier
                     .padding(end = 4.dp)
                     .size(29.dp)
                     .clip(badgeShape)
                     .background(accent.copy(alpha = if (dark) 0.16f else 0.10f))
-                    .border(width = 0.9.dp, color = accent.copy(alpha = 0.55f), shape = badgeShape)
-                    .drawWithContent {
-                        drawContent()
-                        drawEdgeStroke(badgeShape, miuixHighlight, alpha = highlightAlpha * 0.75f)
-                    },
+                    .border(width = 1.dp, color = accent.copy(alpha = 0.55f), shape = badgeShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    modifier = Modifier.size(17.5.dp),
+                    modifier = Modifier.size(18.dp),
                     tint = accent,
                 )
             }

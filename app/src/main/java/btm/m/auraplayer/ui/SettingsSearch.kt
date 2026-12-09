@@ -665,6 +665,16 @@ internal fun buildSettingsSearchEntries(
         )
         add(
             SettingsSearchEntry(
+                id = "ui_scale",
+                category = SettingsSearchCategory.APPEARANCE,
+                title = tr("ui_scale", "界面整体缩放"),
+                path = listOf(appearance, tr("appearance_gestures_and_display", "手势与显示")),
+                keywords = listOf(appearance, "scale", "zoom", "display", "缩放", "界面尺寸"),
+                target = SettingsSearchTarget.Route("appearance_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
                 id = "lyrics_settings",
                 category = SettingsSearchCategory.PLAYBACK,
                 title = lyricsTitle,

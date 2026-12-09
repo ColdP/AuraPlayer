@@ -595,8 +595,8 @@ internal fun CatalogDetailPage(
     val accent = tokens.accent
     val onAccent = tokens.onAccent
     val heroCardFill = tokens.cardFill
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val margin = if (hasImmersiveHero) LocalAuraLayout.current.pageMargin else (configuration.screenWidthDp * .058f * 1.15f).dp
+    val layout = LocalAuraLayout.current
+    val margin = if (hasImmersiveHero) layout.pageMargin else (layout.width * .058f * 1.15f).dp
     val related = info?.albums ?: model.songs.filter { song -> tracks.any { it.artistId == song.artistId } }
         .groupBy { it.albumId }.values.map { album -> val first = album.first()
             CatalogAlbum(first.albumId, first.album, first.artwork, first.artistId, first.artist, count = album.size, tracks = album) }
@@ -974,7 +974,7 @@ internal fun CatalogDetailPage(
         }
         if (artist) {
             val (artistSingles, artistAlbums) = (cloud?.albums?.takeIf { it.isNotEmpty() } ?: related).partition(::isArtistSingleOrEp)
-            val albumWidth = (configuration.screenWidthDp.dp - margin * 2 - 24.dp) / 3
+            val albumWidth = (layout.width.dp - margin * 2 - 24.dp) / 3
             if (artistAlbums.isNotEmpty()) item("artist_albums") {
                 ArtistReleaseStrip(
                     title = tr("albums", "专辑"),
