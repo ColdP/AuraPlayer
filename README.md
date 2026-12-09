@@ -29,11 +29,11 @@
 
 ## 项目简介
 
-Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）及以上的音乐播放器，使用 MIUIX 界面组件、Backdrop 与 Mochi Compose 玻璃材质，以及 Media3 音频引擎。
+Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）及以上的音乐播放器，使用 MIUIX 界面组件、Backdrop、Mochi Compose 与 SoftGlass 玻璃材质，以及 Media3 音频引擎。
 
 源码版本见 [app/build.gradle.kts](app/build.gradle.kts) 中的 `versionName`。APK 下载和版本更新记录见 [GitHub Releases](https://github.com/ColdP/AuraPlayer/releases)。
 
-历史更新记录见 [1.0.1 发布说明](RELEASE_NOTES_1.0.1.md)和 [1.0.0 发布说明](RELEASE_NOTES_1.0.0.md)。
+历史更新记录见 [1.0.2 发布说明](RELEASE_NOTES_1.0.2.md)、[1.0.1 发布说明](RELEASE_NOTES_1.0.1.md)和 [1.0.0 发布说明](RELEASE_NOTES_1.0.0.md)。
 
 ## 功能
 
@@ -89,6 +89,7 @@ Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）
 
 - 支持 **Hyper / Material / One** 三套界面风格，基于 MIUIX 0.9.5-rc03、Material 3 Expressive 规范及 OneUI_Kit 构建；支持浅色、深色、跟随系统、Monet 动态取色（经典 2021 / 表现力 2025 规范、Monet 曲线、全局 Oklab 色彩模式、按播放页主题独立配色、One UI CIELAB 语义色、多种调色板及自定义颜色）、带动态功能卡片的 OOBE 首次启动引导与全局“停用高级材质”纯色回退开关。
 - 支持 HyperOS 底部导航栏、HyperOS 悬浮、柔光玻璃、HarmonyOS 悬浮、液态玻璃、Material 与 One UI 导航样式。柔光玻璃导航栏沿用 HyperOS 悬浮导航栏的布局与交互，外层胶囊使用 SoftGlass。在「设置 → 外观 → 主题与材质」可全局切换 Hyper Glass、Liquid Glass 和柔光玻璃。选择 Liquid Glass 后，可切换 26（Backdrop，默认）和 27（Mochi Compose）。使用 26 时，HyperOS 悬浮、HarmonyOS 悬浮和液态玻璃支持调节模糊、不透明度、折射、高光与色散。27 采用 Mochi 的光学配方，支持调节背景不透明度。
+- 可以按玻璃导航样式分别调节通透度。在高级参数模式下，Liquid Glass 27 导航栏也支持独立调整模糊度和背景不透明度。
 - 在「设置 → 外观 → 手势与显示」可选择界面整体缩放预设，或在 40%–200% 范围内自定义比例。缩放会应用到界面和播放页歌词。
 - 支持随当前歌曲封面动态调整主题色，可选择显示哪些底部导航标签。设置页可搜索并定位选项，也提供用于查看渲染、内存等数据的性能监控页面。
 - 内置简体中文、English、日本語三语界面及完整多语言法律文档（用户协议、免责声明、隐私政策），可参考 [languages/example.json](languages/example.json) 扩展翻译。
@@ -151,6 +152,7 @@ Aura-Player/
 |-- README.md                中文主版
 |-- README_en.md             英文版
 |-- README_ja.md             日文版
+|-- RELEASE_NOTES_1.0.2.md   1.0.2 正式版更新说明
 |-- RELEASE_NOTES_1.0.1.md   1.0.1 正式版更新说明
 |-- RELEASE_NOTES_1.0.0.md   1.0.0 正式版更新说明
 |-- CONTRIBUTING_zh.md       中文贡献指南

@@ -29,11 +29,11 @@
 
 ## 概要
 
-Aura Player（パッケージ名 `btm.m.auraplayer`）は、Android 13（API 33）以上向けの音楽プレイヤーです。MIUIX の UI コンポーネント、Backdrop と Mochi Compose のガラスマテリアル、Media3 オーディオエンジンを使用しています。
+Aura Player（パッケージ名 `btm.m.auraplayer`）は、Android 13（API 33）以上向けの音楽プレイヤーです。MIUIX の UI コンポーネント、Backdrop・Mochi Compose・SoftGlass のガラスマテリアル、Media3 オーディオエンジンを使用しています。
 
 ソースコードのバージョンは [app/build.gradle.kts](app/build.gradle.kts) の `versionName` で確認できます。APK と更新履歴は [GitHub Releases](https://github.com/ColdP/AuraPlayer/releases) にあります。
 
-過去の変更内容は [1.0.1 リリースノート](RELEASE_NOTES_1.0.1.md) と [1.0.0 リリースノート](RELEASE_NOTES_1.0.0.md)（簡体字中国語）を参照してください。
+過去の変更内容は [1.0.2 リリースノート](RELEASE_NOTES_1.0.2.md)、[1.0.1 リリースノート](RELEASE_NOTES_1.0.1.md)、[1.0.0 リリースノート](RELEASE_NOTES_1.0.0.md)（簡体字中国語）を参照してください。
 
 ## 機能
 
@@ -89,6 +89,7 @@ Aura Player（パッケージ名 `btm.m.auraplayer`）は、Android 13（API 33�
 
 - MIUIX 0.9.5-rc03、Material 3 Expressive、OneUI_Kit に基づく **Hyper / Material / One** の 3 つのインターフェーススタイルと、ライト・ダーク・システム連動テーマ、Monet 動的配色（2021 / 2025 仕様、Monet カーブテーマ、アプリ全体の Oklab カラーモード、再生テーマごとの独立カラー設定、One UI CIELAB セマンティック配色、各種パレット、カスタムカラー）、アニメーション付き OOBE オンボーディング、およびすべての高度マテリアルを単色へフォールバックする**高度なマテリアルを無効化**設定に対応しています。
 - HyperOS 下部ナビゲーションバー、HyperOS フローティング、ソフトガラス、HarmonyOS フローティング、Liquid Glass、Material、One UI を選択できます。ソフトガラスナビゲーションバーは HyperOS フローティングのレイアウトと操作を引き継ぎ、カプセルの背景に SoftGlass を使います。「設定 → 外観 → テーマとマテリアル」では、アプリ全体のマテリアルを Hyper Glass、Liquid Glass、ソフトガラスから選べます。Liquid Glass には 26（Backdrop、既定）と 27（Mochi Compose）があります。26 では HyperOS フローティング、HarmonyOS フローティング、Liquid Glass のぼかし、不透明度、屈折、ハイライト、色分散を調整できます。27 では Mochi の光学設定を使用し、背景の不透明度を調整できます。
+- ガラス系ナビゲーションはスタイルごとに透明感を調整できます。高度なパラメーターモードでは、Liquid Glass 27 のナビゲーションバーでもぼかしと背景の不透明度を個別に調整できます。
 - 「設定 → 外観 → ジェスチャーと表示」では、画面全体の拡大率をプリセットから選ぶか、40%～200% の範囲で細かく設定できます。拡大率はインターフェースと再生画面の歌詞に適用されます。
 - 再生中のカバー画像に合わせてテーマ色を変えたり、下部ナビゲーションのタブを表示・非表示にしたりできます。設定検索で目的の項目に移動でき、パフォーマンスモニターでは描画やメモリの情報を確認できます。
 - 簡体字中国語、English、日本語の UI と三言語の法的文書（利用規約、免責事項、プライバシーポリシー）を内蔵し、[languages/example.json](languages/example.json) を用いて翻訳を拡張できます。
@@ -151,6 +152,7 @@ Aura-Player/
 |-- README.md                中国語メイン README
 |-- README_en.md             英語 README
 |-- README_ja.md             日本語 README
+|-- RELEASE_NOTES_1.0.2.md   1.0.2 正式版リリースノート
 |-- RELEASE_NOTES_1.0.1.md   1.0.1 正式版リリースノート
 |-- RELEASE_NOTES_1.0.0.md   1.0.0 正式版リリースノート
 |-- CONTRIBUTING_zh.md       中国語コントリビュートガイド

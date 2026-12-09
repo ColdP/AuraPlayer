@@ -29,11 +29,11 @@
 
 ## Overview
 
-Aura Player (`btm.m.auraplayer`) is a music player for Android 13 (API 33) and above. It uses MIUIX components, glass materials from Backdrop and Mochi Compose, and the Media3 audio engine.
+Aura Player (`btm.m.auraplayer`) is a music player for Android 13 (API 33) and above. It uses MIUIX components, glass materials from Backdrop, Mochi Compose, and SoftGlass, and the Media3 audio engine.
 
 See `versionName` in [app/build.gradle.kts](app/build.gradle.kts) for the source version. APK downloads and release notes are available on [GitHub Releases](https://github.com/ColdP/AuraPlayer/releases).
 
-Earlier changes are documented in the [1.0.1 release notes](RELEASE_NOTES_1.0.1.md) and [1.0.0 release notes](RELEASE_NOTES_1.0.0.md) (Simplified Chinese).
+Earlier changes are documented in the [1.0.2 release notes](RELEASE_NOTES_1.0.2.md), [1.0.1 release notes](RELEASE_NOTES_1.0.1.md), and [1.0.0 release notes](RELEASE_NOTES_1.0.0.md) (Simplified Chinese).
 
 ## Features
 
@@ -89,6 +89,7 @@ Earlier changes are documented in the [1.0.1 release notes](RELEASE_NOTES_1.0.1.
 
 - Three interface styles (**Hyper**, **Material**, and **One**) built across MIUIX 0.9.5-rc03, Material 3 Expressive, and OneUI_Kit; light, dark, and system themes, Monet color generation (Classic 2021 / Expressive 2025 specs, Monet curve theming, app-wide Oklab color mode, per-theme player color themes, One UI CIELAB semantic tones, multiple palettes, and custom colors), animated OOBE onboarding cards, and a global **Disable advanced materials** solid-color fallback switch.
 - Bottom navigation styles include the HyperOS bottom bar, floating HyperOS, Soft Glass, floating HarmonyOS, Liquid Glass, Material, and One UI. The Soft Glass navigation bar uses the floating HyperOS layout and interactions with a SoftGlass capsule background. Choose Hyper Glass, Liquid Glass, or Soft Glass as the global material in **Settings → Appearance → Theme & material**. Liquid Glass offers versions 26 (Backdrop, default) and 27 (Mochi Compose). With version 26, floating HyperOS, floating HarmonyOS, and Liquid Glass offer adjustable blur, opacity, refraction, highlight, and dispersion. Version 27 uses Mochi's optical presets and supports adjusting background opacity.
+- Adjust translucency separately for each glass navigation style. Advanced parameter mode lets you adjust blur and background opacity independently on Liquid Glass 27 navigation bars as well.
 - In **Settings → Appearance → Gestures & display**, choose an interface scale preset or set a custom scale from 40% to 200%. Scaling applies to the interface and Now Playing lyrics.
 - Theme colors can follow the current cover art, and bottom navigation tabs can be shown or hidden. Search Settings to jump to a preference, or open the Performance Monitor for rendering and memory metrics.
 - Built-in Simplified Chinese, English, and Japanese interfaces and localized legal documents (User Agreement, Disclaimer, Privacy Policy), extensible via [languages/example.json](languages/example.json).
@@ -151,6 +152,7 @@ Aura-Player/
 |-- README.md                Primary Chinese README
 |-- README_en.md             English README
 |-- README_ja.md             Japanese README
+|-- RELEASE_NOTES_1.0.2.md   1.0.2 stable release notes
 |-- RELEASE_NOTES_1.0.1.md   1.0.1 stable release notes
 |-- RELEASE_NOTES_1.0.0.md   1.0.0 stable release notes
 |-- CONTRIBUTING_zh.md       Chinese contributing guide
