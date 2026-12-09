@@ -593,10 +593,11 @@ internal fun SearchRoundButton(
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) 1f else 0f, tween(120), label = "searchActionHighlight")
-    val highlightAlpha = material.light(when (navigationStyle) {
-        "liquid_glass" -> Highlight.Default.alpha
-        "harmony_os_floating" -> (if (dark) .78f else .96f) * (.72f + .28f * press)
-        "hyper_os_floating" -> if (dark) .78f else .96f
+    val style = NavigationStyle.fromPreference(navigationStyle)
+    val highlightAlpha = material.light(when (style.layoutStyle) {
+        NavigationStyle.LIQUID_GLASS -> Highlight.Default.alpha
+        NavigationStyle.HARMONY_OS_FLOATING -> (if (dark) .78f else .96f) * (.72f + .28f * press)
+        NavigationStyle.HYPER_OS_FLOATING -> if (dark) .78f else .96f
         else -> .70f
     })
     val scope = rememberCoroutineScope()
@@ -608,9 +609,9 @@ internal fun SearchRoundButton(
     val highlight = remember(scope) { InteractiveHighlight(scope) { size, offset ->
         Offset(offset.x.coerceIn(0f, size.width), offset.y.coerceIn(0f, size.height))
     } }
-    val liquid = navigationStyle == "liquid_glass"
-    val harmony = navigationStyle == "harmony_os_floating"
-    val floating = harmony || navigationStyle == "hyper_os_floating"
+    val liquid = style == NavigationStyle.LIQUID_GLASS
+    val harmony = style == NavigationStyle.HARMONY_OS_FLOATING
+    val floating = harmony || style.layoutStyle == NavigationStyle.HYPER_OS_FLOATING
     val useEffects = LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()
     // Match CustomNavigation's container, including the material preference multipliers.
     // Search fields/cards deliberately keep their own searchGlass recipe.
@@ -626,13 +627,25 @@ internal fun SearchRoundButton(
         scaleY = drag.scaleY
         translationX = drag.value * 5.dp.toPx()
     }
-    val surface = if (useSearchMaterial) {
+    @Composable
+    fun buttonSurface(glassBackdrop: Backdrop): Modifier = if (useSearchMaterial) {
         Modifier.graphicsLayer(surfaceTransform).searchGlass(
             backdrop, CircleShape, MiuixTheme.colorScheme.surfaceContainer, navigationStyle, material, dark,
             LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR,
         )
+    } else if (style == NavigationStyle.SOFT_GLASS) {
+        Modifier.softGlassSurface(
+            backdrop = backdrop,
+            shape = CircleShape,
+            fill = if (primary) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainer,
+            layerBlock = surfaceTransform,
+            dark = dark,
+            navigationMaterial = material,
+        )
     } else if (useEffects) Modifier.drawLiquidGlassBackdrop(
-        backdrop = backdrop, shape = { CircleShape },
+        backdrop = glassBackdrop, shape = { CircleShape },
+        followAppGlassMaterial = false,
+        useMochi = style.followsLiquidGlassVersion,
         effects = {
             vibrancy()
             val baseBlur = if (liquid) 3f * 8f / 18f else 18f * if (harmony) .29f else .24f
@@ -658,13 +671,16 @@ internal fun SearchRoundButton(
     // and the animated blur. Keep the measured anchor and interactive circle unchanged.
     val shadowSpace = 64.dp
     Box(modifier.requiredSize(size)) {
+        val glassBackdrop = if (!useSearchMaterial && liquid && usesMochiGlass(followAppGlassMaterial = false)) {
+            NavigationBlurredBackdrop(backdrop, material.blur, size, size, Modifier.matchParentSize())
+        } else backdrop
         Box(
             Modifier.matchParentSize().wrapContentSize(Alignment.Center, unbounded = true)
                 .requiredSize(size + shadowSpace * 2)
                 .graphicsLayer { alpha = motionAlpha }
                 .contentBlur(motionBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                 .padding(shadowSpace)
-                .then(outerShadow).then(surface)
+                .then(outerShadow).then(buttonSurface(glassBackdrop))
                 .clip(CircleShape).then(drag.modifier).then(highlight.gestureModifier).then(highlight.modifier)
                 .clickable(enabled = enabled, interactionSource = interactions, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center,
@@ -694,6 +710,7 @@ private fun Modifier.searchGlass(
     colorStyle: Boolean,
 ): Modifier {
     if (usesHyperGlass()) return hyperGlassSurface(backdrop, shape)
+    if (usesSoftGlass()) return softGlassSurface(backdrop, shape, fill = surfaceColor, dark = dark)
     if (navigationStyle == "material") {
         val tone = if (dark) Color(0xFF282430) else Color(0xFFECE6F0)
         return shadow(6.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = if (dark) .4f else .15f), spotColor = Color.Black.copy(alpha = if (dark) .4f else .15f))
@@ -732,7 +749,8 @@ private fun SearchGlassCard(
     colorStyle: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!usesHyperGlass() && (navigationStyle == "one" || LocalAppUiStyle.current == AppUiStyle.ONE)) {
+    val useUiStyle = !usesHyperGlass() && !usesSoftGlass()
+    if (useUiStyle && (navigationStyle == "one" || LocalAppUiStyle.current == AppUiStyle.ONE)) {
         val palette = rememberActiveOneUiPalette()
         val oneShape = RoundedCornerShape(OneUiCardRadius)
         Card(
@@ -745,7 +763,7 @@ private fun SearchGlassCard(
         )
         return
     }
-    if (!usesHyperGlass() && (navigationStyle == "material" || LocalAppUiStyle.current == AppUiStyle.MATERIAL)) {
+    if (useUiStyle && (navigationStyle == "material" || LocalAppUiStyle.current == AppUiStyle.MATERIAL)) {
         val scheme = rememberActiveExpressiveScheme()
         val m3Shape = RoundedCornerShape(24.dp)
         Card(

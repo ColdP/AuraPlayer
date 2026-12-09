@@ -265,6 +265,8 @@ fun WindowDialog(
                         stroke = GlassDialogDefaults.stroke(),
                         fill = GlassDialogDefaults.containerColor(),
                     )
+                } else if (usesSoftGlass()) {
+                    Modifier.softGlassSurface(activeBackdrop, dialogShape, fill = backgroundColor, thick = true)
                 } else if (materialUi && expressiveScheme != null) {
                     Modifier
                         .shadow(16.dp, dialogShape, clip = false)

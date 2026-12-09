@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.ui.auraTabImageVector
+import btm.m.auraplayer.ui.rememberModuleNavigationMaterial
 import btm.m.auraplayer.ui.tr
 import btm.m.auraplayer.ui.translucentHyperGlass
 import top.yukonga.miuix.kmp.basic.Icon
@@ -26,6 +27,7 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.material.EdgeStroke
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -33,6 +35,16 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 private val emptyIcon = ImageVector.Builder("Empty", 24.dp, 24.dp, 24f, 24f).build()
+
+internal fun EdgeStroke.withNavigationHighlight(material: NavigationMaterial): EdgeStroke? {
+    if (material.highlight == 0) return null
+    val scale = material.highlight / 100f
+    return copy(
+        color = color.copy(alpha = material.light(color.alpha)),
+        primary = primary.copy(intensity = primary.intensity * scale),
+        secondary = secondary.copy(intensity = secondary.intensity * scale),
+    )
+}
 
 @Composable
 internal fun HyperOsGlassNavigation(
@@ -47,6 +59,7 @@ internal fun HyperOsGlassNavigation(
     onSelect: (Int) -> Unit,
 ) {
     val view = LocalView.current
+    val recipe = rememberModuleNavigationMaterial(NavigationStyle.HYPER_OS.preferenceValue)
     val items = remember(tabIds, labels, labelMode) {
         tabIds.mapIndexed { index, id ->
             GlassNavigationItem(
@@ -67,7 +80,8 @@ internal fun HyperOsGlassNavigation(
         modifier = modifier,
         defaultWindowInsetsPadding = false,
         height = height,
-        material = GlassNavigationBarDefaults.material().translucentHyperGlass(),
+        material = GlassNavigationBarDefaults.material().translucentHyperGlass(recipe),
+        stroke = GlassNavigationBarDefaults.stroke().withNavigationHighlight(recipe),
         selectedColor = accent,
         shadow = GlassShadows.Float.takeIf { backdrop != null },
     )
@@ -85,6 +99,7 @@ internal fun HyperOsGlassSearchButton(
     onClick: () -> Unit,
 ) {
     val view = LocalView.current
+    val recipe = rememberModuleNavigationMaterial(NavigationStyle.HYPER_OS.preferenceValue)
     val color = MiuixTheme.colorScheme.onBackground
     val iconSize = GlassNavigationBarDefaults.IconSize
     val iconBlur = (sin(PI.toFloat() * closeProgress).coerceAtLeast(0f) * 5f).dp
@@ -101,10 +116,10 @@ internal fun HyperOsGlassSearchButton(
             .then(if (enabled) Modifier else Modifier.clearAndSetSemantics {}),
         inheritTopBarMaterial = false,
         backdrop = backdrop,
-        material = GlassNavigationBarDefaults.material().translucentHyperGlass(),
+        material = GlassNavigationBarDefaults.material().translucentHyperGlass(recipe),
         size = size,
         fill = MiuixTheme.colorScheme.surfaceContainer,
-        stroke = GlassNavigationBarDefaults.stroke().takeIf { backdrop != null },
+        stroke = GlassNavigationBarDefaults.stroke().takeIf { backdrop != null }?.withNavigationHighlight(recipe),
         shadow = GlassShadows.Float.takeIf { backdrop != null },
     ) {
         val closing = closeProgress >= .5f

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.data.AppGlassMaterial
+import btm.m.auraplayer.ui.navigation.NavigationMaterial
 import btm.m.auraplayer.data.LiquidGlassVersion
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.BackdropEffectScope
@@ -55,8 +56,19 @@ internal fun usesHyperGlass(): Boolean = LocalAppGlassMaterial.current == AppGla
 
 @Composable
 @ReadOnlyComposable
-internal fun usesMochiGlass(): Boolean =
-    !usesHyperGlass() && LocalLiquidGlassVersion.current == LiquidGlassVersion.V27 &&
+internal fun usesSoftGlass(): Boolean = LocalAppGlassMaterial.current == AppGlassMaterial.SOFT_GLASS
+
+internal fun AppGlassMaterial.label(): String = when (this) {
+    AppGlassMaterial.GLASS -> tr("app_glass_material_glass", "Liquid Glass")
+    AppGlassMaterial.HYPER_GLASS -> tr("app_glass_material_hyper", "Hyper Glass")
+    AppGlassMaterial.SOFT_GLASS -> tr("app_glass_material_soft", "柔光玻璃")
+}
+
+@Composable
+@ReadOnlyComposable
+internal fun usesMochiGlass(followAppGlassMaterial: Boolean = true): Boolean =
+    (!followAppGlassMaterial || LocalAppGlassMaterial.current == AppGlassMaterial.GLASS) &&
+        LocalLiquidGlassVersion.current == LiquidGlassVersion.V27 &&
         LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()
 
 /** Reuse the content recording and its coordinates, with MIUIX owning the material render. */
@@ -76,6 +88,11 @@ private class MiuixBackdropSource(private val source: Backdrop) : MiuixBackdrop 
     }
 }
 
+/** Reuses Aura's Kyant backdrop with the MIUIX texture-blur renderer. */
+@Composable
+internal fun rememberMiuixBackdropSource(backdrop: Backdrop): MiuixBackdrop =
+    remember(backdrop) { MiuixBackdropSource(backdrop) }
+
 @Composable
 internal fun Modifier.hyperGlassProgressiveBlur(
     backdrop: Backdrop,
@@ -94,14 +111,16 @@ internal fun Modifier.hyperGlassProgressiveBlur(
 }
 
 @Composable
-internal fun GlassMaterial.translucentHyperGlass(): GlassMaterial = remember(this) {
-    copy(
-        blurRadius = blurRadius * .5f,
-        first = first.copy(color = first.color.copy(alpha = first.color.alpha * .5f)),
-        second = second?.let { it.copy(color = it.color.copy(alpha = it.color.alpha * .5f)) },
-        third = third?.let { it.copy(color = it.color.copy(alpha = it.color.alpha * .5f)) },
-    )
-}
+internal fun GlassMaterial.translucentHyperGlass(navigationMaterial: NavigationMaterial? = null): GlassMaterial =
+    remember(this, navigationMaterial?.blur, navigationMaterial?.opacity) {
+        fun Color.translucent() = copy(alpha = navigationMaterial?.alpha(alpha * .5f) ?: alpha * .5f)
+        copy(
+            blurRadius = blurRadius * (.5f * (navigationMaterial?.blur ?: 100) / 100f),
+            first = first.copy(color = first.color.translucent()),
+            second = second?.let { it.copy(color = it.color.translucent()) },
+            third = third?.let { it.copy(color = it.color.translucent()) },
+        )
+    }
 
 @Composable
 internal fun Modifier.hyperGlassSurface(
@@ -128,6 +147,7 @@ internal fun Modifier.miuixHyperGlassSurface(
     shadow: GlassShadow? = GlassShadows.Regular,
     fill: Color = GlassFloatingToolbarDefaults.fill(),
     alpha: Float = 1f,
+    navigationMaterial: NavigationMaterial? = null,
 ): Modifier {
     val glassShape = remember(shape) {
         when (shape) {
@@ -143,7 +163,7 @@ internal fun Modifier.miuixHyperGlassSurface(
     return glassPanel(
         backdrop = backdrop,
         shape = glassShape,
-        material = material.translucentHyperGlass(),
+        material = material.translucentHyperGlass(navigationMaterial),
         stroke = stroke,
         shadow = shadow,
         alpha = alpha,
@@ -189,6 +209,9 @@ internal fun Modifier.drawAppGlassPlainBackdrop(
     effects: BackdropEffectScope.() -> Unit,
     onDrawSurface: DrawScope.() -> Unit,
 ): Modifier {
+    if (usesSoftGlass()) {
+        return softGlassSurface(backdrop, shape(), highlight = false, shadow = null, onDrawSurface = onDrawSurface)
+    }
     if (!usesHyperGlass()) {
         if (usesMochiGlass()) return mochiGlassBackdrop(backdrop, shape(), onDrawSurface = onDrawSurface)
         return drawPlainBackdrop(backdrop = backdrop, shape = shape, effects = effects, onDrawSurface = onDrawSurface)

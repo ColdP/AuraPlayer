@@ -156,7 +156,7 @@ internal fun IosUsbVolumeHud(
         label = "usbVolumeFill",
     )
 
-    val style = NavigationStyle.fromPreference(navigationStylePreference)
+    val style = NavigationStyle.fromPreference(navigationStylePreference).layoutStyle
     val material = rememberModuleNavigationMaterial(navigationStylePreference)
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
     val isDarkTheme = MiuixTheme.colorScheme.surface.luminance() < 0.5f
@@ -168,7 +168,7 @@ internal fun IosUsbVolumeHud(
 
     val surfaceColor = when (style) {
         NavigationStyle.LIQUID_GLASS -> if (isDarkTheme) Color(0xFF121212).copy(alpha = 0.40f) else Color(0xFFFAFAFA).copy(alpha = 0.40f)
-        NavigationStyle.HYPER_OS_FLOATING -> if (isDarkTheme) Color.Black.copy(alpha = 0.30f) else Color(0xFFF5F5F5).copy(alpha = 0.42f)
+        NavigationStyle.HYPER_OS_FLOATING, NavigationStyle.SOFT_GLASS -> if (isDarkTheme) Color.Black.copy(alpha = 0.30f) else Color(0xFFF5F5F5).copy(alpha = 0.42f)
         NavigationStyle.HARMONY_OS_FLOATING -> if (isDarkTheme) Color.Black.copy(alpha = 0.36f) else Color(0xFFF5F5F5).copy(alpha = 0.48f)
         NavigationStyle.HYPER_OS -> if (isDarkTheme) Color(0xFF242424).copy(alpha = 0.88f) else Color(0xFFF5F5F5).copy(alpha = 0.82f)
         NavigationStyle.MATERIAL -> if (isDarkTheme) Color(0xFF282430) else Color(0xFFECE6F0)

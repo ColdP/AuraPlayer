@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.audio.AudioDecoderMode
 import btm.m.auraplayer.audio.SoundStyle
-import btm.m.auraplayer.data.AppGlassMaterial
 import btm.m.auraplayer.data.DiskCacheSnapshot
 import btm.m.auraplayer.data.PerformanceMonitorCollector
 import btm.m.auraplayer.data.PerformanceSnapshot
@@ -337,10 +336,7 @@ fun PerformanceMonitorPage(
         AppUiStyle.MATERIAL -> tr("style_material", "Material")
         AppUiStyle.ONE -> tr("style_one", "One")
     }
-    val glassMaterialLabel = when (settings.appGlassMaterial) {
-        AppGlassMaterial.GLASS -> tr("app_glass_material_glass", "Liquid Glass")
-        AppGlassMaterial.HYPER_GLASS -> tr("app_glass_material_hyper", "Hyper Glass")
-    }
+    val glassMaterialLabel = settings.appGlassMaterial.label()
     val uiSummaryText = buildString {
         append("$uiStyleLabel · $glassMaterialLabel · ")
         append(

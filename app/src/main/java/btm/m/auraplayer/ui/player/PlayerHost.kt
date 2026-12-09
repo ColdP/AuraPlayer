@@ -63,6 +63,7 @@ import btm.m.auraplayer.playback.CoverAnimation
 import btm.m.auraplayer.playback.CoverTheme
 import btm.m.auraplayer.ui.*
 import btm.m.auraplayer.ui.GlassIconDropdownMenu
+import btm.m.auraplayer.ui.navigation.NavigationStyle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
@@ -429,13 +430,22 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
             label = "playerRestingCorner")
         val radius = if (settledFullScreen) restingCorner else playerMorphCornerRadius(e, miniHeight / 2, screenCorner)
         val shape = if (radius <= 0.dp) RectangleShape else RoundedCornerShape(radius)
-        Box(Modifier.offset(metrics.outerInset * (1f - e), miniY * (1f - e))
-            .size(lerp(miniWidth, screenWidth, e), lerp(miniHeight, screenHeight, e))
+        val surfacePosition = Modifier.offset(metrics.outerInset * (1f - e), miniY * (1f - e))
+        val surfaceWidth = lerp(miniWidth, screenWidth, e)
+        val surfaceHeight = lerp(miniHeight, screenHeight, e)
+        val glassBackdrop = if (e < .24f && style == NavigationStyle.LIQUID_GLASS.preferenceValue &&
+            usesMochiGlass(followAppGlassMaterial = false)
+        ) {
+            NavigationBlurredBackdrop(
+                backdrop, rememberModuleNavigationMaterial(style).blur, surfaceWidth, surfaceHeight, surfacePosition,
+            )
+        } else backdrop
+        Box(surfacePosition.size(surfaceWidth, surfaceHeight)
             .then(when {
                 shareActive && e > .995f -> Modifier
                 settledFullScreen -> Modifier.background(playerBaseColor, shape)
                 else -> Modifier.miniPlayerMaterial(
-                    backdrop, style, shape, e, playerBaseColor, navigationBackdrop = navigationBackdrop,
+                    glassBackdrop, style, shape, e, playerBaseColor, navigationBackdrop = navigationBackdrop,
                 )
             })
             .clip(shape)

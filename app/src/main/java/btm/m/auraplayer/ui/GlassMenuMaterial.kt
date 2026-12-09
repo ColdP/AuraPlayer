@@ -29,6 +29,7 @@ internal fun Modifier.glassMenuSurface(backdrop: Backdrop?, shape: Shape): Modif
             shadow = visuals.shadow, fill = visuals.containerColor,
         )
     }
+    if (usesSoftGlass()) return softGlassSurface(backdrop, shape, thick = true)
     val uiStyle = LocalAppUiStyle.current
     if (uiStyle == AppUiStyle.MATERIAL) {
         val scheme = rememberActiveExpressiveScheme()

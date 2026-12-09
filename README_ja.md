@@ -88,7 +88,7 @@ Aura Player（パッケージ名 `btm.m.auraplayer`）は、Android 13（API 33�
 ### 外観カスタマイズと多言語
 
 - MIUIX 0.9.5-rc03、Material 3 Expressive、OneUI_Kit に基づく **Hyper / Material / One** の 3 つのインターフェーススタイルと、ライト・ダーク・システム連動テーマ、Monet 動的配色（2021 / 2025 仕様、Monet カーブテーマ、アプリ全体の Oklab カラーモード、再生テーマごとの独立カラー設定、One UI CIELAB セマンティック配色、各種パレット、カスタムカラー）、アニメーション付き OOBE オンボーディング、およびすべての高度マテリアルを単色へフォールバックする**高度なマテリアルを無効化**設定に対応しています。
-- HyperOS 下部ナビゲーションバー、HyperOS フローティング、HarmonyOS フローティング、Liquid Glass、Material、One UI を選択できます。「設定 → 外観 → テーマとマテリアル」では、アプリ全体のマテリアルを Hyper Glass と Liquid Glass から選べます。Liquid Glass には 26（Backdrop、既定）と 27（Mochi Compose）があります。26 では HyperOS フローティング、HarmonyOS フローティング、Liquid Glass のぼかし、不透明度、屈折、ハイライト、色分散を調整できます。27 では Mochi の光学設定を使用し、背景の不透明度を調整できます。
+- HyperOS 下部ナビゲーションバー、HyperOS フローティング、ソフトガラス、HarmonyOS フローティング、Liquid Glass、Material、One UI を選択できます。ソフトガラスナビゲーションバーは HyperOS フローティングのレイアウトと操作を引き継ぎ、カプセルの背景に SoftGlass を使います。「設定 → 外観 → テーマとマテリアル」では、アプリ全体のマテリアルを Hyper Glass、Liquid Glass、ソフトガラスから選べます。Liquid Glass には 26（Backdrop、既定）と 27（Mochi Compose）があります。26 では HyperOS フローティング、HarmonyOS フローティング、Liquid Glass のぼかし、不透明度、屈折、ハイライト、色分散を調整できます。27 では Mochi の光学設定を使用し、背景の不透明度を調整できます。
 - 「設定 → 外観 → ジェスチャーと表示」では、画面全体の拡大率をプリセットから選ぶか、40%～200% の範囲で細かく設定できます。拡大率はインターフェースと再生画面の歌詞に適用されます。
 - 再生中のカバー画像に合わせてテーマ色を変えたり、下部ナビゲーションのタブを表示・非表示にしたりできます。設定検索で目的の項目に移動でき、パフォーマンスモニターでは描画やメモリの情報を確認できます。
 - 簡体字中国語、English、日本語の UI と三言語の法的文書（利用規約、免責事項、プライバシーポリシー）を内蔵し、[languages/example.json](languages/example.json) を用いて翻訳を拡張できます。
@@ -169,6 +169,7 @@ Issue や Pull Request を歓迎します。参加前に [日本語コントリ�
 Aura Player は GNU AGPL-3.0-or-later で配布されています。移植したコンポーネントと外部ライブラリには、それぞれのライセンスが適用されます。アプリ内の表示は「設定 → このアプリについて → オープンソース声明」にあります。[プロジェクトのライセンス](LICENSE) · [リポジトリの NOTICE](NOTICE.md) · [アプリ内の声明](app/src/main/assets/NOTICE)
 
 - Liquid Glass 27 は Mochi Compose 0.3.0（Apache-2.0）を使用しています。[Mochi Compose](https://github.com/feice11/mochi-compose/tree/v0.3.0)
+- ソフトガラスは SoftGlass 0.1.7（Apache-2.0）を使用しています。[SoftGlass](https://github.com/HaoZai000/SoftGlass/tree/0.1.7)
 - スーパーアイランド歌詞の連携には Lyricon Provider 0.1.85（Apache-2.0）を使用しています。[Lyricon API](https://github.com/tomakino/lyricon-api)
 - 音声のソフトウェアデコードには、Jellyfin が配布する Media3 FFmpeg デコーダー 1.9.0+1（GPL-3.0）を使用しています。[Jellyfin AndroidX Media](https://github.com/jellyfin/jellyfin-androidx-media/releases/tag/v1.9.0%2B1)
 - UI スタイル、ガラスコンポーネント、ナビゲーションアニメーション、アプリ情報／寄付画面レイアウト：[HyperChanger](https://github.com/ColdP/HyperChanger)（AGPL-3.0-or-later）；空間カバーの端末内推論・モデル一覧・多層視差パイプラインは [HyperChanger Depth Wallpaper](https://github.com/ColdP/HyperChanger-Depth-Wallpaper)（AGPL-3.0-or-later）を移植し、[HyperExtreme](https://github.com/22Frederic/HyperExtreme)（AGPL-3.0）の二層視差表現を参照しています。

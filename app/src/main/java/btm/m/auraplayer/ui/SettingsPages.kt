@@ -392,7 +392,7 @@ internal fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
             InlineSettingKey.APP_GLASS_MATERIAL -> {
                 GlassDropdownPreference(
                     tr("app_glass_material", "材质"),
-                    listOf(tr("app_glass_material_glass", "Liquid Glass"), tr("app_glass_material_hyper", "Hyper Glass")),
+                    AppGlassMaterial.entries.map { it.label() },
                     value.appGlassMaterial.ordinal,
                     backdrop = LocalToolbarBackdrop.current,
                 ) { index -> model.updateSettings { it.copy(appGlassMaterial = AppGlassMaterial.entries[index]) } }
@@ -422,6 +422,7 @@ internal fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
             InlineSettingKey.NAVIGATION_STYLE -> {
                 val navOptions = listOf(
                     NavigationStyle.HYPER_OS_FLOATING to tr("nav_hyper", "HyperOS 悬浮导航栏"),
+                    NavigationStyle.SOFT_GLASS to tr("nav_soft_glass", "柔光玻璃导航栏"),
                     NavigationStyle.HYPER_OS to tr("nav_hyper_glass", "HyperOS 底部导航栏"),
                     NavigationStyle.HARMONY_OS_FLOATING to tr("nav_harmony", "HarmonyOS 悬浮导航栏"),
                     NavigationStyle.LIQUID_GLASS to tr("nav_liquid", "液态玻璃导航栏"),

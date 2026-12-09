@@ -88,7 +88,7 @@ Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）
 ### 外观定制与多语言
 
 - 支持 **Hyper / Material / One** 三套界面风格，基于 MIUIX 0.9.5-rc03、Material 3 Expressive 规范及 OneUI_Kit 构建；支持浅色、深色、跟随系统、Monet 动态取色（经典 2021 / 表现力 2025 规范、Monet 曲线、全局 Oklab 色彩模式、按播放页主题独立配色、One UI CIELAB 语义色、多种调色板及自定义颜色）、带动态功能卡片的 OOBE 首次启动引导与全局“停用高级材质”纯色回退开关。
-- 支持 HyperOS 底部导航栏、HyperOS 悬浮、HarmonyOS 悬浮、液态玻璃、Material 与 One UI 导航样式。在「设置 → 外观 → 主题与材质」可全局切换 Hyper Glass 和 Liquid Glass。选择 Liquid Glass 后，可切换 26（Backdrop，默认）和 27（Mochi Compose）。使用 26 时，HyperOS 悬浮、HarmonyOS 悬浮和液态玻璃支持调节模糊、不透明度、折射、高光与色散。27 采用 Mochi 的光学配方，支持调节背景不透明度。
+- 支持 HyperOS 底部导航栏、HyperOS 悬浮、柔光玻璃、HarmonyOS 悬浮、液态玻璃、Material 与 One UI 导航样式。柔光玻璃导航栏沿用 HyperOS 悬浮导航栏的布局与交互，外层胶囊使用 SoftGlass。在「设置 → 外观 → 主题与材质」可全局切换 Hyper Glass、Liquid Glass 和柔光玻璃。选择 Liquid Glass 后，可切换 26（Backdrop，默认）和 27（Mochi Compose）。使用 26 时，HyperOS 悬浮、HarmonyOS 悬浮和液态玻璃支持调节模糊、不透明度、折射、高光与色散。27 采用 Mochi 的光学配方，支持调节背景不透明度。
 - 在「设置 → 外观 → 手势与显示」可选择界面整体缩放预设，或在 40%–200% 范围内自定义比例。缩放会应用到界面和播放页歌词。
 - 支持随当前歌曲封面动态调整主题色，可选择显示哪些底部导航标签。设置页可搜索并定位选项，也提供用于查看渲染、内存等数据的性能监控页面。
 - 内置简体中文、English、日本語三语界面及完整多语言法律文档（用户协议、免责声明、隐私政策），可参考 [languages/example.json](languages/example.json) 扩展翻译。
@@ -169,6 +169,7 @@ Aura-Player/
 本项目按 GNU AGPL-3.0-or-later 分发，移植模块与第三方依赖保留各自的许可。应用内可在「设置 → 关于 → 开源代码声明」查看第三方归属。[项目许可证](LICENSE) · [仓库 NOTICE](NOTICE.md) · [应用内声明](app/src/main/assets/NOTICE)
 
 - Liquid Glass 27 使用 Mochi Compose 0.3.0（Apache-2.0）。[Mochi Compose](https://github.com/feice11/mochi-compose/tree/v0.3.0)
+- 柔光玻璃使用 SoftGlass 0.1.7（Apache-2.0）。[SoftGlass](https://github.com/HaoZai000/SoftGlass/tree/0.1.7)
 - 超级岛歌词集成使用 Lyricon Provider 0.1.85（Apache-2.0）。[Lyricon API](https://github.com/tomakino/lyricon-api)
 - 软件音频解码使用 Jellyfin 打包的 Media3 FFmpeg 解码扩展 1.9.0+1（GPL-3.0）。[Jellyfin AndroidX Media](https://github.com/jellyfin/jellyfin-androidx-media/releases/tag/v1.9.0%2B1)
 - 界面风格、玻璃组件、导航动画及关于/捐赠页面布局来源：[HyperChanger](https://github.com/ColdP/HyperChanger)（AGPL-3.0-or-later）；空间封面端侧推理、模型清单与多层视差管线适配自 [HyperChanger Depth Wallpaper](https://github.com/ColdP/HyperChanger-Depth-Wallpaper)（AGPL-3.0-or-later）并参考 [HyperExtreme](https://github.com/22Frederic/HyperExtreme)（AGPL-3.0）。

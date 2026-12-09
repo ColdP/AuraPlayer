@@ -33,6 +33,8 @@ import btm.m.auraplayer.ui.hyperGlassSurface
 import btm.m.auraplayer.ui.usesHyperGlass
 import btm.m.auraplayer.ui.drawLiquidGlassBackdrop
 import btm.m.auraplayer.ui.usesMochiGlass
+import btm.m.auraplayer.ui.softGlassSurface
+import btm.m.auraplayer.ui.usesSoftGlass
 import com.kyant.backdrop.effects.*
 import com.kyant.backdrop.highlight.Highlight
 import kotlinx.coroutines.CancellationException
@@ -53,16 +55,18 @@ internal fun sheetForeground(): Color = when (LocalAppUiStyle.current) {
 /** Same sampling and edge light as glass dialogs, with a neutral surface in either theme. */
 @Composable
 internal fun Modifier.neutralSheetMaterial(backdrop: Backdrop?): Modifier {
+    val shape = RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp)
     if (usesHyperGlass()) {
         return hyperGlassSurface(
             backdrop,
-            RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp),
+            shape,
             material = GlassBottomSheetDefaults.material(),
             stroke = GlassBottomSheetDefaults.stroke(),
             shadow = null,
             fill = GlassBottomSheetDefaults.containerColor(),
         )
     }
+    if (usesSoftGlass()) return softGlassSurface(backdrop, shape, thick = true)
     if (LocalAppUiStyle.current == AppUiStyle.ONE) {
         val palette = rememberActiveOneUiPalette()
         val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
@@ -72,7 +76,6 @@ internal fun Modifier.neutralSheetMaterial(backdrop: Backdrop?): Modifier {
     val solidSurface = if (light) Color(0xFFF5F5F5) else Color(0xFF202022)
     val tint = solidSurface.copy(alpha = .80f)
     val overlay = if (usesMochiGlass()) tint.copy(alpha = .30f) else tint
-    val shape = RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp)
     return if (backdrop == null || !LocalAdvancedMaterialEnabled.current) {
         clip(shape).background(if (!LocalAdvancedMaterialEnabled.current) solidSurface else tint, shape)
     } else drawLiquidGlassBackdrop(

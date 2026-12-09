@@ -13,12 +13,15 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.ui.DEFAULT_MATERIAL_EXPRESSIVE_SEED
+import btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled
 import btm.m.auraplayer.ui.LocalAuraExpressiveScheme
 import btm.m.auraplayer.ui.rememberAuraExpressiveScheme
 import btm.m.auraplayer.ui.rememberModuleNavigationMaterial
 import btm.m.auraplayer.ui.miuixHyperGlassSurface
 import btm.m.auraplayer.ui.drawLiquidGlassBackdrop
 import btm.m.auraplayer.ui.navigation.NavigationStyle
+import btm.m.auraplayer.ui.navigation.withNavigationHighlight
+import btm.m.auraplayer.ui.softGlassSurface
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
@@ -43,25 +46,48 @@ internal fun Modifier.miniPlayerMaterial(
 ): Modifier {
     val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
     val progress = expansion.coerceIn(0f, 1f)
+    val navigation = NavigationStyle.fromPreference(style)
     fun morphColor(miniColor: Color): Color = settledBaseColor?.let { lerp(miniColor, it, progress) } ?: miniColor
+    if (style == NavigationStyle.SOFT_GLASS.preferenceValue) {
+        val container = MiuixTheme.colorScheme.surfaceContainer
+        val base = morphColor(container)
+        if (!LocalAdvancedMaterialEnabled.current || !isRuntimeShaderSupported() ||
+            (progress >= .24f && settledBaseColor != null)
+        ) {
+            return background(base, shape)
+        }
+        val glassAlpha = (1f - progress / .24f).coerceIn(0f, 1f)
+        val material = rememberModuleNavigationMaterial(style)
+        return softGlassSurface(
+            backdrop, shape, fill = base, alpha = glassAlpha,
+            navigationMaterial = material,
+            shadow = { Shadow.Default.copy(radius = 6.dp, alpha = .35f * glassAlpha) },
+            onDrawSurface = {
+                drawRect(container.copy(alpha = material.alpha(.33f) * glassAlpha))
+                if (settledBaseColor != null) drawRect(base.copy(alpha = 1f - glassAlpha))
+            },
+        )
+    }
     if (style == NavigationStyle.HYPER_OS.preferenceValue) {
         val backingAlpha = (progress / .24f).coerceIn(0f, 1f)
         val container = MiuixTheme.colorScheme.surfaceContainer
         val base = morphColor(container)
         if (backingAlpha >= 1f && settledBaseColor != null) return background(base, shape)
-        if (settledBaseColor != null && (!btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current ||
+        if (settledBaseColor != null && (!LocalAdvancedMaterialEnabled.current ||
                 navigationBackdrop == null || !isRuntimeShaderSupported())) {
             return background(base, shape)
         }
         val backing = if (settledBaseColor == null) Modifier else Modifier.background(base.copy(alpha = backingAlpha), shape)
+        val material = rememberModuleNavigationMaterial(style)
         return miuixHyperGlassSurface(
             backdrop = navigationBackdrop,
             shape = shape,
             material = GlassNavigationBarDefaults.material(),
-            stroke = GlassNavigationBarDefaults.stroke(),
+            stroke = GlassNavigationBarDefaults.stroke().withNavigationHighlight(material),
             shadow = GlassShadows.Float,
             fill = container,
             alpha = 1f - backingAlpha,
+            navigationMaterial = material,
         ).then(backing)
     }
     val chromeStyle = btm.m.auraplayer.ui.resolveBottomBarChromeUiStyle(style)
@@ -95,7 +121,7 @@ internal fun Modifier.miniPlayerMaterial(
             .background(morphColor(container), shape)
             .border(BorderStroke(0.75.dp, Color(onePalette.divider).copy(alpha = fade)), shape)
     }
-    if (!btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current) {
+    if (!LocalAdvancedMaterialEnabled.current) {
         val fade = (1f - expansion).coerceIn(0f, 1f)
         val solidContainer = if (dark) Color(0xFF242424) else Color(0xFFF5F5F5)
         return this
@@ -123,7 +149,8 @@ internal fun Modifier.miniPlayerMaterial(
     val lensFade = (1f - progress / .12f).coerceIn(0f, 1f)
     val backingAlpha = if (settledBaseColor != null) (progress / .24f).coerceIn(0f, 1f) else 0f
     val material = rememberModuleNavigationMaterial(style)
-    return drawLiquidGlassBackdrop(backdrop = backdrop, shape = { shape }, effects = {
+    return drawLiquidGlassBackdrop(backdrop = backdrop, shape = { shape }, followAppGlassMaterial = false,
+        useMochi = navigation.followsLiquidGlassVersion, effects = {
         vibrancy()
         blur(playerMiniBlurRadius(style, material.blur).toPx())
         if (lensFade > .01f) {

@@ -1118,9 +1118,6 @@ private fun auraContentPadding(padding: PaddingValues, bottom: Int) = PaddingVal
 @Composable
 private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, open: (String) -> Unit, isActive: Boolean, onEnterOobe: () -> Unit = {}) {
     var presetTab by rememberSaveable { mutableIntStateOf(0) }
-    var materialTab by rememberSaveable {
-        mutableIntStateOf(NavigationMaterialSettings.styles.indexOf(NavigationStyle.fromPreference(model.settings.value.navigation)).coerceAtLeast(0))
-    }
     var floatingLyricsMaterialTab by rememberSaveable {
         mutableIntStateOf(model.app.floatingLyrics.state.value.backgroundMaterial.ordinal)
     }
@@ -1502,7 +1499,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                     placeholder = tr("settings_search_hint", "搜索设置项"),
                 )
                 "effect_library" -> SoftGlassHeaderTabs(listOf(tr("builtin_presets", "内置预设"), tr("user_presets", "用户预设")), presetTab) { presetTab = it }
-                "navigation_material" -> SoftGlassHeaderTabs(listOf(tr("nav_material_hyper", "HyperOS"), tr("nav_material_harmony", "HarmonyOS"), tr("nav_material_liquid", "液态玻璃")), materialTab) { materialTab = it }
                 "floating_lyrics_material" -> SoftGlassHeaderTabs(
                     listOf(
                         tr("floating_lyrics_material_solid", "纯色"),
@@ -1696,7 +1692,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             "home_sidebar_settings" -> HomeSidebarSettingsPage(model, contentPadding)
             "desktop_widget_settings" -> DesktopWidgetSettingsPage(model, contentPadding, widgetTierTab)
             "theme" -> ThemePage(model, contentPadding)
-            "navigation_material" -> NavigationMaterialPage(model, contentPadding, NavigationMaterialSettings.styles[materialTab])
+            "navigation_material" -> NavigationMaterialPage(model, contentPadding)
             "login" -> LoginPage(model, contentPadding, open)
             "qq_login" -> QqMusicPage(model, contentPadding, open)
             "home_order" -> HomeOrderPage(

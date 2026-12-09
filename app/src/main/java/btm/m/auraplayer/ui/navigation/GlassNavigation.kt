@@ -110,6 +110,8 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberKyantLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import btm.m.auraplayer.ui.drawLiquidGlassBackdrop
+import btm.m.auraplayer.ui.NavigationBlurredBackdrop
+import btm.m.auraplayer.ui.softGlassSurface
 import btm.m.auraplayer.ui.usesMochiGlass
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
@@ -126,7 +128,6 @@ import top.yukonga.miuix.kmp.basic.NavigationBarDisplayMode
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
 import top.yukonga.miuix.kmp.blur.drawBackdrop as drawMiuixBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlurEffect
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -227,7 +228,8 @@ internal fun CustomNavigation(
         LocalNavigationCornerShape provides cornerShape,
     ) {
     if (tabs.isEmpty()) return@CompositionLocalProvider
-    val style = NavigationStyle.fromPreference(navigationStyle)
+    val selectedStyle = NavigationStyle.fromPreference(navigationStyle)
+    val style = selectedStyle.layoutStyle
     val scale = if (NavigationScaleSettings.supports(style)) dimensionScale else NavigationScaleSettings.Settings()
     val requestedMode = LabelMode.fromPreference(labelMode)
     val effectiveMode = requestedMode
@@ -291,6 +293,7 @@ internal fun CustomNavigation(
                 floating = style == NavigationStyle.HYPER_OS_FLOATING || style == NavigationStyle.HARMONY_OS_FLOATING || forceFloatingGlass,
                 harmonyFloating = style == NavigationStyle.HARMONY_OS_FLOATING,
                 backdrop = backdrop,
+                softGlass = selectedStyle == NavigationStyle.SOFT_GLASS,
                 blurRadius = blurRadius,
                 showIcons = effectiveMode != LabelMode.TEXT_ONLY,
                 showLabels = effectiveMode != LabelMode.ICON_ONLY,
@@ -512,8 +515,9 @@ private fun TrailingActionButton(
     val view = LocalView.current
     val density = LocalDensity.current
     val liquid = style == NavigationStyle.LIQUID_GLASS
+    val softGlass = style == NavigationStyle.SOFT_GLASS
     val harmony = style == NavigationStyle.HARMONY_OS_FLOATING || style == NavigationStyle.HYPER_OS_FLOATING
-    val floating = style == NavigationStyle.HYPER_OS_FLOATING || harmony
+    val floating = harmony || softGlass
     val useEffects = advancedMaterial && isRuntimeShaderSupported()
     val surfaceColor = action.actionBackgroundColor ?: if (action.actionFollowsNavigationBackground && !liquid) {
         when {
@@ -529,7 +533,7 @@ private fun TrailingActionButton(
         } else {
             Color(0xFFFAFAFA).copy(alpha = 0.4f)
         }
-        NavigationStyle.HYPER_OS_FLOATING -> if (isDarkTheme) {
+        NavigationStyle.HYPER_OS_FLOATING, NavigationStyle.SOFT_GLASS -> if (isDarkTheme) {
             Color.Black.copy(alpha = 0.30f)
         } else {
             Color(0xFFF5F5F5).copy(alpha = 0.42f)
@@ -562,9 +566,19 @@ private fun TrailingActionButton(
         animationSpec = spring(stiffness = 700f, dampingRatio = 0.82f),
         label = "trailingActionPressProgress",
     )
-    val surface = if (useEffects) {
+    val surface = if (useEffects && softGlass) {
+        Modifier.softGlassSurface(
+            backdrop = backdrop,
+            shape = CircleShape,
+            shadow = { floatingShadow },
+            dark = isDarkTheme,
+            navigationMaterial = material,
+        )
+    } else if (useEffects) {
         Modifier.drawLiquidGlassBackdrop(
             backdrop = backdrop,
+            followAppGlassMaterial = false,
+            useMochi = style.followsLiquidGlassVersion,
             shape = { CircleShape },
             effects = {
                 vibrancy()
@@ -654,6 +668,7 @@ private fun HyperNavigation(
     textOnly: Boolean,
     advancedMaterial: Boolean,
     hostIsDarkTheme: Boolean,
+    softGlass: Boolean = false,
     accentColorOverride: Color? = null,
     dockedLiquidGlass: Boolean = false,
     applyNavigationBarInsets: Boolean = true,
@@ -688,6 +703,7 @@ private fun HyperNavigation(
                     tabs = tabs,
                     selectedIndex = selectedIndex,
                     backdrop = backdrop,
+                    softGlass = softGlass,
                     blurRadius = blurRadius.coerceIn(0, 40).toFloat(),
                     showIcons = showIcons,
                     showLabels = showLabels,
@@ -723,6 +739,7 @@ private fun HyperNavigation(
                         tabs = tabs,
                         selectedIndex = selectedIndex,
                         backdrop = backdrop,
+                        softGlass = softGlass,
                         blurRadius = blurRadius.coerceIn(0, 40).toFloat(),
                         showIcons = showIcons,
                         showLabels = showLabels,
@@ -749,7 +766,7 @@ private fun HyperNavigation(
                     TrailingActionButton(
                         action = trailingAction,
                         backdrop = backdrop,
-                        style = style,
+                        style = if (softGlass) NavigationStyle.SOFT_GLASS else style,
                         blurRadius = blurRadius,
                         advancedMaterial = useAdvancedMaterial,
                         isDarkTheme = isDarkTheme,
@@ -766,6 +783,7 @@ private fun HyperNavigation(
                 val standardBarMaterial = if (useAdvancedMaterial) {
                     Modifier.drawLiquidGlassBackdrop(
                         backdrop = backdrop,
+                        followAppGlassMaterial = false,
                         shape = { standardBarShape },
                         useMochi = dockedLiquidGlass,
                         effects = {
@@ -894,6 +912,7 @@ private fun HyperFloatingNavigationBar(
     adaptiveFloatingWidth: Boolean,
     dragWholeFloatingBar: Boolean,
     harmonyFloating: Boolean,
+    softGlass: Boolean = false,
     colorOs: Boolean = false,
     suppressShadow: Boolean = false,
     floatingShadow: Shadow = Shadow.Default,
@@ -1040,9 +1059,19 @@ private fun HyperFloatingNavigationBar(
                     spotColor = if (softBackdropShadow) Color.Black.copy(alpha = 0.1f) else shadowColor,
                 ))
                 .then(
-                    if (advancedMaterial) {
+                    if (advancedMaterial && softGlass) {
+                        Modifier.softGlassSurface(
+                            backdrop = backdrop,
+                            shape = capsule,
+                            shadow = if (suppressShadow) null else ({ floatingShadow }),
+                            dark = isDarkTheme,
+                            navigationMaterial = material,
+                        )
+                    } else if (advancedMaterial) {
                         Modifier.drawLiquidGlassBackdrop(
                             backdrop = backdrop,
+                            followAppGlassMaterial = false,
+                            useMochi = false,
                             shape = { capsule },
                             effects = {
                                 vibrancy()
@@ -1550,13 +1579,16 @@ private fun LiquidBottomTabs(
         Color(0xFF121212).copy(alpha = 0.4f)
     }
     val tabsBackdrop = rememberKyantLayerBackdrop()
-    val mochi = advancedMaterial && usesMochiGlass()
+    val mochi = advancedMaterial && usesMochiGlass(followAppGlassMaterial = false)
     val mochiLayer = if (mochi) rememberGraphicsLayer() else null
     val materialBackdrop = if (mochiLayer == null) rememberKyantLayerBackdrop() else {
         rememberKyantLayerBackdrop { drawLayer(mochiLayer) }
     }
 
     BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+        val glassBackdrop = if (mochi) {
+            NavigationBlurredBackdrop(backdrop, material.blur, maxWidth, maxHeight, Modifier.matchParentSize())
+        } else backdrop
         val density = LocalDensity.current
         val tabWidth = with(density) {
             (constraints.maxWidth.toFloat() - 8.dp.toPx()).coerceAtLeast(1f) / tabsCount
@@ -1652,7 +1684,8 @@ private fun LiquidBottomTabs(
                     .then(
                         if (advancedMaterial) {
                             Modifier.drawLiquidGlassBackdrop(
-                                backdrop = backdrop,
+                                backdrop = glassBackdrop,
+                                followAppGlassMaterial = false,
                                 shape = { cornerShape },
                                 exportedBackdrop = materialBackdrop,
                                 exportedMochiLayer = mochiLayer,
@@ -1726,6 +1759,7 @@ private fun LiquidBottomTabs(
                     if (advancedMaterial) {
                         Modifier.drawLiquidGlassBackdrop(
                             backdrop = if (mochi) materialBackdrop else rememberCombinedBackdrop(materialBackdrop, tabsBackdrop),
+                            followAppGlassMaterial = false,
                             shape = { cornerShape },
                             foregroundBackdrop = if (mochi) tabsBackdrop else null,
                             effects = {

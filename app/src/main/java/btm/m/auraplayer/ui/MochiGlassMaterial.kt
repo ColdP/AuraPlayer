@@ -3,17 +3,23 @@
 
 package btm.m.auraplayer.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -29,18 +35,22 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.RoundedRectangularShape
 import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import ui.feice.mochi.effect.glass.engine.LiquidFrame
 import ui.feice.mochi.effect.glass.engine.LiquidLook
@@ -49,6 +59,34 @@ import ui.feice.mochi.effect.glass.engine.liquidNode
 import ui.feice.mochi.effect.glass.engine.liquidRecipe
 import ui.feice.mochi.theme.MochiGlassStyle
 import kotlin.math.ceil
+
+@Composable
+internal fun NavigationBlurredBackdrop(
+    backdrop: Backdrop,
+    blurPercent: Int,
+    width: Dp,
+    height: Dp,
+    modifier: Modifier,
+): Backdrop {
+    if (blurPercent <= 0) return backdrop
+    val blurredPage = rememberLayerBackdrop()
+    // Leave space for the V27 lens to sample beyond the surface bounds.
+    val samplePadding = height + 8.dp
+    Box(
+        modifier.size(width, height)
+            .wrapContentSize(unbounded = true)
+            .requiredSize(width + samplePadding * 2, height + samplePadding * 2)
+            .alpha(0f)
+            .layerBackdrop(blurredPage)
+            .textureBlur(
+                backdrop = rememberMiuixBackdropSource(backdrop),
+                shape = RectangleShape,
+                blurRadius = 4.2f * blurPercent / 100f,
+                noiseCoefficient = 0f,
+            ),
+    )
+    return blurredPage
+}
 
 @Composable
 internal fun Modifier.drawLiquidGlassBackdrop(
@@ -66,8 +104,15 @@ internal fun Modifier.drawLiquidGlassBackdrop(
     useMochi: Boolean = true,
     thick: Boolean = false,
     glassAlpha: Float = 1f,
+    followAppGlassMaterial: Boolean = true,
 ): Modifier {
-    if (useMochi && usesMochiGlass()) {
+    if (followAppGlassMaterial && usesSoftGlass()) {
+        return softGlassSurface(
+            backdrop, shape(), thick = thick, alpha = glassAlpha, highlight = highlight != null,
+            shadow = shadow, layerBlock = layerBlock, onDrawSurface = onDrawSurface,
+        )
+    }
+    if (useMochi && usesMochiGlass(followAppGlassMaterial)) {
         return mochiGlassBackdrop(
             backdrop, shape(), thick = thick, alpha = glassAlpha,
             shadowAlpha = { shadow?.invoke()?.alpha ?: 0f },
@@ -216,7 +261,7 @@ internal fun Modifier.mochiGlassBackdrop(
 }
 
 @Composable
-internal fun rememberMochiSource(backdrop: MiuixBackdrop): Backdrop = remember(backdrop) {
+internal fun rememberKyantBackdropFromMiuix(backdrop: MiuixBackdrop): Backdrop = remember(backdrop) {
     object : Backdrop {
         override val isCoordinatesDependent: Boolean get() = backdrop.isCoordinatesDependent
 

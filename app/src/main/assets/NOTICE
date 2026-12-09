@@ -31,6 +31,11 @@ Full license: licenses/Apache-2.0.txt.
 Source: https://github.com/feice11/mochi-compose/tree/v0.3.0
 Upstream notices: https://github.com/feice11/mochi-compose/blob/v0.3.0/THIRD_PARTY_NOTICES.md
 
+SoftGlass 0.1.7 — Haooz and contributors (Apache-2.0).
+Renders Aura Player's Soft Glass material and navigation capsule.
+Full license: licenses/Apache-2.0.txt.
+Source: https://github.com/HaoZai000/SoftGlass/tree/0.1.7
+
 MIUIX — https://github.com/miuix-kotlin-multiplatform/miuix
 Copyright Yukonga and contributors, Apache-2.0.
 AndroidX / Media3 / JetBrains Compose Multiplatform — Copyright The Android Open Source Project / JetBrains s.r.o., Apache-2.0.

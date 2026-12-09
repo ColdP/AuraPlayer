@@ -79,6 +79,8 @@ internal fun NavigationAppSearchField(
         .copy(alpha = if (glassAvailable && colorStyle) .62f else if (glassAvailable) .30f else .90f)
     val glass = if (!drawSurface) Modifier else if (usesHyperGlass()) {
         Modifier.hyperGlassSurface(backdrop, shape, fill = surface)
+    } else if (usesSoftGlass() && !solidSurface) {
+        Modifier.softGlassSurface(backdrop, shape, fill = surface)
     } else if (glassAvailable) {
         Modifier.drawLiquidGlassBackdrop(
             backdrop = requireNotNull(backdrop),

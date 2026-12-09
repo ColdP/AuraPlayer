@@ -1,6 +1,7 @@
 package btm.m.auraplayer.ui
 
 import btm.m.auraplayer.data.Appearance
+import btm.m.auraplayer.data.AppGlassMaterial
 import btm.m.auraplayer.data.AuraSettings
 import btm.m.auraplayer.data.BottomNavigationTab
 import btm.m.auraplayer.data.UiScalePreset
@@ -52,6 +53,25 @@ class UiStyleAndNavigationTest {
         assertEquals(NavigationStyle.ONE, NavigationStyle.fromPreference("one"))
         assertEquals("one", NavigationStyle.ONE.preferenceValue)
         assertFalse(NavigationStyle.ONE in NavigationMaterialSettings.styles)
+    }
+
+    @Test
+    fun liquidNavigationAloneFollowsTheGlobalLiquidGlassVersion() {
+        assertEquals(listOf(NavigationStyle.LIQUID_GLASS), NavigationStyle.entries.filter { it.followsLiquidGlassVersion })
+    }
+
+    @Test
+    fun softGlassMaterialAndNavigationHaveIndependentPreferences() {
+        assertEquals("soft_glass", AppGlassMaterial.SOFT_GLASS.preferenceValue)
+        assertEquals(AppGlassMaterial.SOFT_GLASS, AppGlassMaterial.fromPreference("soft_glass"))
+        assertEquals(AppGlassMaterial.GLASS, AppGlassMaterial.fromPreference(null))
+        assertEquals(AppGlassMaterial.HYPER_GLASS, AppGlassMaterial.fromPreference("hyper_glass"))
+
+        val navigation = NavigationStyle.fromPreference("soft_glass")
+        assertEquals(NavigationStyle.SOFT_GLASS, navigation)
+        assertEquals("soft_glass", navigation.preferenceValue)
+        assertEquals(NavigationStyle.HYPER_OS_FLOATING, navigation.layoutStyle)
+        assertEquals(NavigationStyle.HYPER_OS_FLOATING, NavigationStyle.fromPreference(null))
     }
 
     @Test

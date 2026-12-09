@@ -110,6 +110,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-material-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:$miuixVersion")
     implementation("io.github.kyant0:backdrop:2.0.0")
+    implementation("com.github.HaoZai000.SoftGlass:softglass:0.1.7")
     implementation("io.github.feice11:mochi-compose:0.3.0") {
         exclude(group = "io.github.kyant0", module = "backdrop")
     }

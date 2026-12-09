@@ -871,6 +871,10 @@ private fun Modifier.onlineSearchSheetMaterial(backdrop: Backdrop?, dark: Boolea
             fill = GlassBottomSheetDefaults.containerColor(),
         ).background(scrim, shape)
     }
+    if (usesSoftGlass()) {
+        val fill = if (dark) Color(0xFF1D1D20) else Color(0xFFF6F6F8)
+        return softGlassSurface(backdrop, shape, fill = fill, thick = true, dark = dark)
+    }
     if (LocalAppUiStyle.current == AppUiStyle.ONE) {
         val palette = rememberActiveOneUiPalette()
         val oneShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
