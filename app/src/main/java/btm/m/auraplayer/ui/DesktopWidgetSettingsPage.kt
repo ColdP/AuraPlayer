@@ -343,7 +343,7 @@ internal fun DesktopWidgetSettingsPage(
                                 if (!pinned) {
                                     Toast.makeText(
                                         context,
-                                        tr("widget_pin_unsupported", "当前桌面不支持直接添加，请从桌面小组件列表添加 Aura Player"),
+                                        tr("widget_pin_unsupported", "当前桌面不支持直接添加，请从桌面小部件列表添加 Aura Player"),
                                         Toast.LENGTH_SHORT,
                                     ).show()
                                 }
@@ -572,7 +572,7 @@ internal fun DesktopWidgetSettingsPage(
                 ) {
                     SwitchPreference(
                         title = tr("widget_periodic_progress", "播放时定时刷新进度"),
-                        summary = tr("widget_periodic_progress_summary", "播放期间每隔 15 秒同步一次桌面小组件进度条与时间戳"),
+                        summary = tr("widget_periodic_progress_summary", "播放期间每隔 15 秒同步一次桌面小部件进度条与时间戳"),
                         checked = config.periodicProgressRefresh,
                     ) { checked ->
                         store.update { it.copy(periodicProgressRefresh = checked) }
@@ -580,21 +580,21 @@ internal fun DesktopWidgetSettingsPage(
                 }
 
                 Preference(
-                    title = tr("widget_force_refresh", "立即刷新桌面小组件"),
+                    title = tr("widget_force_refresh", "立即刷新桌面小部件"),
                     summary = tr("widget_force_refresh_summary", "立即将当前样式与播放状态同步至桌面所有小组件"),
                 ) {
                     WidgetUpdateCoordinator.requestUpdate(context)
                     activeCount = WidgetUpdateCoordinator.activeWidgetCount(context)
                     Toast.makeText(
                         context,
-                        tr("widget_refreshed_toast", "已刷新桌面小组件"),
+                        tr("widget_refreshed_toast", "已刷新桌面小部件"),
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
 
                 Preference(
                     title = tr("widget_reset_defaults", "恢复默认设置"),
-                    summary = tr("widget_reset_defaults_summary", "将所有桌面小组件样式与显示参数还原为初始值"),
+                    summary = tr("widget_reset_defaults_summary", "将所有桌面小部件样式与显示参数还原为初始值"),
                 ) {
                     confirmReset = true
                 }

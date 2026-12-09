@@ -1125,11 +1125,12 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     val title = when (page) {
         "tagEditor" -> tr("tag_editor", "标签编辑器")
         "settings" -> tr("settings", "设置")
+        "appearance_settings" -> tr("appearance", "外观")
         "cloud_settings" -> tr("cloud", "云端")
         "local_settings" -> tr("local", "本地")
         "search_settings" -> tr("category_search_title", "搜索")
         "home_sidebar_settings" -> tr("home_sidebar", "首页侧边栏")
-        "desktop_widget_settings" -> tr("desktop_widgets", "桌面小组件")
+        "desktop_widget_settings" -> tr("desktop_widgets", "桌面小部件")
         "theme" -> tr("theme_color", "主题与颜色")
         "navigation_material" -> tr("nav_material_title", "底部导航栏材质参数调整")
         "login" -> tr("netease", "网易云音乐")
@@ -1156,6 +1157,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "llm_auto_language_rules" -> tr("llm_auto_rules_title", "自动翻译语言规则")
         "song_credits" -> tr("production_team", "制作团队")
         "now_playing_settings" -> tr("now_playing_page", "正在播放界面")
+        "lyrics_settings" -> tr("lyrics", "歌词")
+        "lyric_library" -> tr("lyric_library", "歌词库")
         "floating_lyrics" -> tr("floating_lyrics_title", "悬浮歌词")
         "floating_lyrics_material" -> tr("floating_lyrics_material_title", "背景材质参数调整")
         "island_lyrics" -> tr("island_lyrics_title", "超级岛歌词")
@@ -1194,6 +1197,10 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     }
     if (page == "lyric_bookmarks") {
         LyricBookmarksPage(model = model, back = back, open = open)
+        return
+    }
+    if (page == "lyric_library") {
+        LyricLibraryPage(model = model, back = back)
         return
     }
     if (page == "spatial_cover_preview") {
@@ -1599,6 +1606,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 searchExpanded = settingsSearchExpanded,
                 onDismissSearch = closeSettingsSearch,
             )
+            "appearance_settings" -> AppearanceSettingsPage(model, contentPadding, open)
             "cloud_settings" -> {
                 val highlightController = LocalSettingsHighlight.current
                 val highlightTarget = highlightController?.current
@@ -1655,6 +1663,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 SongCreditsPage(songId, model, contentPadding)
             }
             "now_playing_settings" -> NowPlayingSettingsPage(contentPadding, open)
+            "lyrics_settings" -> LyricsSettingsPage(contentPadding, open)
             "floating_lyrics" -> FloatingLyricsSettingsPage(contentPadding, open)
             "island_lyrics" -> HyperIslandLyricsSettingsPage(contentPadding)
             "floating_lyrics_material" -> FloatingLyricsMaterialPage(

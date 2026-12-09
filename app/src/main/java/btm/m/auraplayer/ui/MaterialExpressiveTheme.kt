@@ -803,6 +803,7 @@ internal fun MaterialExpressivePreferenceRow(
     title: String,
     summary: String? = null,
     enabled: Boolean = true,
+    startAction: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = {
         val scheme = rememberActiveExpressiveScheme()
@@ -825,6 +826,10 @@ internal fun MaterialExpressivePreferenceRow(
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (startAction != null) {
+            startAction()
+            Spacer(Modifier.width(11.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 text = title,

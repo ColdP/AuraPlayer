@@ -467,6 +467,7 @@ internal fun OneUiPreferenceRow(
     summary: String? = null,
     enabled: Boolean = true,
     value: String? = null,
+    startAction: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val palette = rememberActiveOneUiPalette()
@@ -480,6 +481,10 @@ internal fun OneUiPreferenceRow(
             .alpha(alpha),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (startAction != null) {
+            startAction()
+            Spacer(Modifier.width(11.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 text = title,

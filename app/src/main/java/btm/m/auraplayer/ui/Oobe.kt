@@ -911,7 +911,7 @@ private fun OobeFeaturesPage(
         OobeFeatureItem(
             artwork = OobeFeatureArtwork.WIDGETS_REAR,
             badge = tr("oobe_feat_widget_badge", "多端触达"),
-            title = tr("oobe_feat_widget_title", "背屏协同与桌面小组件"),
+            title = tr("oobe_feat_widget_title", "背屏协同与桌面小部件"),
             description = tr(
                 "oobe_feat_widget_desc",
                 "提供多尺寸桌面灵动小组件，并适配背屏沉浸播放控制，息屏或桌面均可随手切歌。",

@@ -10,9 +10,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import btm.m.auraplayer.AuraApplication
-import btm.m.auraplayer.data.isXiaomiOrRedmiBrand
 import btm.m.auraplayer.playback.*
 import btm.m.auraplayer.spatialcover.SpatialDepthModel
 import btm.m.auraplayer.spatialcover.SpatialMattingModel
@@ -27,28 +25,7 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
     val store = app.nowPlaying
-    val floatingStore = app.floatingLyrics
-    val floatingController = app.floatingLyricsController
-    val islandStore = app.hyperIslandLyrics
     val state by store.state.collectAsState()
-    val floatingConfig by floatingStore.state.collectAsState()
-    val islandConfig by islandStore.state.collectAsState()
-    val showHyperIslandLyricsEntry = remember { isXiaomiOrRedmiBrand() }
-    var canDrawFloatingLyrics by remember { mutableStateOf(FloatingLyricsBrandAdapter.canDrawOverlays(context)) }
-    var pendingFloatingLyricsEnable by remember { mutableStateOf(false) }
-    var showFloatingLyricsPermDialog by remember { mutableStateOf(false) }
-    LifecycleResumeEffect(Unit) {
-        val granted = FloatingLyricsBrandAdapter.canDrawOverlays(context)
-        canDrawFloatingLyrics = granted
-        if (pendingFloatingLyricsEnable && granted) {
-            pendingFloatingLyricsEnable = false
-            floatingStore.update { it.copy(enabled = true, locked = false) }
-        } else if (!granted && floatingConfig.enabled) {
-            floatingStore.update { it.copy(enabled = false, locked = false) }
-        }
-        floatingController.onOverlayPermissionMayHaveChanged()
-        onPauseOrDispose {}
-    }
     val transition = updateTransition(state.hasBlurControl, label = "player-blur-setting")
     val blur by transition.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
     val immersion = updateTransition(state.immersiveLyrics, label = "player-immersive-setting")
@@ -301,14 +278,6 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                     }
                 }
                 SwitchPreference(tr("player_lyrics_awake", "显示歌词时屏幕常亮"), checked = state.keepLyricsAwake) { value -> store.update { it.copy(keepLyricsAwake = value) } }
-                SwitchPreference(
-                    title = tr("player_prefer_embedded_lyrics", "优先显示音频内置歌词"),
-                    summary = tr("player_prefer_embedded_lyrics_summary", "本地歌曲包含内置歌词时优先显示，关闭后将优先匹配网络歌词"),
-                    checked = state.preferEmbeddedLyrics,
-                ) { value ->
-                    store.update { it.copy(preferEmbeddedLyrics = value) }
-                    app.lyricsRepository.clear()
-                }
                 SwitchPreference(tr("player_lyrics_immersive", "歌词自动沉浸"), checked = state.immersiveLyrics) { value -> store.update { it.copy(immersiveLyrics = value) } }
                 immersion.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
                     exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
@@ -336,74 +305,6 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                     centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
                 ) { value ->
                     store.update { it.copy(bgLyricScalePercent = clampLyricScalePercent(value)) }
-                }
-                GlassDropdownPreference(
-                    title = tr("player_lyric_copy_mode", "歌词复制方式"),
-                    items = lyricCopyModeLabels(),
-                    selectedIndex = state.lyricCopyMode.ordinal,
-                    backdrop = LocalToolbarBackdrop.current,
-                ) { index ->
-                    store.update { it.copy(lyricCopyMode = LyricCopyMode.entries[index]) }
-                }
-                SwitchPreference(
-                    title = tr("floating_lyrics_title", "悬浮歌词"),
-                    summary = when {
-                        !canDrawFloatingLyrics -> tr(
-                            "floating_lyrics_perm_needed_summary",
-                            "需要授予悬浮窗权限，开启后可在应用外浮窗同步显示歌词并在系统媒体控件中快捷开关",
-                        )
-                        floatingConfig.enabled && floatingConfig.locked -> tr(
-                            "floating_lyrics_locked_summary",
-                            "已开启（当前已锁定防误触，可在通知栏或设置中解锁）",
-                        )
-                        floatingConfig.enabled -> tr(
-                            "floating_lyrics_enabled_summary",
-                            "已开启，轻触悬浮歌词可展开控制条并拖动调整位置",
-                        )
-                        else -> tr(
-                            "floating_lyrics_disabled_summary",
-                            "在应用外通过悬浮窗同步显示歌词，并联动系统媒体控件「词」按钮",
-                        )
-                    },
-                    checked = floatingConfig.enabled && canDrawFloatingLyrics,
-                ) { checked ->
-                    if (!checked) {
-                        pendingFloatingLyricsEnable = false
-                        floatingStore.update { it.copy(enabled = false, locked = false) }
-                    } else if (FloatingLyricsBrandAdapter.canDrawOverlays(context)) {
-                        canDrawFloatingLyrics = true
-                        floatingStore.update { it.copy(enabled = true) }
-                    } else {
-                        showFloatingLyricsPermDialog = true
-                    }
-                }
-                BlurAnimatedVisibility(
-                    visible = floatingConfig.enabled && canDrawFloatingLyrics,
-                    label = "player-floating-lyrics-customize",
-                ) {
-                    Preference(
-                        title = tr("floating_lyrics_customize", "悬浮歌词外观与适配"),
-                        summary = tr(
-                            "floating_lyrics_customize_summary",
-                            "样式、双行显示、逐字动画、字号颜色、锁定与主流机型权限适配",
-                        ),
-                    ) { open("floating_lyrics") }
-                }
-                if (showHyperIslandLyricsEntry) {
-                    Preference(
-                        title = tr("island_lyrics_title", "超级岛歌词"),
-                        summary = if (islandConfig.enabled) {
-                            tr(
-                                "island_lyrics_entry_enabled_summary",
-                                "已开启，点击配置摘要态图标、展开样式与 Shizuku 限制绕过",
-                            )
-                        } else {
-                            tr(
-                                "island_lyrics_entry_summary",
-                                "在小米超级岛同步显示实时歌词，支持摘要态图标、展开卡片与可选 Shizuku 绕过",
-                            )
-                        },
-                    ) { open("island_lyrics") }
                 }
             }
         }
@@ -528,15 +429,6 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                 )
             }
             pendingSpatialCoverNotice = false
-        },
-    )
-    FloatingLyricsOverlayPermissionDialog(
-        show = showFloatingLyricsPermDialog,
-        onDismiss = { showFloatingLyricsPermDialog = false },
-        onGrantClick = {
-            showFloatingLyricsPermDialog = false
-            pendingFloatingLyricsEnable = true
-            FloatingLyricsBrandAdapter.openOverlayPermissionSettings(context)
         },
     )
 }

@@ -146,6 +146,7 @@ data class NowPlayingConfig(
     val colorThemes: Map<PlayerTheme, PlayerColorTheme> = emptyMap(),
     val lyricSizeInMoreSheet: Boolean = false,
     val preferEmbeddedLyrics: Boolean = true,
+    val preferLyricLibrary: Boolean = true,
 ) {
     val usesArtworkBackground: Boolean
         get() = theme == PlayerTheme.AURORA_BLUR ||
@@ -248,6 +249,7 @@ internal object NowPlayingCodec {
         put("lyricCopyMode", c.lyricCopyMode.name)
         put("lyricSizeInMoreSheet", c.lyricSizeInMoreSheet)
         put("preferEmbeddedLyrics", c.preferEmbeddedLyrics)
+        put("preferLyricLibrary", c.preferLyricLibrary)
     }.toString()
     fun decode(raw: String): NowPlayingConfig = runCatching {
         val j = JSONObject(raw); val defaults = NowPlayingConfig()
@@ -332,6 +334,7 @@ internal object NowPlayingCodec {
                 ?: defaults.lyricCopyMode,
             lyricSizeInMoreSheet = j.optBoolean("lyricSizeInMoreSheet", defaults.lyricSizeInMoreSheet),
             preferEmbeddedLyrics = j.optBoolean("preferEmbeddedLyrics", defaults.preferEmbeddedLyrics),
+            preferLyricLibrary = j.optBoolean("preferLyricLibrary", defaults.preferLyricLibrary),
         )
     }.getOrDefault(NowPlayingConfig())
 }

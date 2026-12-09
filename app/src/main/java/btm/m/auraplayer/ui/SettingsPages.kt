@@ -8,16 +8,24 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -31,12 +39,32 @@ import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.LibraryFilter
 import btm.m.auraplayer.data.NAVIGATION_OFFSET_DP_RANGE
 import btm.m.auraplayer.data.AppGlassMaterial
+import btm.m.auraplayer.data.SettingsIconStyle
 import btm.m.auraplayer.data.homeContentSources
 import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
 import btm.m.auraplayer.ui.navigation.NavigationStyle
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Audio
+import top.yukonga.miuix.kmp.icon.symbol.Camera1
+import top.yukonga.miuix.kmp.icon.symbol.CloudFill
+import top.yukonga.miuix.kmp.icon.symbol.Financial
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.MyDevice
+import top.yukonga.miuix.kmp.icon.symbol.PptNotes
+import top.yukonga.miuix.kmp.icon.symbol.RearScreen
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SearchDevice
+import top.yukonga.miuix.kmp.icon.symbol.SharedMembers
+import top.yukonga.miuix.kmp.icon.symbol.Sidebar
+import top.yukonga.miuix.kmp.icon.symbol.SoundWave
+import top.yukonga.miuix.kmp.icon.symbol.Theme
+import top.yukonga.miuix.kmp.icon.symbol.Update
+import top.yukonga.miuix.kmp.icon.symbol.WeatherForecastPlay
+import top.yukonga.miuix.kmp.icon.symbol.Widget
+import top.yukonga.miuix.kmp.material.EdgeStrokes
+import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
+import top.yukonga.miuix.kmp.material.drawEdgeStroke
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
@@ -55,7 +83,6 @@ fun SettingsPage(
     val llmState by model.app.llmTranslation.state.collectAsState()
     val cutoutRingState by model.app.cutoutRing.state.collectAsState()
     val rearScreenSupported = remember { btm.m.auraplayer.rear.RearScreenDevice.isSupported() }
-    val navigation = NavigationStyle.fromPreference(value.navigation)
     val filtering = searchQuery.isNotBlank()
     val searchActive = filtering || searchExpanded
     val listState = rememberLazyListState()
@@ -65,11 +92,7 @@ fun SettingsPage(
     if (!filtering) {
         HandleSettingsHighlightScroll(listState) { targetId ->
             when (targetId) {
-                "app_glass_material", "navigation_style", "nav_vertical_offset",
-                "navigation_labels", "predictive_back", "back_maximum",
-                "adapt_irregular_covers",
-                -> 0
-                "bottom_navigation_content", "disable_cloud", "select_language" -> 1
+                "appearance_settings" -> 0
                 else -> null
             }
         }
@@ -160,92 +183,208 @@ fun SettingsPage(
             }
             return@LazyColumn
         }
-        item {
-            Group(tr("appearance", "外观")) {
-                Preference(tr("theme_color", "主题与颜色")) { open("theme") }
-                InlineSettingControl(InlineSettingKey.APP_GLASS_MATERIAL, model)
-                InlineSettingControl(InlineSettingKey.NAVIGATION_STYLE, model)
-                BlurAnimatedVisibility(visible = navigation in NavigationMaterialSettings.styles, label = "nav-material-setting") {
-                    Preference(tr("nav_material_title", "底部导航栏材质参数调整")) { open("navigation_material") }
+        val iconStyle = value.settingsIconStyle
+        val dynamicColor = value.dynamicColorEnabled
+        fun iconSlot(icon: ImageVector, color: Color): (@Composable () -> Unit)? =
+            if (iconStyle == SettingsIconStyle.NONE) {
+                null
+            } else {
+                {
+                    SettingsEntryIcon(
+                        icon = icon,
+                        tint = color,
+                        style = iconStyle,
+                        dynamicColorEnabled = dynamicColor,
+                    )
                 }
-                InlineSettingControl(InlineSettingKey.NAV_VERTICAL_OFFSET, model)
-                InlineSettingControl(InlineSettingKey.NAVIGATION_LABELS, model)
-                InlineSettingControl(InlineSettingKey.PREDICTIVE_BACK, model)
-                InlineSettingControl(InlineSettingKey.BACK_MAXIMUM, model)
-                InlineSettingControl(InlineSettingKey.ADAPT_IRREGULAR_COVERS, model)
+            }
+        item {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                SettingsHighlightItem("appearance_settings") {
+                    Preference(
+                        title = tr("appearance", "外观"),
+                        startAction = iconSlot(MiuixIcons.Symbol.Theme.toImageVector(), Color(0xFF4A78B8)),
+                    ) { open("appearance_settings") }
+                }
             }
         }
         item {
-            Group(tr("features", "功能")) {
-                InlineSettingControl(InlineSettingKey.BOTTOM_NAVIGATION_CONTENT, model)
-                InlineSettingControl(InlineSettingKey.DISABLE_CLOUD, model)
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
                 BlurAnimatedVisibility(visible = !value.cloudDisabled, label = "cloud-settings-entry") {
-                    Preference(tr("cloud", "云端")) { open("cloud_settings") }
+                    Preference(
+                        title = tr("cloud", "云端"),
+                        startAction = iconSlot(MiuixIcons.Symbol.CloudFill.toImageVector(), Color(0xFF5690C4)),
+                    ) { open("cloud_settings") }
                 }
-                Preference(tr("local", "本地")) { open("local_settings") }
+                Preference(
+                    title = tr("local", "本地"),
+                    startAction = iconSlot(MiuixIcons.Symbol.MyDevice.toImageVector(), Color(0xFF4E9A6F)),
+                ) { open("local_settings") }
                 Preference(
                     title = tr("category_search_title", "搜索"),
-                    summary = formatSearchSourcesSummary(value.search.sources, value.cloudDisabled),
+                    startAction = iconSlot(MiuixIcons.Symbol.Search.toImageVector(), Color(0xFFC88B4B)),
                 ) { open("search_settings") }
                 Preference(
                     title = tr("home_sidebar", "首页侧边栏"),
-                    summary = if (value.homeSidebar.enabled) {
-                        formatListeningSourcesSummary(value.homeSidebar.sources, value.cloudDisabled)
-                    } else {
-                        tr("disabled", "已关闭")
-                    },
+                    startAction = iconSlot(MiuixIcons.Symbol.Sidebar.toImageVector(), Color(0xFF6B6CA8)),
                 ) { open("home_sidebar_settings") }
-                Preference(tr("artist_and_album", "艺术家与专辑")) { open("artist_album_settings") }
                 Preference(
-                    title = tr("desktop_widgets", "桌面小组件"),
-                    summary = formatDesktopWidgetEntrySummary(widgetState),
-                ) { open("desktop_widget_settings") }
-                InlineSettingControl(InlineSettingKey.SELECT_LANGUAGE, model)
-                Preference(
-                    tr("llm_translation", "大模型翻译"),
-                    summary = if (llmState.enabled) {
-                        llmState.activeModel().ifBlank { tr("llm_translation_enabled_summary", "使用兼容大模型智能翻译歌词") }
-                    } else null,
-                ) { open("llm_translation") }
+                    title = tr("artist_and_album", "艺术家与专辑"),
+                    startAction = iconSlot(MiuixIcons.Symbol.SharedMembers.toImageVector(), Color(0xFFC26478)),
+                ) { open("artist_album_settings") }
             }
         }
         item {
-            Group(tr("playback", "播放")) {
-                Preference(tr("audio_effects", "音效")) { open("audio_effects") }
-                Preference(tr("now_playing_page", "正在播放界面")) { open("now_playing_settings") }
-                Preference(tr("audio_settings", "音频")) { open("audio_settings") }
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Preference(
+                    title = tr("now_playing_page", "正在播放界面"),
+                    startAction = iconSlot(MiuixIcons.Symbol.WeatherForecastPlay.toImageVector(), Color(0xFF8C68A8)),
+                ) { open("now_playing_settings") }
+                Preference(
+                    title = tr("lyrics", "歌词"),
+                    startAction = iconSlot(MiuixIcons.Symbol.PptNotes.toImageVector(), Color(0xFF4F96A8)),
+                ) { open("lyrics_settings") }
+                Preference(
+                    title = tr("audio_settings", "音频"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Audio.toImageVector(), Color(0xFFC4625A)),
+                ) { open("audio_settings") }
+                Preference(
+                    title = tr("audio_effects", "音效"),
+                    startAction = iconSlot(MiuixIcons.Symbol.SoundWave.toImageVector(), Color(0xFF489B96)),
+                ) { open("audio_effects") }
+            }
+        }
+        item {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Preference(
+                    title = tr("desktop_widgets", "桌面小部件"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Widget.toImageVector(), Color(0xFF5280BC)),
+                ) { open("desktop_widget_settings") }
                 Preference(
                     title = tr("cutout_ring", "挖孔光环"),
-                    summary = if (cutoutRingState.enabled) {
-                        when (cutoutRingState.content) {
-                            btm.m.auraplayer.data.CutoutRingContent.SONG_PROGRESS -> tr("cutout_ring_content_progress", "歌曲进度")
-                            btm.m.auraplayer.data.CutoutRingContent.VOLUME -> tr("cutout_ring_content_volume", "媒体音量")
-                            btm.m.auraplayer.data.CutoutRingContent.AUDIO_LEVEL -> tr("cutout_ring_content_audio_level", "音频律动")
-                            btm.m.auraplayer.data.CutoutRingContent.SLEEP_TIMER -> tr("cutout_ring_content_sleep_timer", "睡眠定时")
-                        }
-                    } else null,
+                    startAction = iconSlot(MiuixIcons.Symbol.Camera1.toImageVector(), Color(0xFF6E75B0)),
                 ) { open("cutout_ring") }
                 if (rearScreenSupported) {
-                    Preference(tr("rear_screen", "背屏")) { open("rear_screen") }
+                    Preference(
+                        title = tr("rear_screen", "背屏"),
+                        startAction = iconSlot(MiuixIcons.Symbol.RearScreen.toImageVector(), Color(0xFF54997D)),
+                    ) { open("rear_screen") }
                 }
             }
         }
         item {
-            Group(tr("information", "信息")) {
-                Preference(tr("about", "关于")) { open("about") }
-                Preference(tr("performance_monitor", "性能监控")) { open("performance_monitor") }
-                Preference(tr("software_update", "软件更新")) { open("software_update") }
-                Preference(tr("donate", "捐赠")) { open("donate") }
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Preference(
+                    title = tr("performance_monitor", "性能监控"),
+                    startAction = iconSlot(MiuixIcons.Symbol.SearchDevice.toImageVector(), Color(0xFFC27B4E)),
+                ) { open("performance_monitor") }
+                Preference(
+                    title = tr("software_update", "软件更新"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Update.toImageVector(), Color(0xFF569A6E)),
+                ) { open("software_update") }
+                Preference(
+                    title = tr("about", "关于"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Info.toImageVector(), Color(0xFF7A828F)),
+                ) { open("about") }
+                Preference(
+                    title = tr("donate", "捐赠"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Financial.toImageVector(), Color(0xFFC29248)),
+                ) { open("donate") }
             }
         }
     }
 }
 
 @Composable
-private fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
+private fun SettingsEntryIcon(
+    icon: ImageVector,
+    tint: Color,
+    style: SettingsIconStyle,
+    dynamicColorEnabled: Boolean,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < 0.5f
+    val accent = if (dynamicColorEnabled) scheme.primary else tint
+    val glyphOnFilled = if (dynamicColorEnabled && accent.luminance() > 0.62f) scheme.onPrimary else Color.White
+    val miuixHighlight = remember(dark) {
+        (if (dark) GlassEdgeStrokes.MiddleDark else EdgeStrokes.Default).copy(width = 0.55.dp)
+    }
+    val highlightAlpha = if (dark) 0.42f else 0.60f
+
+    @Composable
+    fun FilledBadge(shape: Shape) {
+        Box(
+            modifier = Modifier
+                .padding(end = 4.dp)
+                .size(29.dp)
+                .clip(shape)
+                .background(accent)
+                .drawWithContent {
+                    drawContent()
+                    drawEdgeStroke(shape, miuixHighlight, alpha = highlightAlpha)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(17.5.dp),
+                tint = glyphOnFilled,
+            )
+        }
+    }
+
+    when (style) {
+        SettingsIconStyle.NONE -> Unit
+        SettingsIconStyle.ELEMENT -> {
+            Box(
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = accent,
+                )
+            }
+        }
+        SettingsIconStyle.ROUNDED -> FilledBadge(RoundedCornerShape(8.5.dp))
+        SettingsIconStyle.CIRCLE -> FilledBadge(CircleShape)
+        SettingsIconStyle.HOLLOW -> {
+            val badgeShape = RoundedCornerShape(8.5.dp)
+            Box(
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(29.dp)
+                    .clip(badgeShape)
+                    .background(accent.copy(alpha = if (dark) 0.16f else 0.10f))
+                    .border(width = 0.9.dp, color = accent.copy(alpha = 0.55f), shape = badgeShape)
+                    .drawWithContent {
+                        drawContent()
+                        drawEdgeStroke(badgeShape, miuixHighlight, alpha = highlightAlpha * 0.75f)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.5.dp),
+                    tint = accent,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
     val value = model.settings.value
     val highlightId = when (key) {
         InlineSettingKey.APP_GLASS_MATERIAL -> "app_glass_material"
+        InlineSettingKey.SETTINGS_ICON_STYLE -> "settings_icon_style"
         InlineSettingKey.NAVIGATION_STYLE -> "navigation_style"
         InlineSettingKey.NAV_VERTICAL_OFFSET -> "nav_vertical_offset"
         InlineSettingKey.NAVIGATION_LABELS -> "navigation_labels"
@@ -265,6 +404,20 @@ private fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
                     value.appGlassMaterial.ordinal,
                     backdrop = LocalToolbarBackdrop.current,
                 ) { index -> model.updateSettings { it.copy(appGlassMaterial = AppGlassMaterial.entries[index]) } }
+            }
+            InlineSettingKey.SETTINGS_ICON_STYLE -> {
+                GlassDropdownPreference(
+                    tr("settings_icon_style", "设置首页图标样式"),
+                    listOf(
+                        tr("settings_icon_style_none", "不显示"),
+                        tr("settings_icon_style_element", "元素"),
+                        tr("settings_icon_style_rounded", "圆角"),
+                        tr("settings_icon_style_circle", "圆形"),
+                        tr("settings_icon_style_hollow", "镂空"),
+                    ),
+                    value.settingsIconStyle.ordinal,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index -> model.updateSettings { it.copy(settingsIconStyle = SettingsIconStyle.entries[index]) } }
             }
             InlineSettingKey.NAVIGATION_STYLE -> {
                 val navOptions = listOf(
@@ -434,7 +587,7 @@ fun ThemePage(model: AuraViewModel, padding: PaddingValues) {
     val listState = rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
-            "theme_interface_style", "theme_mode", "disable_advanced_material" -> 0
+            "theme_interface_style", "disable_advanced_material" -> 0
             "color_extraction_mode" -> 1
             else -> null
         }
@@ -448,12 +601,6 @@ fun ThemePage(model: AuraViewModel, padding: PaddingValues) {
                     GlassDropdownPreference(tr("interface_style", "界面风格"), styleOptions,
                         styleValues.indexOf(value.uiStyle).coerceAtLeast(0), backdrop = LocalToolbarBackdrop.current) { index ->
                         model.updateSettings { it.copy(uiStyle = styleValues[index]) }
-                    }
-                }
-                SettingsHighlightItem("theme_mode") {
-                    GlassDropdownPreference(tr("theme_mode", "主题模式"), listOf(tr("follow_system", "跟随系统"), tr("light_mode", "浅色模式"), tr("dark_mode", "深色模式")),
-                        listOf("system", "light", "dark").indexOf(value.theme).coerceAtLeast(0), backdrop = LocalToolbarBackdrop.current) { index ->
-                        model.updateSettings { it.copy(theme = listOf("system", "light", "dark")[index]) }
                     }
                 }
                 SettingsHighlightItem("disable_advanced_material") {

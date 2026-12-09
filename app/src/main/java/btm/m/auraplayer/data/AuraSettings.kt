@@ -288,6 +288,19 @@ enum class AppGlassMaterial(val preferenceValue: String) {
     }
 }
 
+enum class SettingsIconStyle(val preferenceValue: String) {
+    NONE("none"),
+    ELEMENT("element"),
+    ROUNDED("rounded"),
+    CIRCLE("circle"),
+    HOLLOW("hollow");
+
+    companion object {
+        fun fromPreference(value: String?): SettingsIconStyle =
+            entries.firstOrNull { it.preferenceValue == value } ?: ROUNDED
+    }
+}
+
 enum class BottomNavigationTab(val key: String) {
     HOME("home"),
     CLOUD("cloud"),
@@ -301,6 +314,7 @@ enum class BottomNavigationTab(val key: String) {
 data class Appearance(
     val navigation: String = "hyper_os_floating",
     val appGlassMaterial: AppGlassMaterial = AppGlassMaterial.GLASS,
+    val settingsIconStyle: SettingsIconStyle = SettingsIconStyle.ROUNDED,
     val navigationOffsetDp: Int = 0,
     val labels: String = "icon_and_text",
     val predictive: Boolean = true,
@@ -459,6 +473,7 @@ class AuraSettings(context: Context) {
         return Appearance(
             navigation = prefs.getString("navigation", "hyper_os_floating")!!,
             appGlassMaterial = AppGlassMaterial.fromPreference(prefs.getString("navigationGlassMaterial", null)),
+            settingsIconStyle = SettingsIconStyle.fromPreference(prefs.getString("settingsIconStyle", null)),
             navigationOffsetDp = prefs.getInt("navigationOffsetDp", 0).coerceIn(NAVIGATION_OFFSET_DP_RANGE),
             labels = prefs.getString("labels", "icon_and_text")!!,
             predictive = prefs.getBoolean("predictive", true),
@@ -547,6 +562,7 @@ class AuraSettings(context: Context) {
         }
         prefs.edit().putString("navigation", v.navigation).putString("labels", v.labels)
             .putString("navigationGlassMaterial", v.appGlassMaterial.preferenceValue)
+            .putString("settingsIconStyle", v.settingsIconStyle.preferenceValue)
             .putInt("navigationOffsetDp", v.navigationOffsetDp)
             .putStringSet("bottomNavigationTabs", v.bottomNavigationTabs.mapTo(mutableSetOf()) { it.key })
             .putBoolean("predictive", v.predictive).putFloat("backMaximum", v.maxBackProgress)

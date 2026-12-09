@@ -38,6 +38,8 @@ class LyricsRepository(
     private val llmConfigProvider: () -> LlmTranslationConfig = { LlmTranslationConfig() },
     private val llmApiKeyProvider: () -> String = { "" },
     private val preferEmbeddedLyricsProvider: () -> Boolean = { true },
+    private val lyricLibraryProvider: () -> LyricLibraryStore? = { null },
+    private val preferLyricLibraryProvider: () -> Boolean = { true },
 ) {
     private val cache = object : LinkedHashMap<String, ResolvedLyrics>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResolvedLyrics>) = size > 24
@@ -62,11 +64,22 @@ class LyricsRepository(
 
     fun resolveLyrics(song: Song): Flow<ResolvedLyrics> = flow {
         synchronized(cache) { cache[song.key] }?.let { emit(it); return@flow }
-        var own = withContext(Dispatchers.IO) {
-            if (song.cloud) readDiskLyrics(song.key) else local(song)
+        val preferLibrary = preferLyricLibraryProvider()
+        val libraryLines = if (preferLibrary) {
+            withContext(Dispatchers.IO) { lyricLibraryProvider()?.lookup(song.title, song.artist).orEmpty() }
+        } else {
+            emptyList()
         }
+        var own = if (libraryLines.isNotEmpty()) {
+            libraryLines
+        } else {
+            withContext(Dispatchers.IO) {
+                if (song.cloud) readDiskLyrics(song.key) else local(song)
+            }
+        }
+        val fromLibrary = libraryLines.isNotEmpty()
         val preferEmbedded = !song.cloud && preferEmbeddedLyricsProvider()
-        val fromCloudDiskCache = song.cloud && own.isNotEmpty()
+        val fromCloudDiskCache = !fromLibrary && song.cloud && own.isNotEmpty()
         var llmVersion: List<LyricLine>? = null
         var networkVersion: List<LyricLine>? = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
 
@@ -78,14 +91,14 @@ class LyricsRepository(
             )
             if (own.isNotEmpty()) {
                 updateResolvedLyrics(song.key, resolved)
-                if (persistCloud && song.cloud) {
+                if (persistCloud && song.cloud && !fromLibrary) {
                     withContext(Dispatchers.IO) { writeDiskLyrics(song.key, own) }
                 }
             }
             emit(resolved)
         }
         if (own.isNotEmpty()) publish()
-        if (fromCloudDiskCache || (preferEmbedded && own.isNotEmpty())) {
+        if (fromLibrary || fromCloudDiskCache || (preferEmbedded && own.isNotEmpty())) {
             val llmConfig = llmConfigProvider()
             val llmApiKey = llmApiKeyProvider()
             if (llmConfig.enabled && !LlmLyricLanguageSupport.isSameLanguage(llmConfig, own)) {
@@ -191,6 +204,16 @@ class LyricsRepository(
                             publish()
                             break
                         }
+                    }
+                }
+                if (own.isEmpty() && !preferLibrary) {
+                    val fallbackLibrary = withContext(Dispatchers.IO) {
+                        lyricLibraryProvider()?.lookup(song.title, song.artist).orEmpty()
+                    }
+                    if (fallbackLibrary.isNotEmpty()) {
+                        own = fallbackLibrary
+                        networkVersion = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
+                        publish()
                     }
                 }
                 if (own.isNotEmpty()) {
