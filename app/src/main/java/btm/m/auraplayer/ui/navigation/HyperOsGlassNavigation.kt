@@ -3,6 +3,7 @@ package btm.m.auraplayer.ui.navigation
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -16,6 +17,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.ui.auraTabImageVector
+import btm.m.auraplayer.ui.hdrGlassHighlight
 import btm.m.auraplayer.ui.rememberModuleNavigationMaterial
 import btm.m.auraplayer.ui.tr
 import btm.m.auraplayer.ui.translucentHyperGlass
@@ -77,7 +79,9 @@ internal fun HyperOsGlassNavigation(
             onSelect(it)
         },
         backdrop = backdrop,
-        modifier = modifier,
+        modifier = modifier.hdrGlassHighlight({ CircleShape }) {
+            if (backdrop == null) 0f else recipe.light(1f)
+        },
         defaultWindowInsetsPadding = false,
         height = height,
         material = GlassNavigationBarDefaults.material().translucentHyperGlass(recipe),
@@ -113,6 +117,7 @@ internal fun HyperOsGlassSearchButton(
         modifier = modifier
             .graphicsLayer { alpha = motionAlpha }
             .blur(motionBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+            .hdrGlassHighlight({ CircleShape }) { if (backdrop == null) 0f else recipe.light(1f) }
             .then(if (enabled) Modifier else Modifier.clearAndSetSemantics {}),
         inheritTopBarMaterial = false,
         backdrop = backdrop,

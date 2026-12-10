@@ -125,7 +125,7 @@ internal fun Modifier.softGlassSurface(
         blurRadius = miuixBlurRadius * blurScale,
         noiseCoefficient = 0f,
     )
-    return this.then(miuixBlur).then(drawBackdrop(
+    val glass = this.then(miuixBlur).then(drawBackdrop(
         backdrop = source,
         shape = { shape },
         effects = effects,
@@ -133,6 +133,9 @@ internal fun Modifier.softGlassSurface(
         layerBlock = layerBlock,
         onDrawSurface = surface,
     ))
+    return if (highlight && navigationMaterial.highlight > 0) {
+        glass.hdrGlassHighlight({ shape }) { navigationMaterial.light(alpha) }
+    } else glass
 }
 
 private fun GlassEffectScope.cornerRadiusPx(): Float = when (val outlineShape = shape) {

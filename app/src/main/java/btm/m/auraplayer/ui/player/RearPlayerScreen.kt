@@ -96,6 +96,7 @@ import btm.m.auraplayer.ui.AppUiStyle
 import btm.m.auraplayer.ui.GlassToolbarIconButton
 import btm.m.auraplayer.ui.LocalAdaptIrregularCovers
 import btm.m.auraplayer.ui.LocalAppUiStyle
+import btm.m.auraplayer.ui.LocalHdrHighlights
 import btm.m.auraplayer.ui.LocalToolbarBackdrop
 import btm.m.auraplayer.ui.fitCoverAspectRatio
 import btm.m.auraplayer.ui.rememberCoverAspectRatio
@@ -1041,6 +1042,7 @@ private fun RearEmbeddedLyricView(
     modifier: Modifier = Modifier,
 ) {
     val latestOnSeek by rememberUpdatedState(onSeek)
+    val hdrHighlights = LocalHdrHighlights.current
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -1056,6 +1058,7 @@ private fun RearEmbeddedLyricView(
             }
         },
         update = { view ->
+            view.hdrHighlights = hdrHighlights
             view.allowParentHorizontalSwipe = allowParentHorizontalSwipe
             view.keepScreenOn = keepScreenOn
             view.tapSeekDelayMs = REAR_LYRIC_TAP_SEEK_DELAY_MS

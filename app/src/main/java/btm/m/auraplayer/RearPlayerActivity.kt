@@ -32,6 +32,7 @@ import btm.m.auraplayer.rear.RearColorMode
 import btm.m.auraplayer.rear.RearScreenLauncher
 import btm.m.auraplayer.ui.AppUiStyle
 import btm.m.auraplayer.ui.LocalAppUiStyle
+import btm.m.auraplayer.ui.ProvideHdrHighlights
 import btm.m.auraplayer.ui.player.RearPlayerScreen
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
@@ -160,12 +161,14 @@ class RearPlayerActivity : ComponentActivity() {
                         palette = settings.palette,
                     ),
                 ) {
-                    RearPlayerScreen(
-                        model = model,
-                        isAodMode = isAodMode,
-                        onKeepScreenOn = ::setKeepScreenOn,
-                        onExit = ::finishAndRemoveTask,
-                    )
+                    ProvideHdrHighlights(window, requested = settings.hdrHighlights && !isAodMode) {
+                        RearPlayerScreen(
+                            model = model,
+                            isAodMode = isAodMode,
+                            onKeepScreenOn = ::setKeepScreenOn,
+                            onExit = ::finishAndRemoveTask,
+                        )
+                    }
                 }
             }
         }

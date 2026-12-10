@@ -869,6 +869,7 @@ internal fun MaterialExpressiveSwitch(
 ) {
     val scheme = rememberActiveExpressiveScheme()
     val alpha = if (enabled) 1f else .38f
+    val hdr = enabled && LocalHdrHighlights.current
     val trackColor by animateColorAsState(
         targetValue = if (checked) scheme.primary else scheme.surfaceContainerHighest,
         animationSpec = m3ExpressiveEffectsSpring(),
@@ -905,7 +906,7 @@ internal fun MaterialExpressiveSwitch(
             .size(trackWidth, trackHeight)
             .alpha(alpha)
             .clip(CircleShape)
-            .background(trackColor)
+            .background(trackColor.hdrHighlight(hdr && checked))
             .then(
                 if (checked) Modifier else Modifier.border(2.dp, borderColor, CircleShape)
             ),
@@ -920,7 +921,7 @@ internal fun MaterialExpressiveSwitch(
                 .offset { androidx.compose.ui.unit.IntOffset(offsetPx.roundToInt(), 0) }
                 .size(thumbSize)
                 .clip(CircleShape)
-                .background(thumbColor),
+                .background(thumbColor.hdrHighlight(hdr && checked)),
             contentAlignment = Alignment.Center,
         ) {
             if (checked) {

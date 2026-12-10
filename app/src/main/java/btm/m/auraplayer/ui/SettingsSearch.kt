@@ -510,6 +510,18 @@ internal fun buildSettingsSearchEntries(
             ),
         )
 
+        add(
+            SettingsSearchEntry(
+                id = "hdr_highlights",
+                category = SettingsSearchCategory.APPEARANCE,
+                title = tr("hdr_highlights", "HDR 高亮效果"),
+                summary = tr("hdr_highlights_summary", "在支持 HDR 的屏幕上增强界面的局部高光"),
+                path = listOf(appearance, tr("appearance_gestures_and_display", "手势与显示")),
+                keywords = listOf("HDR", "brightness", "高光", "亮度"),
+                target = SettingsSearchTarget.Route("appearance_settings"),
+            ),
+        )
+
         // --- Features ---
         add(
             SettingsSearchEntry(

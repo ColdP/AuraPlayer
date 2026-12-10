@@ -12,6 +12,8 @@ import android.graphics.Paint
 import android.view.HapticFeedbackConstants
 import android.view.animation.DecelerateInterpolator
 import android.widget.CompoundButton
+import androidx.compose.ui.graphics.Color as ComposeColor
+import btm.m.auraplayer.ui.toHdrColorLong
 
 /**
  * One UI 9 形态开关：胶囊轨道与内嵌圆钮，全部绘制在 `onDraw()` 中完成。
@@ -38,6 +40,13 @@ class BoSwitchView(
     private var position = if (checked) 1f else 0f
     private var userListener: OnCheckedChangeListener? = null
     private var suppressListener = false
+    internal var controlled = false
+    internal var hdrHighlights = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
 
     init {
         buttonDrawable = null
@@ -72,6 +81,10 @@ class BoSwitchView(
         if (isChecked == checked) return
         super.setChecked(checked)
         animateTo(if (checked) 1f else 0f)
+    }
+
+    override fun toggle() {
+        if (controlled) userListener?.onCheckedChanged(this, !isChecked) else super.toggle()
     }
 
     /** 程序同步外部状态时更新勾选状态并触发动画，而不回调 [OnCheckedChangeListener]。 */
@@ -126,7 +139,9 @@ class BoSwitchView(
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val alpha = if (isEnabled) 255 else 90
 
-        paint.color = blend(trackOff, trackOn, position)
+        val track = blend(trackOff, trackOn, position)
+        val hdr = hdrHighlights && isEnabled && position > 0f
+        if (hdr) paint.setColor(ComposeColor(track).toHdrColorLong(position)) else paint.color = track
         paint.alpha = alpha
         val radius = h / 2f
         canvas.drawRoundRect(left, top, left + w, top + h, radius, radius, paint)
@@ -135,7 +150,7 @@ class BoSwitchView(
         val diameter = h - inset * 2f
         val travel = w - diameter - inset * 2f
         val cx = left + inset + diameter / 2f + travel * position
-        paint.color = thumbColor
+        if (hdr) paint.setColor(ComposeColor(thumbColor).toHdrColorLong(position)) else paint.color = thumbColor
         paint.alpha = alpha
         canvas.drawCircle(cx, top + h / 2f, diameter / 2f, paint)
     }

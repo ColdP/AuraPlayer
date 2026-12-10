@@ -536,6 +536,7 @@ internal fun OneUiSwitch(
     val widgets = rememberActiveOneUiWidgets()
     val latestOnCheckedChange by rememberUpdatedState(onCheckedChange)
     val latestEnabled by rememberUpdatedState(enabled)
+    val hdrHighlights = LocalHdrHighlights.current
     AndroidView(
         modifier = modifier,
         factory = {
@@ -545,11 +546,13 @@ internal fun OneUiSwitch(
                 }
             }.apply {
                 isEnabled = enabled
+                controlled = true
             }
         },
         update = { view ->
             widgets.syncSwitch(view)
             view.isEnabled = enabled
+            view.hdrHighlights = hdrHighlights
             view.setCheckedProgrammatic(checked)
         },
     )

@@ -160,7 +160,7 @@ internal fun Modifier.miuixHyperGlassSurface(
     if (!LocalAdvancedMaterialEnabled.current || backdrop == null || !isRuntimeShaderSupported()) {
         return background(fill.copy(alpha = alpha), shape)
     }
-    return glassPanel(
+    val panel = glassPanel(
         backdrop = backdrop,
         shape = glassShape,
         material = material.translucentHyperGlass(navigationMaterial),
@@ -170,6 +170,9 @@ internal fun Modifier.miuixHyperGlassSurface(
         shading = false,
         fallback = Modifier.background(fill.copy(alpha = 1f), shape),
     )
+    return if (stroke == null) panel else panel.hdrGlassHighlight({ glassShape }) {
+        (navigationMaterial?.light(alpha) ?: alpha) * stroke.color.alpha
+    }
 }
 
 @Composable

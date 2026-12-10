@@ -113,19 +113,21 @@ internal fun Modifier.drawLiquidGlassBackdrop(
         )
     }
     if (useMochi && usesMochiGlass(followAppGlassMaterial)) {
-        return mochiGlassBackdrop(
+        val glass = mochiGlassBackdrop(
             backdrop, shape(), thick = thick, alpha = glassAlpha,
             shadowAlpha = { shadow?.invoke()?.alpha ?: 0f },
             layerBlock = layerBlock, onDrawSurface = onDrawSurface,
             exportedBackdrop = exportedBackdrop, exportedLayer = exportedMochiLayer,
             foregroundBackdrop = foregroundBackdrop,
         )
+        return if (highlight == null) glass else glass.hdrGlassHighlight(shape) { highlight()?.alpha ?: 0f }
     }
-    return drawBackdrop(
+    val glass = drawBackdrop(
         backdrop = backdrop, shape = shape, effects = effects, highlight = highlight, shadow = shadow,
         innerShadow = innerShadow, layerBlock = layerBlock, exportedBackdrop = exportedBackdrop,
         onDrawSurface = onDrawSurface,
     )
+    return if (highlight == null) glass else glass.hdrGlassHighlight(shape) { highlight()?.alpha ?: 0f }
 }
 
 /** Mochi 0.3.0 exposes its renderer through Box-based components. Its draw node also

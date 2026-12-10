@@ -2002,6 +2002,7 @@ private fun FullPlayerChromeAndLyricsLayer(
         }
         val mainLyricScale = effectiveLyricScale * lyricScaleMultiplier(appearance.mainLyricScalePercent)
         val bgLyricScale = effectiveLyricScale * lyricScaleMultiplier(appearance.bgLyricScalePercent)
+        val hdrHighlights = LocalHdrHighlights.current
         Box(
             lyricBoxModifier
                 .graphicsLayer {
@@ -2050,6 +2051,7 @@ private fun FullPlayerChromeAndLyricsLayer(
                     AndroidView(
                         factory = { PlayerLyricView(it, uiScale) },
                         update = {
+                            it.hdrHighlights = hdrHighlights
                             val lyricTilt = if (appearance.spatialLyrics) {
                                 scaleSpatialParallaxTilt(spatialTilt, appearance.spatialLyricsSensitivity)
                             } else {

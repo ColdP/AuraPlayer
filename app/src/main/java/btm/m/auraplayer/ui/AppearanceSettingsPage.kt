@@ -22,9 +22,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
@@ -45,6 +49,8 @@ import btm.m.auraplayer.data.UI_SCALE_PERCENT_HUNDREDTHS_RANGE
 import btm.m.auraplayer.data.UiScalePreset
 import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
 import btm.m.auraplayer.ui.navigation.NavigationStyle
+import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
@@ -66,6 +72,7 @@ fun AppearanceSettingsPage(
         else -> systemDark
     }
     val listState = rememberLazyListState()
+    var confirmHdr by rememberSaveable { mutableStateOf(false) }
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
             "theme_mode" -> 0
@@ -73,7 +80,7 @@ fun AppearanceSettingsPage(
             "navigation_style", "navigation_material", "bottom_navigation_content",
             "navigation_labels", "nav_vertical_offset",
             -> 2
-            "predictive_back", "back_maximum", "adapt_irregular_covers", "select_language", "ui_scale" -> 3
+            "predictive_back", "back_maximum", "adapt_irregular_covers", "hdr_highlights", "select_language", "ui_scale" -> 3
             else -> null
         }
     }
@@ -159,9 +166,68 @@ fun AppearanceSettingsPage(
                 InlineSettingControl(InlineSettingKey.PREDICTIVE_BACK, model)
                 InlineSettingControl(InlineSettingKey.BACK_MAXIMUM, model)
                 InlineSettingControl(InlineSettingKey.ADAPT_IRREGULAR_COVERS, model)
+                SettingsHighlightItem("hdr_highlights") {
+                    SwitchPreference(
+                        title = tr("hdr_highlights", "HDR 高亮效果"),
+                        summary = tr("hdr_highlights_summary", "在支持 HDR 的屏幕上增强界面的局部高光"),
+                        checked = value.hdrHighlights,
+                        onCheckedChange = { checked ->
+                            if (checked) {
+                                confirmHdr = true
+                            } else {
+                                model.updateSettings { it.copy(hdrHighlights = false) }
+                            }
+                        },
+                    )
+                }
                 InlineSettingControl(InlineSettingKey.SELECT_LANGUAGE, model)
                 SettingsHighlightItem("ui_scale") { UiScalePreference(model) }
             }
+        }
+    }
+    HdrHighlightsConfirmation(
+        show = confirmHdr,
+        onDismiss = { confirmHdr = false },
+        onConfirm = {
+            confirmHdr = false
+            model.updateSettings { it.copy(hdrHighlights = true) }
+        },
+    )
+}
+
+@Composable
+private fun HdrHighlightsConfirmation(show: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    var seconds by remember(show) { mutableIntStateOf(3) }
+    LaunchedEffect(show) {
+        if (show) {
+            while (seconds > 0) {
+                delay(1_000L)
+                seconds--
+            }
+        }
+    }
+    WindowDialog(
+        show = show,
+        title = tr("hdr_highlights", "HDR 高亮效果"),
+        summary = tr(
+            "hdr_highlights_warning",
+            "开启后，支持 HDR 的屏幕会提高界面局部高光的亮度，可能增加屏幕功耗、加快电量消耗。你可以随时在外观设置中关闭此效果。",
+        ),
+        titleTextAlign = TextAlign.Start,
+        summaryTextAlign = TextAlign.Start,
+        onDismissRequest = onDismiss,
+    ) {
+        GlassDialogButton(
+            onClick = onConfirm,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = show && seconds == 0,
+            colors = ButtonDefaults.buttonColorsPrimary(),
+        ) {
+            val gotIt = tr("got_it", "了解")
+            val label = if (show && seconds > 0) {
+                tr("hdr_highlights_countdown", "%1\$s (%2\$ds)").format(gotIt, seconds)
+            } else gotIt
+            Text(label)
         }
     }
 }

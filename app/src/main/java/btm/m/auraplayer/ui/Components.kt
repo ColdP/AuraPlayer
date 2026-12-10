@@ -173,7 +173,20 @@ fun SwitchPreference(title: String, summary: String? = null, checked: Boolean, e
         }
         AppUiStyle.HYPER -> Unit
     }
-    top.yukonga.miuix.kmp.preference.SwitchPreference(checked = checked, onCheckedChange = onCheckedChange, title = title, summary = summary, enabled = enabled, insideMargin = CompactPreferencePadding)
+    val scheme = MiuixTheme.colorScheme
+    val hdr = LocalHdrHighlights.current
+    top.yukonga.miuix.kmp.preference.SwitchPreference(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        title = title,
+        summary = summary,
+        switchColors = top.yukonga.miuix.kmp.basic.SwitchDefaults.switchColors(
+            checkedTrackColor = scheme.primary.hdrHighlight(hdr),
+            checkedThumbColor = scheme.onPrimary.hdrHighlight(hdr),
+        ),
+        enabled = enabled,
+        insideMargin = CompactPreferencePadding,
+    )
 }
 
 @Composable

@@ -15,8 +15,10 @@ import android.util.LruCache
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import androidx.compose.ui.graphics.Color as ComposeColor
 import btm.m.auraplayer.playback.LyricTheme
 import btm.m.auraplayer.playback.TokyoSceneLandmark
+import btm.m.auraplayer.ui.toHdrColorLong
 import btm.m.auraplayer.ui.player.CityWalkBillboardStyle
 import btm.m.auraplayer.ui.player.LyricPvEffect
 import btm.m.auraplayer.ui.player.lyricThemeSpec
@@ -203,6 +205,20 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         }
     }
     private var inkArgb: Int = Color.WHITE
+    internal var hdrHighlights = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+    private var drawHdrHighlights = false
+
+    private fun lyricColor(r: Float, g: Float, b: Float, alpha: Float, strength: Float): Long {
+        val opacity = alpha.coerceIn(0f, 1f)
+        if (!drawHdrHighlights) return Color.pack(r, g, b, opacity)
+        return ComposeColor(r, g, b, opacity).toHdrColorLong(strength)
+    }
+
     private val colors = object : LyricWordRenderer.Colors {
         override fun ink(alpha: Float, emphasis: Float, backing: Boolean): Long {
             val base = inkArgb
@@ -211,14 +227,14 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             val r = (Color.red(base) + (Color.red(tint) - Color.red(base)) * blend) / 255f
             val g = (Color.green(base) + (Color.green(tint) - Color.green(base)) * blend) / 255f
             val b = (Color.blue(base) + (Color.blue(tint) - Color.blue(base)) * blend) / 255f
-            return Color.pack(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f), alpha.coerceIn(0f, 1f))
+            return lyricColor(r, g, b, alpha, if (backing) emphasis * .65f else emphasis)
         }
         override fun white(alpha: Float, gain: Float): Long {
             val tint = if (lyricTheme != LyricTheme.BLUR) themeSpec.accentArgb else inkArgb
             val r = (Color.red(tint) + (255 - Color.red(tint)) * 0.35f) / 255f
             val g = (Color.green(tint) + (255 - Color.green(tint)) * 0.35f) / 255f
             val b = (Color.blue(tint) + (255 - Color.blue(tint)) * 0.35f) / 255f
-            return Color.pack(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f), alpha.coerceIn(0f, 1f))
+            return lyricColor(r, g, b, alpha, gain)
         }
         override fun glowGain(glow: Float) = themeSpec.wordGlowBoost
     }
@@ -442,6 +458,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        drawHdrHighlights = hdrHighlights && canvas.isHardwareAccelerated
         super.onDraw(canvas)
         if (rows.isEmpty()) return
         // HyperChanger's lock-screen renderer fades the lyric band at its two edges after the
@@ -780,7 +797,15 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
                 }
                 if (row.line.hasWords() && focused && visualFocus < 0) words.draw(canvas, row.line, row.main, row.paint, row.xs,
                     emphasis[i], sharpAlpha, sharpAlpha * .4f, 1.8f * d, true, 0, ms, row.glow, colors)
-                else { row.paint.color = inkArgb; row.paint.alpha = (sharpAlpha * 255).toInt(); row.main.draw(canvas) }
+                else {
+                    if (drawHdrHighlights && focused && visualFocus < 0) {
+                        row.paint.setColor(ComposeColor(inkArgb).copy(alpha = sharpAlpha).toHdrColorLong(emphasis[i]))
+                    } else {
+                        row.paint.color = inkArgb
+                        row.paint.alpha = (sharpAlpha * 255).toInt()
+                    }
+                    row.main.draw(canvas)
+                }
                 row.paint.clearShadowLayer()
                 var underY = row.main.height.toFloat()
                 row.bg?.let { bg ->
