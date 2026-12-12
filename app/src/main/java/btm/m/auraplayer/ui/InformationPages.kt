@@ -69,7 +69,7 @@ fun AboutPage(
         LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { AboutAdvancedMaterialHeader({}, { taps++; if (taps >= 5) { taps = 0; confetti++ } }) }
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                     Row(Modifier.fillMaxWidth().clickable { openUrl(context, "https://coldp.github.io/OfficialSite") }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.btm_m_avatar), "btm_m", Modifier.size(52.dp).clip(CircleShape), contentScale = ContentScale.Crop)
                         Column(Modifier.padding(start = 14.dp).weight(1f)) {
@@ -81,7 +81,7 @@ fun AboutPage(
                 }
             }
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         DeviceInfoItem(marketName, tr("device_model", "设备型号"))
                         DeviceInfoItem("${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})", tr("android_version", "Android 版本"))
@@ -90,7 +90,7 @@ fun AboutPage(
                 }
             }
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                     Preference(tr("official_website", "官网"), websiteUrl) { openUrl(context, websiteUrl) }
                     Preference(tr("license", "LICENSE"), "AGPL-3.0-or-later") { open("license") }
                     Preference(tr("github_repository", "GitHub Repository"), "github.com/ColdP/AuraPlayer") { openUrl(context, "https://github.com/ColdP/AuraPlayer") }
@@ -99,7 +99,7 @@ fun AboutPage(
                 }
             }
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                     Preference(tr("user_agreement", "用户协议")) { open("agreement") }
                     Preference(tr("disclaimer", "免责声明")) { open("disclaimer") }
                     Preference(tr("privacy", "隐私政策")) { open("privacy") }

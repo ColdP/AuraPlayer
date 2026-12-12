@@ -22,14 +22,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,7 +62,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -74,26 +70,26 @@ import btm.m.auraplayer.data.ArchiveSongStat
 import btm.m.auraplayer.data.HomeSidebarConfig
 import btm.m.auraplayer.data.ListenTimeSlot
 import btm.m.auraplayer.data.ListeningArchiveSnapshot
-import btm.m.auraplayer.ui.player.neutralSheetMaterial
-import btm.m.auraplayer.ui.player.sheetForeground
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
-import com.kyant.backdrop.Backdrop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Album1
 import top.yukonga.miuix.kmp.icon.symbol.Music1
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.Text as MochiText
+import ui.feice.mochi.list.MochiListRow
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -329,7 +325,6 @@ internal fun HomeSidebarPosterSheet(
     cloudDisabled: Boolean,
     avatarUri: String,
     rawDisplayName: String,
-    backdrop: Backdrop?,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -341,7 +336,6 @@ internal fun HomeSidebarPosterSheet(
     var busy by remember { mutableStateOf(false) }
 
     val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) rememberActiveExpressiveScheme() else null
-    val foreground = sheetForeground()
     val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
 
     val safeDisplayName = remember(rawDisplayName) { sanitizePosterUserName(rawDisplayName) }
@@ -439,27 +433,17 @@ internal fun HomeSidebarPosterSheet(
         }
     }
 
-    val sheetModifier = if (expressive != null) {
-        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        Modifier.clip(sheetShape).background(expressive.surfaceContainerLow, sheetShape)
-    } else {
-        Modifier.neutralSheetMaterial(backdrop)
-    }
-
-    OverlayBottomSheet(
+    AuraActionSheet(
         show = show,
         onDismissRequest = { if (!busy) onDismiss() },
-        modifier = sheetModifier,
-        backgroundColor = Color.Transparent,
-        insideMargin = DpSize(0.dp, 0.dp),
-        dragHandleColor = expressive?.onSurfaceVariant?.copy(alpha = 0.42f) ?: foreground.copy(alpha = 0.45f),
-        allowDismiss = !busy,
+        title = tr("sidebar_generate_poster", "生成海报"),
+        containerColor = expressive?.surfaceContainerLow ?: Color.Unspecified,
+        dismissEnabled = !busy,
+        enableDropdownNavigation = true,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(top = 6.dp, bottom = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -495,10 +479,6 @@ internal fun HomeSidebarPosterSheet(
 
             // Display items + Resolution dropdowns
             val allSections = SidebarPosterSection.entries
-            val sectionLabels = allSections.map { sidebarPosterSectionLabel(it) }
-            val selectedSectionIndices = allSections.mapIndexedNotNull { idx, section ->
-                idx.takeIf { section in selectedSections }
-            }.toSet()
             val sectionsSummary = if (selectedSections.size == allSections.size) {
                 tr("sidebar_poster_sections_all", "全部显示")
             } else {
@@ -506,54 +486,36 @@ internal fun HomeSidebarPosterSheet(
             }
             val qualities = SidebarPosterQuality.entries
             val qualityLabels = qualities.map { sidebarPosterQualityLabel(it) }
-            val dropdownCardBg = when {
-                expressive != null -> expressive.surfaceContainer
-                LocalAppUiStyle.current == AppUiStyle.ONE -> Color(rememberActiveOneUiPalette().cardAlt)
-                else -> MiuixTheme.colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.72f else 0.86f)
-            }
-            val dropdownDivider = when {
-                expressive != null -> expressive.outlineVariant.copy(alpha = 0.45f)
-                LocalAppUiStyle.current == AppUiStyle.ONE -> Color(rememberActiveOneUiPalette().divider)
-                else -> MiuixTheme.colorScheme.outline.copy(alpha = if (isDark) 0.22f else 0.14f)
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(dropdownCardBg),
-            ) {
-                GlassMultiSelectDropdownPreference(
+            AuraSheetListCard {
+                MochiSheetDropdown(
+                    items = allSections.map { section ->
+                        val selected = section in selectedSections
+                        DropdownItem(
+                            text = sidebarPosterSectionLabel(section),
+                            selected = selected,
+                            enabled = !selected || selectedSections.size > 1,
+                            onClick = {
+                                selectedSections = if (selected) selectedSections - section else selectedSections + section
+                            },
+                        )
+                    },
                     title = tr("sidebar_poster_sections", "显示项目"),
-                    items = sectionLabels,
-                    selectedIndices = selectedSectionIndices,
-                    summaryText = sectionsSummary,
                     enabled = !busy,
-                    backdrop = backdrop,
-                    showValueOnEnd = true,
-                    requireSelection = true,
-                ) { index ->
-                    val target = allSections.getOrNull(index) ?: return@GlassMultiSelectDropdownPreference
-                    selectedSections = if (target in selectedSections) {
-                        val next = selectedSections - target
-                        next.ifEmpty { selectedSections }
-                    } else {
-                        selectedSections + target
-                    }
+                    dismissOnSelection = false,
+                ) { toggle, available ->
+                    MochiSheetListRow(
+                        title = tr("sidebar_poster_sections", "显示项目"),
+                        value = sectionsSummary,
+                        chevron = true,
+                        enabled = available,
+                        onClick = toggle,
+                    )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(0.75.dp)
-                        .background(dropdownDivider),
-                )
-                GlassDropdownPreference(
+                MochiSheetChoice(
                     title = tr("sidebar_poster_quality", "清晰度"),
                     items = qualityLabels,
                     selectedIndex = qualities.indexOf(selectedQuality).coerceAtLeast(0),
                     enabled = !busy,
-                    backdrop = backdrop,
-                    showValueOnEnd = true,
                 ) { index ->
                     selectedQuality = qualities[index]
                 }
@@ -564,30 +526,31 @@ internal fun HomeSidebarPosterSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                GlassDialogButton(
+                MochiButton(
                     onClick = { performAction(share = true) },
                     modifier = Modifier.weight(1f),
                     enabled = !busy,
+                    style = MochiButtonStyle.Tonal,
                 ) {
-                    Text(tr("share", "分享"))
+                    MochiText(tr("share", "分享"))
                 }
-                GlassDialogButton(
+                MochiButton(
                     onClick = { performAction(share = false) },
                     modifier = Modifier.weight(1f),
                     enabled = !busy,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
                 ) {
-                    Text(tr("save", "保存"))
+                    MochiText(tr("save", "保存"))
                 }
             }
 
             // [全宽按钮 取消]
-            GlassDialogButton(
-                onClick = { onDismiss() },
+            MochiButton(
+                onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !busy,
+                style = MochiButtonStyle.Tonal,
             ) {
-                Text(tr("cancel", "取消"))
+                MochiText(tr("cancel", "取消"))
             }
         }
     }

@@ -8,7 +8,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.playback.*
@@ -559,8 +558,6 @@ private fun CountdownPowerWarningDialog(
         show = show,
         title = title,
         summary = summary,
-        titleTextAlign = TextAlign.Start,
-        summaryTextAlign = TextAlign.Start,
         onDismissRequest = onDismiss,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

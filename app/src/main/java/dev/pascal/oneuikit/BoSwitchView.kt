@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.view.HapticFeedbackConstants
+import btm.m.auraplayer.ui.performAuraHapticFeedback
 import android.view.animation.DecelerateInterpolator
 import android.widget.CompoundButton
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -41,7 +42,7 @@ class BoSwitchView(
     private var userListener: OnCheckedChangeListener? = null
     private var suppressListener = false
     internal var controlled = false
-    internal var hdrHighlights = false
+    internal var hdrPeakGain = 1f
         set(value) {
             if (field == value) return
             field = value
@@ -107,7 +108,7 @@ class BoSwitchView(
     /** 点击时触发一次确认触觉反馈。 */
     override fun performClick(): Boolean {
         val handled = super.performClick()
-        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        this.performAuraHapticFeedback(HapticFeedbackConstants.CONFIRM)
         return handled
     }
 
@@ -140,8 +141,8 @@ class BoSwitchView(
         val alpha = if (isEnabled) 255 else 90
 
         val track = blend(trackOff, trackOn, position)
-        val hdr = hdrHighlights && isEnabled && position > 0f
-        if (hdr) paint.setColor(ComposeColor(track).toHdrColorLong(position)) else paint.color = track
+        val hdr = hdrPeakGain > 1f && isEnabled && position > 0f
+        if (hdr) paint.setColor(ComposeColor(track).toHdrColorLong(hdrPeakGain, position)) else paint.color = track
         paint.alpha = alpha
         val radius = h / 2f
         canvas.drawRoundRect(left, top, left + w, top + h, radius, radius, paint)
@@ -150,7 +151,7 @@ class BoSwitchView(
         val diameter = h - inset * 2f
         val travel = w - diameter - inset * 2f
         val cx = left + inset + diameter / 2f + travel * position
-        if (hdr) paint.setColor(ComposeColor(thumbColor).toHdrColorLong(position)) else paint.color = thumbColor
+        if (hdr) paint.setColor(ComposeColor(thumbColor).toHdrColorLong(hdrPeakGain, position)) else paint.color = thumbColor
         paint.alpha = alpha
         canvas.drawCircle(cx, top + h / 2f, diameter / 2f, paint)
     }

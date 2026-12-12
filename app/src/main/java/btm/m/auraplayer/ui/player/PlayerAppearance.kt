@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import btm.m.auraplayer.data.HdrCoverLabel
 import btm.m.auraplayer.playback.*
 import coil3.compose.AsyncImage
 import coil3.SingletonImageLoader
@@ -505,6 +506,8 @@ internal fun AnimatedPlayerArtwork(
     placeholderBackgroundColor: Color = Color.Transparent,
     slideDistancePx: Float? = null,
     onAspectRatioResolved: ((Float) -> Unit)? = null,
+    hdrEligible: Boolean = true,
+    hdrLabel: HdrCoverLabel? = null,
 ) {
     var current by remember { mutableStateOf(artwork) }
     var currentKey by remember { mutableStateOf(transitionKey) }
@@ -569,6 +572,9 @@ internal fun AnimatedPlayerArtwork(
             .then(if (blurDp > 0.01f) Modifier.blur(blurDp.dp, BlurredEdgeTreatment(shape)) else Modifier)
     }
     val context = LocalContext.current
+    val hdrDatabase = playerHdrCoverDatabase(hdrEligible)
+    val hdrRevision = hdrDatabase?.gainRevision?.collectAsState()?.value
+    val hdrGeneration = remember(hdrDatabase, current, currentKey, hdrRevision) { hdrDatabase?.cacheGeneration }
     val previousRequest = remember(previous, context) {
         previous?.let {
             val placeholderKey = findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), it)?.key
@@ -580,13 +586,16 @@ internal fun AnimatedPlayerArtwork(
                 .build()
         }
     }
-    val currentRequest = remember(current, context) {
+    val currentRequest = remember(current, context, hdrDatabase, hdrGeneration, hdrLabel) {
         val placeholderKey = findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), current)?.key
         ImageRequest.Builder(context)
             .data(current)
             .size(1600)
             .precision(Precision.INEXACT)
-            .apply { if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey) }
+            .apply {
+                if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey)
+                applyPlayerHdrCover(hdrDatabase, hdrGeneration, hdrLabel, current)
+            }
             .build()
     }
     val previousOnTop = animation == CoverAnimation.STACK

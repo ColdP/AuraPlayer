@@ -178,7 +178,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         item("island_lyrics_provider") {
             SeamlessCard(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.5.dp,
+                cornerRadius = 26.dp,
                 insideMargin = PaddingValues(0.dp),
             ) {
                 GlassDropdownPreference(
@@ -196,7 +196,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         item("island_lyrics_master") {
             SeamlessCard(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.5.dp,
+                cornerRadius = 26.dp,
                 insideMargin = PaddingValues(0.dp),
             ) {
                 SwitchPreference(

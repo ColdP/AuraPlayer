@@ -21,18 +21,24 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.compose.runtime.*
 import btm.m.auraplayer.data.*
+import btm.m.auraplayer.lyrics.LlmTranslationCacheEntry
 import btm.m.auraplayer.lyrics.LlmTranslationConfig
 import btm.m.auraplayer.lyrics.LlmTranslator
 import btm.m.auraplayer.playback.PlaybackService
 import btm.m.auraplayer.playback.SleepTimerEnd
 import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 
 internal const val HEARTBEAT_PLAYBACK_MODE = 3
 internal const val ROAMING_PLAYBACK_MODE = 4
+
+internal enum class LlmRegenerationStatus { Started, Succeeded, Failed, SetupRequired }
+
+internal data class LlmRegenerationNotice(val status: LlmRegenerationStatus, val songTitle: String)
 
 class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private data class HeartbeatQueue(
@@ -161,10 +167,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var hasDualTranslationSources by mutableStateOf(false); private set
     private var resolvedLyricsVariant: btm.m.auraplayer.lyrics.ResolvedLyrics? = null
     private val lyricPreferences = btm.m.auraplayer.lyrics.LyricPreferences(application)
+    val lyricReaderPreferences = btm.m.auraplayer.lyrics.LyricReaderPreferences(application)
     var lyricSize by mutableStateOf(lyricPreferences.size); private set
     fun changeLyricSize(value: btm.m.auraplayer.lyrics.LyricSize) {
         lyricSize = value; lyricPreferences.size = value
     }
+    fun rememberSongForLyrics(song: btm.m.auraplayer.data.Song) { knownSongs[song.key] = song }
+    fun songForLyrics(key: String): btm.m.auraplayer.data.Song? = knownSongs[key] ?: current?.takeIf { it.key == key }
     var position by mutableLongStateOf(0L); private set
     var duration by mutableLongStateOf(0L); private set
     var queue by mutableStateOf<List<Song>>(emptyList()); private set
@@ -1130,6 +1139,53 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    private val llmRegenerationEvents = Channel<LlmRegenerationNotice>(Channel.BUFFERED)
+    internal val llmRegenerationNotices = llmRegenerationEvents.receiveAsFlow()
+    internal var llmRegenerationInProgress by mutableStateOf(false)
+        private set
+    internal var llmRegenerationRevision by mutableIntStateOf(0)
+        private set
+
+    internal fun regenerateLlmTranslation(entry: LlmTranslationCacheEntry, prompt: String): Boolean {
+        if (llmRegenerationInProgress) return false
+        val store = app.llmTranslation
+        val config = store.state.value
+        val apiKey = store.apiKeyFor(config.provider)
+        if (!config.enabled || apiKey.isBlank() || config.activeModel().isBlank()) {
+            llmRegenerationEvents.trySend(LlmRegenerationNotice(LlmRegenerationStatus.SetupRequired, entry.songTitle))
+            return false
+        }
+
+        llmRegenerationInProgress = true
+        llmRegenerationEvents.trySend(LlmRegenerationNotice(LlmRegenerationStatus.Started, entry.songTitle))
+        viewModelScope.launch {
+            val updated = try {
+                LlmTranslator.regenerateCachedEntry(
+                    entry = entry,
+                    config = config,
+                    apiKey = apiKey,
+                    cacheRoot = app.cacheDir,
+                    additionalStylePrompt = prompt,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } finally {
+                llmRegenerationInProgress = false
+            }
+            val status = if (updated != null) {
+                llmRegenerationRevision++
+                notifyLlmTranslationCacheChanged()
+                LlmRegenerationStatus.Succeeded
+            } else {
+                LlmRegenerationStatus.Failed
+            }
+            llmRegenerationEvents.trySend(LlmRegenerationNotice(status, entry.songTitle))
+        }
+        return true
+    }
+
     fun notifyLlmTranslationCacheChanged(songKey: String? = null) {
         LlmTranslator.clearMemoryCache()
         if (songKey == null) lyricRepository.clear() else lyricRepository.invalidate(songKey)
@@ -1867,8 +1923,22 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         searchCategory = availableSearchCategory(category, searchCloud)
         submitSearch()
     }
-    private fun submitSearch() {
-        searchJob?.cancel(); searchHits = emptyList(); searchResults = emptyList(); searchHasMore = false
+    internal suspend fun refreshSearch() {
+        if (searchQuery.isBlank() || searching) return
+        submitSearch(keepResults = true)
+        val request = queries.value
+        combine(queries, snapshotFlow { searching }) { current, loading ->
+            current != request || !loading
+        }.first { it }
+    }
+
+    private fun submitSearch(keepResults: Boolean = false) {
+        searchJob?.cancel()
+        if (!keepResults) {
+            searchHits = emptyList()
+            searchResults = emptyList()
+            searchHasMore = false
+        }
         searching = searchQuery.isNotBlank()
         queries.value = MusicSearchRequest(searchQuery, searchCloud, searchCategory, settings.value.cloudSearchSource, ++searchRevision)
     }

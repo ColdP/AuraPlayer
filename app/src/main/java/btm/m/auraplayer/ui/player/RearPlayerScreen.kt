@@ -96,7 +96,8 @@ import btm.m.auraplayer.ui.AppUiStyle
 import btm.m.auraplayer.ui.GlassToolbarIconButton
 import btm.m.auraplayer.ui.LocalAdaptIrregularCovers
 import btm.m.auraplayer.ui.LocalAppUiStyle
-import btm.m.auraplayer.ui.LocalHdrHighlights
+import btm.m.auraplayer.ui.LocalHdrLyricPeakGain
+import btm.m.auraplayer.data.hdrCoverLabel
 import btm.m.auraplayer.ui.LocalToolbarBackdrop
 import btm.m.auraplayer.ui.fitCoverAspectRatio
 import btm.m.auraplayer.ui.rememberCoverAspectRatio
@@ -792,6 +793,7 @@ fun RearPlayerScreen(
                         enabled = true,
                         shape = coverShape,
                         onAspectRatioResolved = if (adaptIrregular) ({ measuredRearRatio = it }) else null,
+                        hdrLabel = song.hdrCoverLabel(),
                     )
                 }
             }
@@ -1042,7 +1044,7 @@ private fun RearEmbeddedLyricView(
     modifier: Modifier = Modifier,
 ) {
     val latestOnSeek by rememberUpdatedState(onSeek)
-    val hdrHighlights = LocalHdrHighlights.current
+    val hdrPeakGain = LocalHdrLyricPeakGain.current
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -1058,7 +1060,7 @@ private fun RearEmbeddedLyricView(
             }
         },
         update = { view ->
-            view.hdrHighlights = hdrHighlights
+            view.hdrPeakGain = hdrPeakGain
             view.allowParentHorizontalSwipe = allowParentHorizontalSwipe
             view.keepScreenOn = keepScreenOn
             view.tapSeekDelayMs = REAR_LYRIC_TAP_SEEK_DELAY_MS

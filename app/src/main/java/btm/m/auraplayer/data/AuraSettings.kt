@@ -90,7 +90,6 @@ data class SearchSettingsConfig(
     val fullScreenDarkenPercent: Int = 0,
     val searchLyrics: Boolean = true,
 ) {
-    internal val fullScreenBlurScale: Float get() = 1f + fullScreenBlurPercent / 100f
 
     internal fun categories(scope: SearchContentScope, cloudSource: String): List<SearchCategory> {
         val netease = scope == SearchContentScope.CLOUD && cloudSource != PROVIDER_QQ
@@ -271,6 +270,7 @@ data class HomeBannerConfig(
     val imagePath: String = "",
     val motionPlayMode: BannerMotionPlayMode = BannerMotionPlayMode.LOOP,
     val styleConfigs: Map<LocalBannerStyle, LocalBannerStyleConfig> = emptyMap(),
+    val followTarget: HomeBannerTarget? = null,
 ) {
     fun styleConfig(targetStyle: LocalBannerStyle = style): LocalBannerStyleConfig =
         (styleConfigs[targetStyle] ?: defaultLocalBannerStyleConfig(targetStyle)).normalized()
@@ -338,6 +338,16 @@ enum class LiquidGlassVersion(val number: Int) {
     }
 }
 
+enum class SettingsIconFamily(val preferenceValue: String) {
+    HYPER_OS("hyper_os"),
+    IOS("ios");
+
+    companion object {
+        fun fromPreference(value: String?): SettingsIconFamily =
+            entries.firstOrNull { it.preferenceValue == value } ?: HYPER_OS
+    }
+}
+
 enum class SettingsIconStyle(val preferenceValue: String) {
     NONE("none"),
     ELEMENT("element"),
@@ -379,7 +389,10 @@ data class Appearance(
     val navigation: String = "hyper_os_floating",
     val appGlassMaterial: AppGlassMaterial = AppGlassMaterial.GLASS,
     val liquidGlassVersion: LiquidGlassVersion = LiquidGlassVersion.V26,
+    val settingsIconFamily: SettingsIconFamily = SettingsIconFamily.HYPER_OS,
     val settingsIconStyle: SettingsIconStyle = SettingsIconStyle.ROUNDED,
+    val hapticStrength: HapticStrength = HapticStrength.DEFAULT,
+    val customHapticStrengthTenths: Int = DEFAULT_HAPTIC_STRENGTH_TENTHS,
     val navigationOffsetDp: Int = 0,
     val uiScalePreset: UiScalePreset = UiScalePreset.PERCENT_100,
     val customUiScalePercentHundredths: Int = DEFAULT_UI_SCALE_PERCENT * 100,
@@ -403,6 +416,8 @@ data class Appearance(
     val disableAdvancedMaterial: Boolean = false,
     val adaptIrregularCovers: Boolean = false,
     val hdrHighlights: Boolean = false,
+    val hdrCoverArt: Boolean = false,
+    val hdrControlPeakGain: Float = DEFAULT_HDR_PEAK_GAIN,
     /** Which cloud provider(s) the Cloud tab shows: "netease", "qq" or "all". */
     val cloudSource: String = "all",
     /** Cloud search provider, independent of the providers displayed in the Cloud tab. */
@@ -428,6 +443,7 @@ data class Appearance(
     val localBannerGlassCorner: Int = 0,
     val localBannerGlassDispersion: Boolean = true,
     val localBannerStyleConfigs: Map<LocalBannerStyle, LocalBannerStyleConfig> = emptyMap(),
+    val localBannerFollowTarget: HomeBannerTarget? = null,
     val neteaseBannerConfig: HomeBannerConfig = HomeBannerConfig(),
     val qqBannerConfig: HomeBannerConfig = HomeBannerConfig(),
     val neteaseHomeLayout: HomeSectionLayoutConfig = HomeSectionLayoutConfig().normalized(HomeSectionTarget.NETEASE),
@@ -439,6 +455,7 @@ data class Appearance(
     val monet: Boolean get() = colorExtractionMode == ColorExtractionMode.MONET
     val isOklabColor: Boolean get() = colorExtractionMode == ColorExtractionMode.OKLAB
     val dynamicColorEnabled: Boolean get() = colorExtractionMode != ColorExtractionMode.OFF
+    internal val hdrCoverArtEnabled: Boolean get() = hdrHighlights && hdrCoverArt
     internal val uiScale: Float get() = uiScalePreset.percent?.let { it / 100f }
         ?: (customUiScalePercentHundredths / 10_000f)
 
@@ -463,9 +480,31 @@ data class Appearance(
             imagePath = localBannerPath,
             motionPlayMode = localBannerMotionPlayMode,
             styleConfigs = localBannerStyleConfigs,
+            followTarget = localBannerFollowTarget,
         )
+
         HomeBannerTarget.NETEASE -> neteaseBannerConfig
         HomeBannerTarget.QQ -> qqBannerConfig
+    }
+
+    internal fun effectiveBannerConfig(target: HomeBannerTarget): HomeBannerConfig =
+        bannerConfig(effectiveBannerTarget(target))
+
+    internal fun effectiveBannerTarget(target: HomeBannerTarget): HomeBannerTarget =
+        resolveBannerTarget(target, mutableSetOf()) ?: target
+
+    internal fun canFollowBanner(target: HomeBannerTarget, source: HomeBannerTarget?): Boolean =
+        source == null || resolveBannerTarget(source, mutableSetOf(target)) != null
+
+    private fun resolveBannerTarget(
+        start: HomeBannerTarget,
+        visited: MutableSet<HomeBannerTarget>,
+    ): HomeBannerTarget? {
+        var current = start
+        while (visited.add(current)) {
+            current = bannerConfig(current).followTarget ?: return current
+        }
+        return null
     }
 
     fun withBannerConfig(
@@ -479,6 +518,7 @@ data class Appearance(
                 localBannerPath = next.imagePath,
                 localBannerMotionPlayMode = next.motionPlayMode,
                 localBannerStyleConfigs = next.styleConfigs.mapValues { (_, cfg) -> cfg.normalized() },
+                localBannerFollowTarget = next.followTarget,
             )
         }
         HomeBannerTarget.NETEASE -> {
@@ -544,7 +584,11 @@ class AuraSettings(context: Context) {
             navigation = prefs.getString("navigation", "hyper_os_floating")!!,
             appGlassMaterial = AppGlassMaterial.fromPreference(prefs.getString("navigationGlassMaterial", null)),
             liquidGlassVersion = LiquidGlassVersion.fromPreference(prefs.getInt("liquidGlassVersion", 26)),
+            settingsIconFamily = SettingsIconFamily.fromPreference(prefs.getString("settingsIconFamily", null)),
             settingsIconStyle = SettingsIconStyle.fromPreference(prefs.getString("settingsIconStyle", null)),
+            hapticStrength = HapticStrength.fromPreference(prefs.getString("hapticStrength", null)),
+            customHapticStrengthTenths = prefs.getInt("customHapticStrengthTenths", DEFAULT_HAPTIC_STRENGTH_TENTHS)
+                .coerceIn(CUSTOM_HAPTIC_STRENGTH_TENTHS_RANGE),
             navigationOffsetDp = prefs.getInt("navigationOffsetDp", 0).coerceIn(NAVIGATION_OFFSET_DP_RANGE),
             uiScalePreset = UiScalePreset.fromPreference(prefs.getString("uiScalePreset", null)),
             customUiScalePercentHundredths = prefs.getInt("customUiScalePercentHundredths", DEFAULT_UI_SCALE_PERCENT * 100)
@@ -575,6 +619,9 @@ class AuraSettings(context: Context) {
             disableAdvancedMaterial = prefs.getBoolean("disableAdvancedMaterial", false),
             adaptIrregularCovers = prefs.getBoolean("adaptIrregularCovers", false),
             hdrHighlights = prefs.getBoolean("hdrHighlights", false),
+            hdrCoverArt = prefs.getBoolean("hdrCoverArt", false),
+            hdrControlPeakGain = prefs.getFloat("hdrControlPeakGain", DEFAULT_HDR_PEAK_GAIN)
+                .takeIf { it in HDR_PEAK_GAIN_RANGE } ?: DEFAULT_HDR_PEAK_GAIN,
             cloudSource = prefs.getString("cloudSource", "all")!!.takeIf { it in setOf("netease", "qq", "all") } ?: "all",
             cloudSearchSource = normalizeCloudSearchSource(prefs.getString("cloudSearchSource", null), prefs.getString("cloudSource", "all")),
             cloudDisabled = prefs.getBoolean("cloudDisabled", false),
@@ -601,6 +648,9 @@ class AuraSettings(context: Context) {
             localBannerGlassCorner = legacyCorner,
             localBannerGlassDispersion = legacyDispersion,
             localBannerStyleConfigs = styleConfigs,
+            localBannerFollowTarget = HomeBannerTarget.entries.firstOrNull {
+                it.name == prefs.getString("localBannerFollowTarget", null)
+            },
             neteaseBannerConfig = decodeHomeBannerConfig(prefs.getString("neteaseBannerConfig", null)),
             qqBannerConfig = decodeHomeBannerConfig(prefs.getString("qqBannerConfig", null)),
             neteaseHomeLayout = decodeHomeSectionLayout(prefs.getString("neteaseHomeLayout", null), HomeSectionTarget.NETEASE),
@@ -616,6 +666,7 @@ class AuraSettings(context: Context) {
             it.copy(uiStyle = normalizeUiStyle(it.uiStyle), cloudSearchSource = normalizeCloudSearchSource(it.cloudSearchSource),
                 neteaseShowCloudUpload = !it.cloudDisabled && it.neteaseShowCloudUpload,
                 navigationOffsetDp = it.navigationOffsetDp.coerceIn(NAVIGATION_OFFSET_DP_RANGE),
+                customHapticStrengthTenths = it.customHapticStrengthTenths.coerceIn(CUSTOM_HAPTIC_STRENGTH_TENTHS_RANGE),
                 customUiScalePercentHundredths = it.customUiScalePercentHundredths.coerceIn(UI_SCALE_PERCENT_HUNDREDTHS_RANGE),
                 bottomNavigationTabs = it.bottomNavigationTabs.ifEmpty { BottomNavigationTab.defaults },
                 minimumSeconds = it.minimumSeconds.coerceIn(SCAN_MINIMUM_SECONDS_RANGE),
@@ -639,7 +690,10 @@ class AuraSettings(context: Context) {
         prefs.edit().putString("navigation", v.navigation).putString("labels", v.labels)
             .putString("navigationGlassMaterial", v.appGlassMaterial.preferenceValue)
             .putInt("liquidGlassVersion", v.liquidGlassVersion.number)
+            .putString("settingsIconFamily", v.settingsIconFamily.preferenceValue)
             .putString("settingsIconStyle", v.settingsIconStyle.preferenceValue)
+            .putString("hapticStrength", v.hapticStrength.preferenceValue)
+            .putInt("customHapticStrengthTenths", v.customHapticStrengthTenths)
             .putInt("navigationOffsetDp", v.navigationOffsetDp)
             .putString("uiScalePreset", v.uiScalePreset.name)
             .putInt("customUiScalePercentHundredths", v.customUiScalePercentHundredths)
@@ -660,6 +714,8 @@ class AuraSettings(context: Context) {
             .putBoolean("disableAdvancedMaterial", v.disableAdvancedMaterial)
             .putBoolean("adaptIrregularCovers", v.adaptIrregularCovers)
             .putBoolean("hdrHighlights", v.hdrHighlights)
+            .putBoolean("hdrCoverArt", v.hdrCoverArt)
+            .putFloat("hdrControlPeakGain", v.hdrControlPeakGain)
             .putString("cloudSource", v.cloudSource).putString("cloudSearchSource", v.cloudSearchSource)
             .putBoolean("cloudDisabled", v.cloudDisabled).putBoolean("heartbeatEnabled", v.heartbeatEnabled)
             .putBoolean("neteaseScrobbleEnabled", v.neteaseScrobbleEnabled)
@@ -680,6 +736,7 @@ class AuraSettings(context: Context) {
             .putInt("localBannerGlassCorner", v.localBannerGlassCorner)
             .putBoolean("localBannerGlassDispersion", v.localBannerGlassDispersion)
             .putString("localBannerStyleConfigs", encodeBannerStyleConfigs(v.localBannerStyleConfigs))
+            .putString("localBannerFollowTarget", v.localBannerFollowTarget?.name)
             .putString("neteaseBannerConfig", encodeHomeBannerConfig(v.neteaseBannerConfig))
             .putString("qqBannerConfig", encodeHomeBannerConfig(v.qqBannerConfig))
             .putString("neteaseHomeLayout", encodeHomeSectionLayout(v.neteaseHomeLayout, HomeSectionTarget.NETEASE))
@@ -755,11 +812,13 @@ class AuraSettings(context: Context) {
                 it.name == json.optString("motionPlayMode")
             } ?: BannerMotionPlayMode.LOOP
             val styleConfigs = decodeBannerStyleConfigs(json.optJSONObject("styleConfigs")?.toString())
+            val followTarget = HomeBannerTarget.entries.firstOrNull { it.name == json.optString("followTarget") }
             return HomeBannerConfig(
                 style = style,
                 imagePath = imagePath,
                 motionPlayMode = motionPlayMode,
                 styleConfigs = styleConfigs,
+                followTarget = followTarget,
             )
         }
 
@@ -769,6 +828,7 @@ class AuraSettings(context: Context) {
                 put("imagePath", config.imagePath)
                 put("motionPlayMode", config.motionPlayMode.name)
                 put("styleConfigs", encodeBannerStyleConfigsJson(config.styleConfigs))
+                put("followTarget", config.followTarget?.name)
             }.toString()
 
         internal fun decodeHomeSectionLayout(raw: String?, target: HomeSectionTarget): HomeSectionLayoutConfig {

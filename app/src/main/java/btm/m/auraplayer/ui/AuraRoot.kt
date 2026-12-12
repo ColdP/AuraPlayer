@@ -20,8 +20,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.BlurEffect
@@ -35,12 +35,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.*
 import androidx.core.view.WindowCompat
@@ -52,10 +53,8 @@ import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.BottomNavigationTab
-import btm.m.auraplayer.data.LiquidGlassVersion
 import btm.m.auraplayer.data.NETEASE_CLOUD_DRIVE_SOURCE
 import btm.m.auraplayer.data.PROVIDER_QQ
-import btm.m.auraplayer.data.SearchMaterial
 import btm.m.auraplayer.data.SongSort
 import btm.m.auraplayer.data.netease
 import btm.m.auraplayer.update.AppUpdateManager
@@ -70,6 +69,7 @@ import btm.m.auraplayer.ui.player.LyricShareRoute
 import btm.m.auraplayer.ui.player.LyricShareTransitionState
 import btm.m.auraplayer.ui.player.LocalLyricShareTransition
 import btm.m.auraplayer.ui.player.playerMiniBlurRadius
+import btm.m.auraplayer.ui.player.playerMorphCornerRadius
 import btm.m.auraplayer.ui.player.playerTransitionBlurRadius
 import com.itos.coui.search.CouiSearchBarDefaults
 import com.itos.coui.search.SearchBar
@@ -163,6 +163,7 @@ fun AuraRoot(model: AuraViewModel) {
                     }
                 }
             }
+            LlmRegenerationToast(model)
         }
     }
 }
@@ -223,6 +224,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
     var closingIndex by remember { mutableIntStateOf(-1) }
+    var searchDetailIndex by remember { mutableIntStateOf(-1) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     var playerReturnIndex by rememberSaveable { mutableIntStateOf(-1) }
     var restoreLyricsRequest by remember { mutableIntStateOf(0) }
@@ -292,11 +294,17 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         playerCoveringBars = playerCoveringBars,
         isLandscape = isLandscapeMode,
     )
+    val sheetLightNavBars = AuraSheetSystemBars.lightNavigationBars
+    val readerLightBars = if (topRoute?.startsWith("lyrics:") == true) {
+        model.lyricReaderPreferences.fixedBackgroundColor()?.let { it.lyricReaderInk() == Color.Black }
+    } else null
+    val lightStatusBars = if (playerCoveringBars) playerHasLightSurface else readerLightBars ?: (!playerDark && !catalogDark)
+    val lightNavigationBars = sheetLightNavBars ?: if (playerCoveringBars) playerHasLightSurface else readerLightBars ?: !playerDark
     val applySystemBars: () -> Unit = {
         val activity = context as btm.m.auraplayer.MainActivity
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        controller.isAppearanceLightStatusBars = if (playerCoveringBars) playerHasLightSurface else !playerDark && !catalogDark
-        controller.isAppearanceLightNavigationBars = if (playerCoveringBars) playerHasLightSurface else !playerDark
+        controller.isAppearanceLightStatusBars = lightStatusBars
+        controller.isAppearanceLightNavigationBars = lightNavigationBars
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (hideStatusBar) {
             controller.hide(WindowInsetsCompat.Type.statusBars())
@@ -307,8 +315,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     SideEffect {
         val activity = context as btm.m.auraplayer.MainActivity
         WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
-            isAppearanceLightStatusBars = if (playerCoveringBars) playerHasLightSurface else !playerDark && !catalogDark
-            isAppearanceLightNavigationBars = if (playerCoveringBars) playerHasLightSurface else !playerDark
+            isAppearanceLightStatusBars = lightStatusBars
+            isAppearanceLightNavigationBars = lightNavigationBars
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         activity.window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -316,22 +324,12 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         activity.window.isStatusBarContrastEnforced = false
         activity.window.isNavigationBarContrastEnforced = false
     }
-    LaunchedEffect(playerCoveringBars, playerDark, playerHasLightSurface, catalogDark, hideStatusBar) {
+    LaunchedEffect(lightStatusBars, lightNavigationBars, hideStatusBar) {
         applySystemBars()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (hideStatusBar) applySystemBars()
     }
-    var searchOpen by remember { mutableStateOf(false) }
-    var searchVisible by remember { mutableStateOf(false) }
-    var searchProgress by remember { mutableFloatStateOf(0f) }
-    var searchAnchor by remember { mutableStateOf(Rect.Zero) }
-    var searchReturnDepth by remember { mutableStateOf<Int?>(null) }
-    var searchRestored by remember { mutableStateOf(false) }
-    val searchStateHolder = rememberSaveableStateHolder()
-    val searchConfig = settings.search
-    val searchOwnsBack = searchVisible && searchReturnDepth == null
-    val searchBlurDp = 14f * searchConfig.fullScreenBlurScale
     var homeSidebarOpen by rememberSaveable { mutableStateOf(false) }
     var homeSidebarProgress by remember { mutableFloatStateOf(0f) }
     var homeSidebarDragProgress by remember { mutableStateOf<Float?>(null) }
@@ -356,30 +354,26 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     }
     val localSelectionActive by remember { derivedStateOf { localSelectionMode && selected.intValue == 2 } }
     val page = pages.lastOrNull()
-    BackHandler(enabled = page == null && localSelectionActive && !searchOwnsBack && !playerOpen) {
+    var searchButtonBounds by remember { mutableStateOf<Rect?>(null) }
+    // The live button samples the shell backdrop, which already contains the destination.
+    val searchButtonSource = remember { SeamlessSource(bounds = { searchButtonBounds }) }
+    BackHandler(enabled = page == null && localSelectionActive && !playerOpen) {
         localSelectionMode = false
         localSelectedKeys = emptySet()
     }
     val open: (String) -> Unit = { target ->
         if (!closing && pages.lastOrNull() != target) {
-            if (searchOpen) {
-                if (searchConfig.restoreSearchOnBack) searchReturnDepth = pages.size
-                searchOpen = false
+            val fromSearch = pages.lastOrNull() == MUSIC_SEARCH_ROUTE
+            if (fromSearch) {
+                searchDetailIndex = if (settings.search.restoreSearchOnBack) pages.size else pages.lastIndex
             }
-            seamless.open(pages.size, enabled = false)
-            pages += target
-        }
-    }
-    LaunchedEffect(pages.size, searchReturnDepth, searchConfig.restoreSearchOnBack) {
-        val depth = searchReturnDepth ?: return@LaunchedEffect
-        if (!searchConfig.restoreSearchOnBack) {
-            searchReturnDepth = null
-        } else if (pages.size <= depth) {
-            // Resume this search without applying the defaults for a new search.
-            searchReturnDepth = null
-            searchRestored = true
-            searchVisible = true
-            searchOpen = true
+            if (fromSearch && !settings.search.restoreSearchOnBack) {
+                seamless.open(pages.lastIndex, enabled = false)
+                pages[pages.lastIndex] = target
+            } else {
+                seamless.open(pages.size, enabled = target == MUSIC_SEARCH_ROUTE, source = searchButtonSource)
+                pages += target
+            }
         }
     }
     val openFromPlayer: (String) -> Unit = { target ->
@@ -397,11 +391,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         for (index in pages.lastIndex downTo 0) {
             val route = pages[index]
             if (route.substringBefore(':') in setOf("collection", "albumInfo", "artistInfo", "artistSongs", "artistAlbums", "artistSingles") && route.substringAfter(':').toLongOrNull() !in collectionIds) {
-                pages.removeAt(index); seamless.entries.remove(index)
+                pages.removeAt(index)
+                if (index == searchDetailIndex) searchDetailIndex = -1
+                else if (index < searchDetailIndex) searchDetailIndex--
+                seamless.entries.remove(index)
+                for (shiftedIndex in index until pages.size) {
+                    seamless.entries.remove(shiftedIndex + 1)?.let { seamless.entries[shiftedIndex] = it }
+                }
                 if (index == playerReturnIndex) playerReturnIndex = -1
                 else if (index < playerReturnIndex) playerReturnIndex--
-                val searchDepth = searchReturnDepth
-                if (searchDepth != null && index < searchDepth) searchReturnDepth = searchDepth - 1
             }
         }
     }
@@ -414,15 +412,17 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
             val leaving = pages.last()
             val entry = seamless.entries[index]
             val returnToPlayer = index == playerReturnIndex
+            val returnVelocity = entry?.takeIf { it.gesturing }?.releaseVelocity ?: 0f
+            val returnProgress = entry?.takeIf { it.gesturing }?.progress?.value
             closing = true
             if (entry == null) closingIndex = index
             scope.launch {
                 try {
-                    if (entry != null) entry.close(if (entry.gesturing) entry.releaseVelocity else 0f,
-                        if (entry.gesturing) entry.progress.value else null)
+                    if (entry != null) entry.close(returnVelocity, returnProgress)
                     else delay(207)
                     seamless.entries.remove(index)
                     if (pages.lastIndex == index) pages.removeAt(index)
+                    if (index == searchDetailIndex) searchDetailIndex = -1
                     if (returnToPlayer) {
                         playerReturnIndex = -1
                         if (leaving == "lyricShare") restoreLyricsRequest++
@@ -430,18 +430,21 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     }
                     if (leaving.startsWith("collection:")) leaving.substringAfter(':').toLongOrNull()?.let(model::closeCollection)
                     if (leaving == "directory") model.closeDirectory()
-                } finally { closingIndex = -1; closing = false }
+                } finally {
+                    closingIndex = -1
+                    closing = false
+                }
             }
         }
     }
     val backState = rememberMomentumPredictiveBack(
-        enabled = page != null && settings.predictive && seamless.entries[pages.lastIndex] == null && !closing && !searchOwnsBack && !playerOpen,
+        enabled = page != null && settings.predictive && seamless.entries[pages.lastIndex] == null && !closing && !playerOpen,
         maxProgress = settings.maxBackProgress, onBack = dismissPage)
     val exitDirection = remember(closingIndex) { backState.exitDirection }
     val momentumOwner = remember(backState.isSwiping) { pages.lastIndex to page }
     LaunchedEffect(pages.size) { if (pages.isNotEmpty()) backState.reset() }
-    BackHandler(enabled = page != null && (closing || !settings.predictive) && !searchOwnsBack && !playerOpen, onBack = dismissPage)
-    SeamlessPredictiveBack(seamless.entries[pages.lastIndex], page != null && settings.predictive && !closing && !searchOwnsBack && !playerOpen,
+    BackHandler(enabled = page != null && (closing || !settings.predictive) && !playerOpen, onBack = dismissPage)
+    SeamlessPredictiveBack(seamless.entries[pages.lastIndex], page != null && settings.predictive && !closing && !playerOpen,
         settings.maxBackProgress, dismissPage)
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
@@ -452,30 +455,58 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         rememberMiuixLayerBackdrop { drawRect(surface); drawContent() }
     } else null
     val topEntry = seamless.entries[pages.lastIndex]
-    val gestureBlur = if (topEntry != null) 12f * topEntry.progress.value
-        else 12f - 8f * (backState.gestureProgress / settings.maxBackProgress).coerceIn(0f, 1f)
+    val searchEntry = topEntry.takeIf { page == MUSIC_SEARCH_ROUTE }
+    val searchVisibility = remember(searchEntry) {
+        searchEntry?.let { entry -> { searchChromeVisibility(entry.progress.value) } }
+    }
+    val inSearchDetails = searchDetailIndex in pages.indices
+    val detailAboveSearch = inSearchDetails && pages.lastIndex == searchDetailIndex &&
+        pages.getOrNull(searchDetailIndex - 1) == MUSIC_SEARCH_ROUTE
+    val returningToSearch = detailAboveSearch && closingIndex == searchDetailIndex
+    val searchDetailBackGesture = detailAboveSearch && backState.isSwiping && !closing &&
+        momentumOwner == (pages.lastIndex to page)
+    val searchDetailMiniExit by animateFloatAsState(
+        targetValue = when {
+            page == MUSIC_SEARCH_ROUTE || returningToSearch -> 1f
+            searchDetailBackGesture -> (backState.progress / settings.maxBackProgress).coerceIn(0f, 1f)
+            else -> 0f
+        },
+        animationSpec = if (searchDetailBackGesture) snap()
+            else tween(if (returningToSearch) 200 else 252, easing = FastOutSlowInEasing),
+        label = "searchDetailMiniExit",
+    )
+    val gestureBlur = when {
+        searchEntry != null -> 0f
+        topEntry != null -> 12f * topEntry.progress.value
+        else -> 12f - 8f * (backState.gestureProgress / settings.maxBackProgress).coerceIn(0f, 1f)
+    }
     val revealingBase = page == null || closingIndex == 0
+    // Search transitions from the existing dock, at the geometry of the page beneath it.
+    val rootDock = revealingBase || (searchEntry != null && pages.size == 1)
     // A completed nested back gesture can outlive the page that owned it until the
     // stack-size effect resets backState. Never apply that gesture to the revealed page.
     val rootBackGesture = pages.size == 1 && backState.isSwiping && !closing &&
         momentumOwner == (pages.lastIndex to page)
-    val secondaryProgress by animateFloatAsState(
+    val dockProgress by animateFloatAsState(
         targetValue = when {
-            revealingBase -> 0f
+            rootDock -> 0f
             rootBackGesture ->
                 1f - (backState.gestureProgress / settings.maxBackProgress).coerceIn(0f, 1f)
             else -> 1f
         },
-        animationSpec = if (rootBackGesture) snap()
+        animationSpec = if (rootBackGesture || searchEntry != null || (inSearchDetails && !revealingBase)) snap()
             else tween(280, easing = FastOutSlowInEasing), label = "secondaryPlayerDock")
-    val chromeHidden = shouldHideBottomChrome(pages, closingIndex)
+    // Set the geometry before the first detail frame. The mini player's visibility
+    // animates independently from its already docked position.
+    val secondaryProgress = if (inSearchDetails && !revealingBase) 1f else dockProgress
+    val chromeHidden = shouldHideBottomChrome(pages, if (searchEntry != null) pages.lastIndex else closingIndex)
     val materialChromeExit by animateFloatAsState(
-        if (chromeHidden) 1f else 0f,
+        if (chromeHidden && searchEntry == null && !returningToSearch) 1f else 0f,
         if (lyricShareTransition.active && chromeHidden) snap() else tween(280, easing = FastOutSlowInEasing),
         label = "materialPreviewChromeExit",
     )
     val baseBlur by animateFloatAsState(when {
-        revealingBase -> 0f
+        revealingBase || searchEntry != null -> 0f
         rootBackGesture || (topEntry != null && pages.size == 1) -> gestureBlur
         else -> 12f
     }, animationSpec = if (!revealingBase && (rootBackGesture || (topEntry != null && pages.size == 1))) snap() else tween(252, easing = FastOutSlowInEasing))
@@ -492,15 +523,15 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         // MIUIX PopupLayout(renderInRootScaffold=true) must be hosted outside recorded pages.
         Scaffold(containerColor = Color.Transparent) {
             val playerMorphVisible by remember { derivedStateOf { playerExpansion > .001f } }
-            val bypassShellBackdropLayer = chromeHidden && searchProgress <= .001f && bannerOverviewProgress <= .001f && homeSidebarProgress <= .001f && !playerMorphVisible
-            val searchPageBackdrop = if (searchVisible) rememberLayerBackdrop { drawRect(surface); drawContent() } else null
+            val bypassShellBackdropLayer = chromeHidden && searchEntry == null && !returningToSearch &&
+                bannerOverviewProgress <= .001f && homeSidebarProgress <= .001f && !playerMorphVisible
             val usbHudBackdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
             var usbHudMounted by remember { mutableStateOf(false) }
             Box(Modifier.fillMaxSize().background(surface)) {
                 Box(Modifier.fillMaxSize().then(if (usbHudMounted) Modifier.layerBackdrop(usbHudBackdrop) else Modifier)) {
                 // Record page content only; floating controls sample the currently visible page
                 // without recording themselves back into their own glass backgrounds.
-                // Pages that hide bottom chrome without active search/player blur bypass the extra
+                // Pages that hide bottom chrome without active player blur bypass the extra
                 // RenderNodeLayer so HWUI platform blur/blend views (e.g. About) sample behind directly.
                 // Keep the transition BlurEffect on an outer graphicsLayer so per-frame blur updates
                 // do not invalidate the inner layerBackdrop for floating glass controls.
@@ -508,27 +539,25 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     Modifier.fillMaxSize()
                 } else {
                     Modifier.fillMaxSize().graphicsLayer {
-                        // Keep page state, but stop rendering its blur/captures while
-                        // the fully opaque player covers the shell. Restore on drag.
+                        // Keep page state and skip drawing while search or the player covers it.
                         val covered = playerExpansion >= 1f
                         alpha = if (covered) 0f else 1f
                         // Read progress in the draw layer, without recomposing the whole page stack
                         // for each spring/gesture frame. Clamp keeps the screen edges filled.
                         val fullScreenBlurDp = (12f + settings.homeSidebar.fullScreenBlurOffset * 0.18f).coerceIn(0f, 28f)
                         val sidebarBlur = if (settings.homeSidebar.backdropBlur) homeSidebarProgress * fullScreenBlurDp else 0f
-                        val radius = ((searchProgress * searchBlurDp + bannerOverviewProgress * 18f + sidebarBlur).dp + playerTransitionBlurRadius(miniBlurRadius, playerExpansion)).toPx()
+                        val radius = ((bannerOverviewProgress * 18f + sidebarBlur).dp + playerTransitionBlurRadius(miniBlurRadius, playerExpansion)).toPx()
                         renderEffect = if (!covered && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                     }
                 }
-                val pageBackdropModifier = if (bypassShellBackdropLayer) {
+                val pageBackdropModifier = if (bypassShellBackdropLayer && (!LocalAdvancedMaterialEnabled.current || page == "about")) {
                     Modifier.fillMaxSize()
                 } else {
                     Modifier.fillMaxSize().layerBackdrop(backdrop)
                         .then(if (navigationBackdrop != null) Modifier.miuixLayerBackdrop(navigationBackdrop) else Modifier)
                         .then(if (usesMochiGlass()) Modifier.graphicsLayer() else Modifier)
                 }
-                // Search samples the page after the fullscreen blur. Shell controls keep their original source.
-                Box(if (searchPageBackdrop != null) Modifier.layerBackdrop(searchPageBackdrop).then(pageBlurModifier) else pageBlurModifier) {
+                Box(pageBlurModifier) {
                 Box(pageBackdropModifier) {
                 val homeSwipeGesture = settings.homeSidebar.swipeGesture
                 Box(
@@ -538,7 +567,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         .then(
                             if (settings.homeSidebar.enabled &&
                                 homeSwipeGesture != btm.m.auraplayer.data.SidebarSwipeGesture.DISABLED &&
-                                pages.isEmpty() && selected.intValue == 0 && !searchVisible && !playerOpen && !homeSidebarOpen
+                                pages.isEmpty() && selected.intValue == 0 && !playerOpen && !homeSidebarOpen
                             ) {
                                 Modifier.pointerInput(settings.homeSidebar.enabled, homeSwipeGesture, settings.homeSidebar.widthPercent) {
                                     val slopPx = 12.dp.toPx()
@@ -610,7 +639,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             settings.homeContent == "qq" -> btm.m.auraplayer.data.HomeBannerTarget.QQ
                             else -> btm.m.auraplayer.data.HomeBannerTarget.LOCAL
                         }
-                        val activeBannerConfig = activeHomeTarget?.let { settings.bannerConfig(it) }
+                        val activeBannerConfig = activeHomeTarget?.let { settings.effectiveBannerConfig(it) }
                         val activeStyleConfig = activeBannerConfig?.let { it.styleConfig(it.style) }
                         val activeBannerStyle = activeBannerConfig?.style
                         val immersiveHomeBanner = activeBannerStyle == btm.m.auraplayer.data.LocalBannerStyle.IMMERSIVE ||
@@ -631,12 +660,14 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             } else {
                                 0.dp
                             }
+                        val showSettingsAction = tab == 0 || BottomNavigationTab.HOME !in navigationTabs
+                        val showSongsMenu = tab == BottomNavigationTab.LOCAL.ordinal
                         AppPage(
                             title = if (immersiveHomeBanner) "" else if (tab == 0) "Aura Player"
                                 else bottomNavigationTabLabel(BottomNavigationTab.entries[tab]),
                             navigationIcon = if (tab == 0 && settings.homeSidebar.enabled && settings.homeSidebar.showHeaderButton) {
                                 {
-                                    GlassToolbarIconButton(SidebarMenuIcon, tr("listening_archive", "听歌档案")) {
+                                    MochiToolbarIconButton(SidebarMenuIcon, tr("listening_archive", "听歌档案")) {
                                         homeSidebarOpen = true
                                     }
                                 }
@@ -658,14 +689,19 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 null
                             },
                             actions = {
-                                if (tab == 0 || BottomNavigationTab.HOME !in navigationTabs) {
-                                    GlassToolbarIconButton(MiuixIcons.Symbol.Settings.toImageVector(), tr("settings", "设置")) { open("settings") }
-                                }
-                                if (tab == 2) SongsToolbarMenu(model) {
-                                    localSelectionMode = true
-                                    localSelectedKeys = emptySet()
+                                val settingsAction = if (showSettingsAction) {
+                                    ToolbarAction(MiuixIcons.Symbol.Settings.toImageVector(), tr("settings", "设置")) { open("settings") }
+                                } else null
+                                if (showSongsMenu) {
+                                    SongsToolbarMenu(model, companion = settingsAction) {
+                                        localSelectionMode = true
+                                        localSelectedKeys = emptySet()
+                                    }
+                                } else if (settingsAction != null) {
+                                    MochiToolbarIconButton(settingsAction.icon, settingsAction.label, onClick = settingsAction.onClick)
                                 }
                             },
+                            toolbarActionsInset = if (showSongsMenu && showSettingsAction) MochiToolbarGroupTitleInset else 64.dp,
                             floatingToolbarPosition = ToolbarPosition.BottomCenter,
                             floatingToolbar = {
                                 if (tab == 2) {
@@ -743,7 +779,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                     "qq" -> QqHomePage(model, homeContentPadding, { open("qq_login") }, immersiveTop) {
                                         open("qq_charts")
                                     }
-                                    else -> HomePage(
+                                    else -> LocalHomePage(
                                         model = model,
                                         library = checkNotNull(homeLibrary).value,
                                         padding = homeContentPadding,
@@ -817,7 +853,14 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             Box(Modifier.fillMaxSize().blur((coveredBlur + transitionBlur).dp).then(
                                 if (isTop && entry == null && momentumOwner == (index to stackPage)) Modifier.momentumBackTransform(backState) else Modifier)) {
                                 SeamlessPageFrame(entry) {
-                                    DetailPage(stackPage, model, if (isTop) dismissPage else ({}), open, isActive = isTop && closingIndex != index, onEnterOobe = onEnterOobe)
+                                    val searchSettled by remember(entry) {
+                                        derivedStateOf {
+                                            stackPage != MUSIC_SEARCH_ROUTE || entry == null ||
+                                                (!entry.gesturing && !entry.closing && entry.progress.value >= .995f)
+                                        }
+                                    }
+                                    DetailPage(stackPage, model, if (isTop) dismissPage else ({}), open,
+                                        isActive = isTop && closingIndex != index && searchSettled, onEnterOobe = onEnterOobe)
                                 }
                             }
                         }
@@ -827,26 +870,30 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 }
                 AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter).graphicsLayer {
                     val playerHide = ((playerExpansion - 0.08f) / 0.42f).coerceIn(0f, 1f)
-                    val covered = playerHide >= 1f && searchProgress <= .001f && bannerOverviewProgress <= .001f && homeSidebarProgress <= .001f
+                    val covered = playerHide >= 1f && bannerOverviewProgress <= .001f && homeSidebarProgress <= .001f
                     alpha = if (covered) 0f else (1f - playerHide) * (1f - bannerOverviewProgress * 0.45f) * (1f - homeSidebarProgress * 0.25f)
                     val fullScreenBlurDp = (12f + settings.homeSidebar.fullScreenBlurOffset * 0.18f).coerceIn(0f, 28f)
                     val sidebarBlur = if (settings.homeSidebar.backdropBlur) homeSidebarProgress * fullScreenBlurDp else 0f
-                    val radius = (searchProgress * searchBlurDp + bannerOverviewProgress * 18f + sidebarBlur).dp.toPx()
+                    val radius = (bannerOverviewProgress * 18f + sidebarBlur).dp.toPx()
                     renderEffect = if (!covered && radius > .01f) BlurEffect(radius, radius, TileMode.Clamp) else null
                 }.drawWithContent {
-                    if (playerExpansion < 0.50f || searchProgress > .001f || bannerOverviewProgress > .001f || homeSidebarProgress > .001f) drawContent()
+                    if (playerExpansion < 0.50f || bannerOverviewProgress > .001f || homeSidebarProgress > .001f) drawContent()
                 },
-                    searchVisible, { searchProgress }, secondaryProgress,
-                    {
-                        if (searchAnchor.width > 0f && searchReturnDepth == null && !closing) {
-                            searchStateHolder.removeState("homeSearch")
-                            searchRestored = false
+                    secondaryProgress = secondaryProgress,
+                    onSearch = {
+                        if (!closing && MUSIC_SEARCH_ROUTE !in pages) {
                             model.onSearchOpened()
-                            searchVisible = true
-                            searchOpen = true
+                            open(MUSIC_SEARCH_ROUTE)
                         }
                     },
-                    { if (!searchVisible && materialChromeExit < .01f) searchAnchor = it },
+                    searchChromeVisibility = searchVisibility,
+                    searchEntry = searchEntry,
+                    hideSearchDetailsChrome = inSearchDetails && closingIndex != 0,
+                    onSearchButtonPositioned = {
+                        if (materialChromeExit < .01f && closingIndex < 0) {
+                            searchButtonBounds = it
+                        }
+                    },
                     searchExitProgress = materialChromeExit, miuixBackdrop = navigationBackdrop,
                     tabs = navigationTabs)
                 Box(
@@ -856,10 +903,14 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         alpha = 1f - bannerOverviewProgress * 0.35f
                     },
                 ) {
-                    btm.m.auraplayer.ui.player.PlayerHost(model, backdrop, miniVisible = !searchVisible,
+                    btm.m.auraplayer.ui.player.PlayerHost(model, backdrop,
+                        miniVisible = true,
                         navigationBackdrop = navigationBackdrop,
                         secondaryProgress = secondaryProgress,
-                        chromeExitProgress = materialChromeExit,
+                        fullWidthDock = inSearchDetails,
+                        chromeExitProgress = if (inSearchDetails) maxOf(materialChromeExit, searchDetailMiniExit) else materialChromeExit,
+                        searchChromeVisibility = searchVisibility,
+                        prepareMiniBackground = searchEntry == null,
                         restoreLyricsRequest = restoreLyricsRequest,
                         onExpansionProgress = { playerExpansion = it },
                         open = playerOpen, onOpenChange = { playerOpen = it }, openPage = openFromPlayer)
@@ -874,93 +925,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     onOpenSettings = { open("home_sidebar_settings") },
                     onProgress = { homeSidebarProgress = it },
                 )
-                if (searchPageBackdrop != null) {
-                    val searchMaterial = searchConfig.material
-                    val explicitLiquid = searchMaterial == SearchMaterial.LIQUID_GLASS
-                    val searchNavigationStyle = if (explicitLiquid) NavigationStyle.LIQUID_GLASS.preferenceValue else settings.navigation
-                    CompositionLocalProvider(
-                        LocalToolbarBackdrop provides searchPageBackdrop,
-                        LocalAdvancedMaterialEnabled provides (LocalAdvancedMaterialEnabled.current && searchMaterial != SearchMaterial.SOLID),
-                        LocalAppGlassMaterial provides (searchMaterial.glassMaterial ?: settings.appGlassMaterial),
-                        LocalLiquidGlassVersion provides LiquidGlassVersion.V26,
-                        LocalAppUiStyle provides if (explicitLiquid) AppUiStyle.HYPER else LocalAppUiStyle.current,
-                    ) {
-                        val allowedScopes = searchConfig.effectiveSources(settings.cloudDisabled)
-                        val showScopeTabs = model.cloudEnabled && allowedScopes.size > 1
-                        val emptyHint = when {
-                            !model.cloudEnabled || allowedScopes == setOf(btm.m.auraplayer.data.SearchContentScope.LOCAL) ->
-                                tr("search_start_local_only", "搜索本地歌曲、艺术家或专辑")
-                            allowedScopes == setOf(btm.m.auraplayer.data.SearchContentScope.CLOUD) ->
-                                tr("search_start_cloud_only", "搜索云端歌曲、艺术家或专辑")
-                            else -> tr("category_search_start", "搜索本地与网易云歌曲、歌手或专辑")
-                        }
-                        val hits = model.searchHits
-                        val hasMore = model.searchHasMore
-                        val moreLabel = tr("load_more", "加载更多")
-                        val results = remember(hits, hasMore, settings, backdrop, I18n.language) {
-                            hits.map { hit ->
-                                val songForMenu = hit.song?.takeIf {
-                                    searchConfig.showResultMore &&
-                                        hit.kind != btm.m.auraplayer.data.SearchCategory.ALBUM &&
-                                        hit.kind != btm.m.auraplayer.data.SearchCategory.ARTIST
-                                }
-                                HomeSearchResult(
-                                    key = hit.key,
-                                    title = hit.title,
-                                    description = hit.subtitle,
-                                    scopes = searchCategoryLabel(hit.kind),
-                                    artwork = hit.artwork,
-                                    showVipBadge = hit.song?.shouldShowVipBadge(settings) == true,
-                                    requiresService = false,
-                                    onMore = songForMenu?.let { song ->
-                                        {
-                                            songActions = SongActionRequest(song, backdrop)
-                                            songActionsOpen = true
-                                        }
-                                    },
-                                    onClick = {
-                                        model.openSearchHit(hit)
-                                        val closeAfterPlayback = searchConfig.closeOnPlay && hit.kind in listOf(
-                                            btm.m.auraplayer.data.SearchCategory.SONG,
-                                            btm.m.auraplayer.data.SearchCategory.LYRICS,
-                                            btm.m.auraplayer.data.SearchCategory.VOICE,
-                                        )
-                                        if (closeAfterPlayback) searchOpen = false
-                                    },
-                                )
-                            }.let { items ->
-                                if (hasMore) items + HomeSearchResult("more", moreLabel, "", "", requiresService = false, onClick = model::loadMoreSearch)
-                                else items
-                            }
-                        }
-                        searchStateHolder.SaveableStateProvider("homeSearch") {
-                            HomeSearchOverlay(searchOpen, navigationStyle = searchNavigationStyle, anchorInWindow = searchAnchor,
-                                config = searchConfig,
-                                interactionEnabled = searchReturnDepth == null,
-                                query = model.searchQuery, onQueryChange = model::search, results = results, searching = model.searching,
-                                showScopeTabs = showScopeTabs,
-                                showCategoryTabs = searchConfig.showCategoryTabs,
-                                autoFocus = searchConfig.autoFocusKeyboard && !searchRestored,
-                                emptyHint = emptyHint,
-                                searchHistory = if (searchConfig.historyEnabled) model.searchHistory else emptyList(),
-                                onSubmitQuery = { model.recordSearchHistory() },
-                                onSelectHistory = { term -> model.search(term); model.recordSearchHistory(term) },
-                                onRemoveHistory = model::removeSearchHistoryItem,
-                                onClearHistory = model::clearSearchHistory,
-                                filterContent = { SearchFilters(model, searchNavigationStyle, enabled = searchOpen) },
-                                enabled = true,
-                                onDismiss = { searchOpen = false },
-                                onClosed = {
-                                    if (!searchOpen) {
-                                        searchVisible = false
-                                        searchProgress = 0f
-                                    }
-                                },
-                                onProgress = { searchProgress = it },
-                            )
-                        }
-                    }
-                }
                 bannerOverviewRequest?.let { request ->
                     BannerOverviewOverlay(
                         request = request,
@@ -986,9 +950,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         open("software_update")
                     },
                 )
-                WindowDialog(model.error != null, title = tr("notice", "提示"), summary = model.error, onDismissRequest = model::dismissError) {
-                    GlassDialogButton(model::dismissError, Modifier.fillMaxWidth()) { Text(tr("ok", "确定")) }
-                }
+                AuraNoticeDialog(model.error != null, tr("notice", "提示"), model.error, model::dismissError)
                 songActions?.let { request -> key(request.song.key) {
                     CompositionLocalProvider(LocalDialogBackdrop provides (request.backdrop ?: backdrop)) {
                         SongActionsSheet(model, request, songActionsOpen, dismiss = { songActionsOpen = false },
@@ -1021,7 +983,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                             model = model,
                             songs = activeLocalSelectedSongs,
                             show = localPlaylistSheetOpen,
-                            backdrop = backdrop,
                             dismiss = { localPlaylistSheetOpen = false },
                             onDismissFinished = { if (!localPlaylistSheetOpen) localPlaylistSheetMounted = false },
                             onCompleted = {
@@ -1117,6 +1078,11 @@ private fun auraContentPadding(padding: PaddingValues, bottom: Int) = PaddingVal
 
 @Composable
 private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, open: (String) -> Unit, isActive: Boolean, onEnterOobe: () -> Unit = {}) {
+    if (route == MUSIC_SEARCH_ROUTE) {
+        MusicSearchPage(model, isActive, back)
+        return
+    }
+
     var presetTab by rememberSaveable { mutableIntStateOf(0) }
     var floatingLyricsMaterialTab by rememberSaveable {
         mutableIntStateOf(model.app.floatingLyrics.state.value.backgroundMaterial.ordinal)
@@ -1134,8 +1100,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     val albumInfoDestination = route.takeIf { it.substringBefore(':') in setOf("albumInfo", "artistInfo", "artistSongs", "artistAlbums", "artistSingles") }?.substringAfter(':')?.toLongOrNull()?.let(model::collectionDestination)
     val page = when {
         route.startsWith("tagEditor:") -> "tagEditor"
-        route.startsWith("llm_translation_edit:") -> "llm_translation_edit"
         route.startsWith("song_credits:") -> "song_credits"
+        route.startsWith("lyrics:") -> "lyrics"
         route.startsWith("collection:") -> "collection"
         route.startsWith("spatial_cover_preview:") -> "spatial_cover_preview"
         route.startsWith("home_order:") -> "home_order"
@@ -1190,6 +1156,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "tagEditor" -> tr("tag_editor", "标签编辑器")
         "settings" -> tr("settings", "设置")
         "appearance_settings" -> tr("appearance", "外观")
+        "hdr_cover_database" -> tr("hdr_cover_database", "HDR 封面数据库")
         "cloud_settings" -> tr("cloud", "云端")
         "local_settings" -> tr("local", "本地")
         "search_settings" -> tr("category_search_title", "搜索")
@@ -1197,6 +1164,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "desktop_widget_settings" -> tr("desktop_widgets", "桌面小部件")
         "theme" -> tr("theme_color", "主题与颜色")
         "navigation_material" -> tr("nav_material_title", "底部导航栏材质参数调整")
+        "global_material" -> tr("global_material_title", "全局材质参数调整")
         "login" -> tr("netease", "网易云音乐")
         "qq_login" -> tr("qq_music", "QQ音乐")
         "home_order" -> tr("home_section_order", "首页排序")
@@ -1217,7 +1185,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "llm_translation" -> tr("llm_translation", "大模型翻译")
         "llm_translation_cache" -> tr("llm_translation_cache", "翻译缓存")
         "llm_raw_output_history" -> tr("llm_raw_history_title", "历史输出")
-        "llm_translation_edit" -> tr("llm_edit_lines", "编辑译文")
         "llm_auto_language_rules" -> tr("llm_auto_rules_title", "自动翻译语言规则")
         "song_credits" -> tr("production_team", "制作团队")
         "now_playing_settings" -> tr("now_playing_page", "正在播放界面")
@@ -1234,6 +1201,9 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "cutout_ring" -> tr("cutout_ring", "挖孔光环")
         "rear_screen" -> tr("rear_screen", "背屏")
         "about" -> tr("about", "关于")
+        "other_settings" -> tr("other", "其他")
+        "interface_elements" -> tr("interface_elements", "界面元素")
+        "icon_catalog" -> tr("icon_catalog", "图标")
         "performance_monitor" -> tr("performance_monitor", "性能监控")
         "software_update" -> tr("software_update", "软件更新")
         "update_log" -> tr("update_log", "更新日志")
@@ -1248,7 +1218,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "artistAlbums" -> tr("albums", "专辑")
         "artistSingles" -> tr("singles_and_eps", "单曲与EP")
         "directory" -> model.directory?.title.orEmpty()
-        else -> legalTitle(page)
+        "license", "agreement", "privacy", "disclaimer", "opensource" -> legalTitle(page)
+        else -> tr("settings", "设置")
     }
     if (page == "tagEditor") {
         val uri = Uri.decode(route.substringAfter(':'))
@@ -1257,6 +1228,10 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     }
     if (page == "lyricShare") {
         LyricShareRoute(model, back, isActive, onOpenBookmarks = { open("lyric_bookmarks") })
+        return
+    }
+    if (page == "lyrics") {
+        LyricReaderPage(model, route.substringAfter(':'), back, isActive)
         return
     }
     if (page == "lyric_bookmarks") {
@@ -1276,7 +1251,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         LlmTranslationCachePage(
             model = model,
             back = back,
-            open = open,
             isActive = isActive,
         )
         return
@@ -1286,15 +1260,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             model = model,
             back = back,
             isActive = isActive,
-        )
-        return
-    }
-    if (page == "llm_translation_edit") {
-        val cacheKey = Uri.decode(route.substringAfter(':'))
-        LlmTranslationLineEditorRoute(
-            cacheKey = cacheKey,
-            model = model,
-            back = back,
         )
         return
     }
@@ -1348,6 +1313,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     var playlistSearchExpanded by rememberSaveable { mutableStateOf(false) }
     var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
     var settingsSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    val componentCatalog = page == "interface_elements" || page == "icon_catalog"
     val playlistDisplayedTracks = remember(playlistSortedTracks, playlistSearchQuery) {
         filterPlaylistSongs(playlistSortedTracks, playlistSearchQuery)
     }
@@ -1389,7 +1355,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         onBack = closePlaylistSearch,
     )
     BackHandler(
-        enabled = page == "settings" && (settingsSearchExpanded || settingsSearchQuery.isNotEmpty()),
+        enabled = (page == "settings" || componentCatalog) && (settingsSearchExpanded || settingsSearchQuery.isNotEmpty()),
         onBack = closeSettingsSearch,
     )
     val playlistToolbarBottomPadding = model.settings.value.navigationOffsetDp.coerceAtLeast(0).dp +
@@ -1398,27 +1364,26 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         } else {
             0.dp
         }
+    val cloudUploadAction = if (playlistPage && effectiveCollection != null && selectCloudUploadFiles != null &&
+        model.cloudEnabled && model.account != null && model.neteaseCloudUploadProgress == null
+    ) {
+        ToolbarAction(MiuixIcons.Symbol.UploadCloud.toImageVector(), tr("netease_cloud_upload", "上传到音乐云盘")) {
+            selectCloudUploadFiles.launch(arrayOf("audio/*"))
+        }
+    } else null
     AppPage(title, back, showLargeTitle = page != "about" && page != "collection" && (!catalog || page in setOf("artistSongs", "artistAlbums", "artistSingles")),
         actions = {
             if (page == "cloud_report") {
-                GlassToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { reportRefreshNonce++ }
+                MochiToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { reportRefreshNonce++ }
             } else if (page == "cloud_charts") {
-                GlassToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshCloudCharts(force = true) }
+                MochiToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshCloudCharts(force = true) }
             } else if (page == "qq_charts") {
-                GlassToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshQqCharts(force = true) }
+                MochiToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshQqCharts(force = true) }
             } else if (page == "cloud_purchased") {
-                GlassToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshCloudPurchased(force = true) }
+                MochiToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshCloudPurchased(force = true) }
             } else if (page == "qq_purchased") {
-                GlassToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshQq() }
+                MochiToolbarIconButton(MiuixIcons.Symbol.Refresh.toImageVector(), tr("refresh", "刷新")) { model.refreshQq() }
             } else if (playlistPage && effectiveCollection != null) {
-                if (selectCloudUploadFiles != null && model.cloudEnabled &&
-                    model.account != null && model.neteaseCloudUploadProgress == null
-                ) {
-                    GlassToolbarIconButton(
-                        MiuixIcons.Symbol.UploadCloud.toImageVector(),
-                        tr("netease_cloud_upload", "上传到音乐云盘"),
-                    ) { selectCloudUploadFiles.launch(arrayOf("audio/*")) }
-                }
                 PlaylistToolbarMenu(
                     model = model,
                     isLocalUserPlaylist = isLocalUserPlaylist,
@@ -1426,6 +1391,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                     isDailyCollection = isDailyCollection,
                     tracks = playlistDisplayedTracks,
                     sortOrder = playlistSortOrder,
+                    companion = cloudUploadAction,
                     onAddSongs = { playlistAddSongs = true },
                     onEnterMultiSelect = {
                         playlistSelectionMode = true
@@ -1437,6 +1403,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 )
             }
         },
+        toolbarActionsInset = if (cloudUploadAction != null) MochiToolbarGroupTitleInset else 64.dp,
         floatingToolbarPosition = ToolbarPosition.BottomCenter,
         floatingToolbar = {
             if (playlistPage && effectiveCollection != null) {
@@ -1487,7 +1454,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         },
         header = {
             when (page) {
-                "settings" -> PlaylistHeaderSearchBar(
+                "settings", "interface_elements", "icon_catalog" -> PlaylistHeaderSearchBar(
                     query = settingsSearchQuery,
                     expanded = settingsSearchExpanded,
                     onQueryChange = { settingsSearchQuery = it },
@@ -1496,7 +1463,11 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                         if (!expanded) settingsSearchQuery = ""
                     },
                     onSearch = { keyboard?.hide() },
-                    placeholder = tr("settings_search_hint", "搜索设置项"),
+                    placeholder = when (page) {
+                        "interface_elements" -> tr("interface_elements_search", "搜索界面元素")
+                        "icon_catalog" -> tr("icon_catalog_search", "搜索图标名称")
+                        else -> tr("settings_search_hint", "搜索设置项")
+                    },
                 )
                 "effect_library" -> SoftGlassHeaderTabs(listOf(tr("builtin_presets", "内置预设"), tr("user_presets", "用户预设")), presetTab) { presetTab = it }
                 "floating_lyrics_material" -> SoftGlassHeaderTabs(
@@ -1513,7 +1484,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 "desktop_widget_settings" -> SoftGlassHeaderTabs(
                     tabs = listOf("2 × 1", "2 × 2", "4 × 1", "4 × 2", "4 × 3", "4 × 4"),
                     selected = widgetTierTab,
-                    widthScale = 1f,
                     scrollable = true,
                 ) { widgetTierTab = it }
                 "cloud_report" -> SoftGlassHeaderTabs(
@@ -1537,13 +1507,11 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                         tr("charts_group_language", "语种榜"),
                     ),
                     selected = chartsTab,
-                    widthScale = 1f,
                     scrollable = true,
                 ) { chartsTab = it }
                 "qq_charts" -> SoftGlassHeaderTabs(
                     tabs = listOf(tr("charts_tab_all", "全部")) + model.qqCharts.map { qqChartGroupTitle(it.title) },
                     selected = qqChartsTab.coerceAtMost(model.qqCharts.size),
-                    widthScale = 1f,
                     scrollable = true,
                 ) { qqChartsTab = it }
                 "collection" -> if (playlistSearchSupported) {
@@ -1613,7 +1581,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                         model = model,
                         songs = selectedPlaylistSongs,
                         show = playlistDownloadSheetOpen,
-                        backdrop = backdrop,
                         dismiss = { playlistDownloadSheetOpen = false },
                         onDismissFinished = { if (!playlistDownloadSheetOpen) playlistDownloadSheetMounted = false },
                         onComplete = { succeeded, failed ->
@@ -1632,7 +1599,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                         model = model,
                         songs = selectedPlaylistSongs,
                         show = playlistAddSheetOpen,
-                        backdrop = backdrop,
                         dismiss = { playlistAddSheetOpen = false },
                         onDismissFinished = { if (!playlistAddSheetOpen) playlistAddSheetMounted = false },
                         onCompleted = closePlaylistSelection,
@@ -1670,6 +1636,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 onDismissSearch = closeSettingsSearch,
             )
             "appearance_settings" -> AppearanceSettingsPage(model, contentPadding, open)
+            "hdr_cover_database" -> HdrCoverDatabasePage(model, contentPadding)
             "cloud_settings" -> {
                 val highlightController = LocalSettingsHighlight.current
                 val highlightTarget = highlightController?.current
@@ -1693,6 +1660,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             "desktop_widget_settings" -> DesktopWidgetSettingsPage(model, contentPadding, widgetTierTab)
             "theme" -> ThemePage(model, contentPadding)
             "navigation_material" -> NavigationMaterialPage(model, contentPadding)
+            "global_material" -> GlobalMaterialPage(model, contentPadding)
             "login" -> LoginPage(model, contentPadding, open)
             "qq_login" -> QqMusicPage(model, contentPadding, open)
             "home_order" -> HomeOrderPage(
@@ -1726,7 +1694,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 SongCreditsPage(songId, model, contentPadding)
             }
             "now_playing_settings" -> NowPlayingSettingsPage(contentPadding, open)
-            "lyrics_settings" -> LyricsSettingsPage(contentPadding, open)
+            "lyrics_settings" -> LyricsSettingsPage(contentPadding, open, model.lyricReaderPreferences)
             "floating_lyrics" -> FloatingLyricsSettingsPage(contentPadding, open)
             "island_lyrics" -> HyperIslandLyricsSettingsPage(contentPadding)
             "floating_lyrics_material" -> FloatingLyricsMaterialPage(
@@ -1744,6 +1712,9 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             "cutout_ring" -> CutoutRingSettingsPage(contentPadding)
             "rear_screen" -> RearScreenSettingsPage(contentPadding)
             "about" -> AboutPage(model, contentPadding, open, onEnterOobe)
+            "other_settings" -> OtherSettingsPage(model, contentPadding, open)
+            "interface_elements" -> InterfaceElementsPage(contentPadding, settingsSearchQuery)
+            "icon_catalog" -> IconCatalogPage(contentPadding, settingsSearchQuery)
             "performance_monitor" -> PerformanceMonitorPage(model, contentPadding)
             "software_update" -> SoftwareUpdatePage(contentPadding, open)
             "update_log" -> UpdateLogPage(contentPadding)
@@ -1811,7 +1782,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             "albumInfo" -> if (collection != null && albumInfoDestination != null) AlbumInfoPage(model, contentPadding, collection, albumInfoDestination.cloud, catalogAlbumRecordLabel, catalogMotionPath)
             "artistInfo" -> if (effectiveCollection != null && albumInfoDestination != null) ArtistInfoPage(contentPadding, effectiveCollection, albumInfoDestination.cloud, artistCatalogMedia.motionVideoPath)
             "directory" -> DirectoryPage(model, contentPadding)
-            else -> LegalPage(page, contentPadding)
+            "license", "agreement", "privacy", "disclaimer", "opensource" -> LegalPage(page, contentPadding)
+            else -> EmptyState(tr("settings_page_unavailable", "此设置页面不可用"))
         }
     }
 }
@@ -1827,7 +1799,9 @@ internal fun shouldHideStatusBar(
     btm.m.auraplayer.playback.StatusBarHideMode.LANDSCAPE_ONLY -> isLandscape
 }
 
-private val CHROME_HIDDEN_ROUTES = setOf("navigation_material", "floating_lyrics_material", "lyricShare", "about", "spatial_cover_preview")
+private const val MUSIC_SEARCH_ROUTE = "music_search"
+
+private val CHROME_HIDDEN_ROUTES = setOf(MUSIC_SEARCH_ROUTE, "navigation_material", "global_material", "floating_lyrics_material", "lyricShare", "about", "spatial_cover_preview")
 
 internal fun shouldHideBottomChrome(pages: List<String>, closingIndex: Int): Boolean {
     val topIndex = pages.lastIndex
@@ -1847,9 +1821,13 @@ internal fun bottomNavigationTabLabel(tab: BottomNavigationTab): String = when (
 
 @Composable
 internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, backdrop: com.kyant.backdrop.Backdrop,
-    modifier: Modifier, searchMounted: Boolean, searchProgress: () -> Float, secondaryProgress: Float,
-    onSearch: () -> Unit, onPositioned: (Rect) -> Unit,
+    modifier: Modifier, secondaryProgress: Float,
+    onSearch: () -> Unit,
     navigationStyle: String = model.settings.value.navigation, searchExitProgress: Float = 0f,
+    searchChromeVisibility: (() -> Float)? = null,
+    searchEntry: SeamlessEntry? = null,
+    hideSearchDetailsChrome: Boolean = false,
+    onSearchButtonPositioned: ((Rect) -> Unit)? = null,
     miuixBackdrop: MiuixBackdrop? = null,
     tabs: List<BottomNavigationTab> = model.settings.value.visibleBottomNavigationTabs()) {
     val settings = model.settings.value
@@ -1858,11 +1836,15 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     val view = LocalView.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.barHeight
-    val navExit = { maxOf(searchPhase(searchProgress(), 0f, .65f), secondaryProgress) }
     val tabIds = tabs.map { it.ordinal }
     val labels = tabs.map { bottomNavigationTabLabel(it) }
+    fun navProgress(): Float {
+        if (hideSearchDetailsChrome) return 1f
+        val searchNavExit = searchChromeVisibility?.let { 1f - it() } ?: searchExitProgress
+        return maxOf(searchNavExit, secondaryProgress)
+    }
     val onSelect: (Int) -> Unit = { index ->
-        if (!searchMounted && secondaryProgress < .01f) selected.intValue = tabIds[index]
+        if (searchChromeVisibility == null && navProgress() < .01f) selected.intValue = tabIds[index]
     }
     val navSelected = remember { mutableIntStateOf(0) }
     navSelected.intValue = tabIds.indexOf(selected.intValue).coerceAtLeast(0)
@@ -1882,15 +1864,16 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
             heightEnabled = true, heightHundredths = ((heightFactor - 1f) * 10000f).roundToInt())
         val accent by animateColorAsState(MiuixTheme.colorScheme.primary, tween(420, easing = FastOutSlowInEasing))
         Box(Modifier.fillMaxSize().graphicsLayer {
-            val exit = navExit()
+            val exit = navProgress()
             translationX = shift.toPx()
-            translationY = exit * (barHeight + navInset + 24.dp).toPx() + if (liquid) .44.dp.toPx() else 0f
+            val exitDistance = if (searchChromeVisibility == null) barHeight + navInset + 24.dp else 32.dp
+            translationY = exit * exitDistance.toPx() + if (liquid) .44.dp.toPx() else 0f
             alpha = 1f - exit
             clip = exit > 0f && exit < .999f
             val radius = (exit * 10f).dp.toPx()
             renderEffect = if (clip) BlurEffect(radius, radius, TileMode.Clamp) else null
         }.drawWithContent {
-            if (navExit() < .999f) drawContent()
+            if (navProgress() < .999f) drawContent()
         }) {
             key(tabIds) {
                 if (hyperGlass) {
@@ -1914,20 +1897,47 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
                         navigationStyle = navigationStyle, advancedMaterial = LocalAdvancedMaterialEnabled.current, colorMode = settings.theme,
                         accentColorOverride = accent, material = rememberModuleNavigationMaterial(navigationStyle),
                         dimensionScale = dimensions, liquidBottomSpacingDp = 7, onHostPreDraw = {}, backdropOverride = backdrop,
+                        mochiTabsEnabled = secondaryProgress < .01f,
                         tabIconContent = { index, color -> AuraTabIcon(tabIds.getOrElse(index) { index }, color) })
                 }
             }
         }
-        if (!searchMounted) SearchRoundButton(backdrop, buttonSize, false, 0f, navigationStyle,
-            icon = appleMusicTabIcon(4),
-            miuixBackdrop = miuixBackdrop,
-            // The button's padded motion layer leaves room for glass deformation and
-            // shadows. A blur on this fixed-size anchor clips them even at radius zero.
-            motionAlpha = 1f - searchExitProgress,
-            motionBlur = (searchExitProgress * 10f).dp,
-            modifier = Modifier.offset(right + gap, centerY - buttonSize / 2).graphicsLayer {
-                translationY = searchExitProgress * (barHeight + navInset + 24.dp).toPx()
-            }.onGloballyPositioned { onPositioned(it.boundsInWindow()) },
-            enabled = searchExitProgress < .01f, onClick = onSearch)
+        var buttonBounds by remember { mutableStateOf<Rect?>(null) }
+        Box(
+            Modifier.offset(right + gap, centerY - buttonSize / 2).requiredSize(buttonSize)
+                .onGloballyPositioned {
+                    val bounds = it.boundsInWindow(clipBounds = false)
+                    buttonBounds = bounds
+                    onSearchButtonPositioned?.invoke(bounds)
+                },
+        ) {
+            val expansion = searchEntry?.progress?.value?.coerceIn(0f, 1f) ?: 0f
+            if (!hideSearchDetailsChrome && expansion < SEARCH_BUTTON_MATERIAL_END) {
+                val screenCorner = rememberBottomScreenCornerRadius(0.dp)
+                val radius = playerMorphCornerRadius(expansion, buttonSize / 2, screenCorner)
+                // Keep the button's anchor at dock size while the surface grows beyond it.
+                val morph = if (searchEntry != null) Modifier.layout { measurable, constraints ->
+                    val bounds = searchEntry.searchMorphBounds(expansion)
+                    val anchor = buttonBounds ?: searchEntry.initialBounds
+                    val width = bounds.width.roundToInt().coerceAtLeast(1)
+                    val height = bounds.height.roundToInt().coerceAtLeast(1)
+                    val surface = measurable.measure(Constraints.fixed(width, height))
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        surface.place((bounds.left - anchor.left).roundToInt(), (bounds.top - anchor.top).roundToInt())
+                    }
+                } else Modifier
+                SearchEntrySurface(
+                    backdrop, miuixBackdrop, navigationStyle, radius, expansion,
+                    modifier = Modifier.matchParentSize().graphicsLayer {
+                        val exit = if (searchEntry == null) searchExitProgress else 0f
+                        alpha = 1f - exit
+                        translationY = exit * (barHeight + navInset + 24.dp).toPx()
+                        val blur = exit * 10.dp.toPx()
+                        renderEffect = if (blur > .01f) BlurEffect(blur, blur, TileMode.Clamp) else null
+                    }.then(morph),
+                    onClick = onSearch.takeIf { searchEntry == null && searchExitProgress < .01f },
+                )
+            }
+        }
     }
 }

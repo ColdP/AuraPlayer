@@ -13,6 +13,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.LruCache
 import android.view.HapticFeedbackConstants
+import btm.m.auraplayer.ui.performAuraHapticFeedback
 import android.view.MotionEvent
 import android.view.View
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -199,13 +200,13 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private val longPressAction = Runnable {
         if (longPressRow >= 0 && !dragging && isAttachedToWindow) {
             longPressTriggered = true
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            performAuraHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             onLongPress(longPressRow)
             invalidate()
         }
     }
     private var inkArgb: Int = Color.WHITE
-    internal var hdrHighlights = false
+    internal var hdrPeakGain = 1f
         set(value) {
             if (field == value) return
             field = value
@@ -216,7 +217,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private fun lyricColor(r: Float, g: Float, b: Float, alpha: Float, strength: Float): Long {
         val opacity = alpha.coerceIn(0f, 1f)
         if (!drawHdrHighlights) return Color.pack(r, g, b, opacity)
-        return ComposeColor(r, g, b, opacity).toHdrColorLong(strength)
+        return ComposeColor(r, g, b, opacity).toHdrColorLong(hdrPeakGain, strength)
     }
 
     private val colors = object : LyricWordRenderer.Colors {
@@ -458,7 +459,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        drawHdrHighlights = hdrHighlights && canvas.isHardwareAccelerated
+        drawHdrHighlights = hdrPeakGain > 1f && canvas.isHardwareAccelerated
         super.onDraw(canvas)
         if (rows.isEmpty()) return
         // HyperChanger's lock-screen renderer fades the lyric band at its two edges after the
@@ -799,7 +800,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
                     emphasis[i], sharpAlpha, sharpAlpha * .4f, 1.8f * d, true, 0, ms, row.glow, colors)
                 else {
                     if (drawHdrHighlights && focused && visualFocus < 0) {
-                        row.paint.setColor(ComposeColor(inkArgb).copy(alpha = sharpAlpha).toHdrColorLong(emphasis[i]))
+                        row.paint.setColor(ComposeColor(inkArgb).copy(alpha = sharpAlpha).toHdrColorLong(hdrPeakGain, emphasis[i]))
                     } else {
                         row.paint.color = inkArgb
                         row.paint.alpha = (sharpAlpha * 255).toInt()

@@ -2,6 +2,7 @@
 package btm.m.auraplayer.ui.navigation
 
 import android.view.HapticFeedbackConstants
+import btm.m.auraplayer.ui.performAuraHapticFeedback
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -75,7 +76,7 @@ internal fun HyperOsGlassNavigation(
         items = items,
         selectedIndex = selectedIndex,
         onSelect = {
-            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            view.performAuraHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             onSelect(it)
         },
         backdrop = backdrop,
@@ -110,7 +111,7 @@ internal fun HyperOsGlassSearchButton(
     GlassIconButton(
         onClick = {
             if (enabled) {
-                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                view.performAuraHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 onClick()
             }
         },

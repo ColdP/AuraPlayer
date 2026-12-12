@@ -39,18 +39,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.AppGlassMaterial
 import btm.m.auraplayer.data.DEFAULT_UI_SCALE_PERCENT
+import btm.m.auraplayer.data.DEFAULT_HDR_PEAK_GAIN
+import btm.m.auraplayer.data.HDR_PEAK_GAIN_RANGE
 import btm.m.auraplayer.data.UI_SCALE_PERCENT_HUNDREDTHS_RANGE
 import btm.m.auraplayer.data.UiScalePreset
 import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
 import btm.m.auraplayer.ui.navigation.NavigationStyle
 import kotlinx.coroutines.delay
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
@@ -73,14 +73,16 @@ fun AppearanceSettingsPage(
     }
     val listState = rememberLazyListState()
     var confirmHdr by rememberSaveable { mutableStateOf(false) }
+    var confirmHdrCover by rememberSaveable { mutableStateOf(false) }
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
             "theme_mode" -> 0
-            "theme", "app_glass_material", "settings_icon_style" -> 1
+            "theme", "app_glass_material", "settings_icon_family", "settings_icon_style" -> 1
             "navigation_style", "navigation_material", "bottom_navigation_content",
             "navigation_labels", "nav_vertical_offset",
             -> 2
-            "predictive_back", "back_maximum", "adapt_irregular_covers", "hdr_highlights", "select_language", "ui_scale" -> 3
+            "predictive_back", "back_maximum", "adapt_irregular_covers", "hdr_highlights", "hdr_cover_art",
+            "hdr_cover_database", "hdr_control_peak_gain", "select_language", "ui_scale" -> 3
             else -> null
         }
     }
@@ -116,7 +118,7 @@ fun AppearanceSettingsPage(
                     Spacer(Modifier.height(16.dp))
                     SeamlessCard(
                         Modifier.fillMaxWidth(),
-                        cornerRadius = 22.5.dp,
+                        cornerRadius = 26.dp,
                         insideMargin = PaddingValues(0.dp),
                     ) {
                         SwitchPreference(
@@ -140,6 +142,8 @@ fun AppearanceSettingsPage(
                 if (value.appGlassMaterial == AppGlassMaterial.GLASS) {
                     InlineSettingControl(InlineSettingKey.LIQUID_GLASS_VERSION, model)
                 }
+                Preference(tr("global_material_title", "全局材质参数调整")) { open("global_material") }
+                InlineSettingControl(InlineSettingKey.SETTINGS_ICON_FAMILY, model)
                 InlineSettingControl(InlineSettingKey.SETTINGS_ICON_STYLE, model)
             }
         }
@@ -175,28 +179,93 @@ fun AppearanceSettingsPage(
                             if (checked) {
                                 confirmHdr = true
                             } else {
+                                confirmHdrCover = false
                                 model.updateSettings { it.copy(hdrHighlights = false) }
                             }
                         },
                     )
+                }
+                BlurAnimatedVisibility(visible = value.hdrHighlights, label = "hdr-cover-settings") {
+                    SettingsHighlightItem("hdr_cover_art") {
+                        SwitchPreference(
+                            title = tr("hdr_cover_art", "为歌曲封面添加 HDR 效果"),
+                            checked = value.hdrCoverArt,
+                            onCheckedChange = { checked ->
+                                if (checked) confirmHdrCover = true
+                                else model.updateSettings { it.copy(hdrCoverArt = false) }
+                            },
+                        )
+                    }
+                }
+                BlurAnimatedVisibility(visible = value.hdrHighlights, label = "hdr-peak-gain-setting") {
+                    SettingsHighlightItem("hdr_control_peak_gain") {
+                        val savedGain = value.hdrControlPeakGain
+                        var draftGain by remember(savedGain) { mutableStateOf(savedGain) }
+                        EditableSliderPreference(
+                            title = tr("hdr_control_peak_gain", "界面控件 HDR 峰值增益"),
+                            value = draftGain,
+                            valueText = String.format(Locale.US, "%.2f×", draftGain),
+                            valueRange = HDR_PEAK_GAIN_RANGE,
+                            steps = 59,
+                            defaultValue = DEFAULT_HDR_PEAK_GAIN,
+                            onValueChange = { draftGain = it },
+                            onValueChangeFinished = {
+                                if (draftGain != savedGain) model.updateSettings { it.copy(hdrControlPeakGain = draftGain) }
+                            },
+                        )
+                    }
+                }
+                BlurAnimatedVisibility(visible = value.hdrCoverArtEnabled, label = "hdr-cover-database-setting") {
+                    SettingsHighlightItem("hdr_cover_database") {
+                        Preference(tr("hdr_cover_database", "HDR 封面数据库"), enabled = value.hdrCoverArtEnabled) {
+                            open("hdr_cover_database")
+                        }
+                    }
                 }
                 InlineSettingControl(InlineSettingKey.SELECT_LANGUAGE, model)
                 SettingsHighlightItem("ui_scale") { UiScalePreference(model) }
             }
         }
     }
-    HdrHighlightsConfirmation(
+    HdrEnableConfirmation(
         show = confirmHdr,
+        title = tr("hdr_highlights", "HDR 高亮效果"),
+        summary = tr(
+            "hdr_highlights_warning",
+            "开启后，支持 HDR 的屏幕会提高界面局部高光的亮度，可能增加屏幕功耗、加快电量消耗。你可以随时在外观设置中关闭此效果。",
+        ),
+        confirmLabel = tr("got_it", "了解"),
         onDismiss = { confirmHdr = false },
         onConfirm = {
             confirmHdr = false
             model.updateSettings { it.copy(hdrHighlights = true) }
         },
     )
+    HdrEnableConfirmation(
+        show = confirmHdrCover && value.hdrHighlights,
+        title = tr("hdr_cover_art", "为歌曲封面添加 HDR 效果"),
+        summary = tr(
+            "hdr_cover_art_warning",
+            "Aura 会自动计算歌曲封面的 HDR 增益，可能增加功耗、加快电量消耗。暂时不支持空间封面和动态封面。",
+        ),
+        confirmLabel = tr("hdr_cover_enable", "开启"),
+        onDismiss = { confirmHdrCover = false },
+        onConfirm = {
+            confirmHdrCover = false
+            model.updateSettings { it.copy(hdrCoverArt = it.hdrHighlights) }
+        },
+    )
 }
 
 @Composable
-private fun HdrHighlightsConfirmation(show: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun HdrEnableConfirmation(
+    show: Boolean,
+    title: String,
+    summary: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
     var seconds by remember(show) { mutableIntStateOf(3) }
     LaunchedEffect(show) {
         if (show) {
@@ -206,30 +275,17 @@ private fun HdrHighlightsConfirmation(show: Boolean, onDismiss: () -> Unit, onCo
             }
         }
     }
-    WindowDialog(
+    AuraConfirmationDialog(
         show = show,
-        title = tr("hdr_highlights", "HDR 高亮效果"),
-        summary = tr(
-            "hdr_highlights_warning",
-            "开启后，支持 HDR 的屏幕会提高界面局部高光的亮度，可能增加屏幕功耗、加快电量消耗。你可以随时在外观设置中关闭此效果。",
-        ),
-        titleTextAlign = TextAlign.Start,
-        summaryTextAlign = TextAlign.Start,
+        title = title,
+        summary = summary,
+        confirmLabel = if (show && seconds > 0) {
+            tr("hdr_highlights_countdown", "%1\$s (%2\$ds)").format(confirmLabel, seconds)
+        } else confirmLabel,
+        confirmEnabled = show && seconds == 0,
         onDismissRequest = onDismiss,
-    ) {
-        GlassDialogButton(
-            onClick = onConfirm,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = show && seconds == 0,
-            colors = ButtonDefaults.buttonColorsPrimary(),
-        ) {
-            val gotIt = tr("got_it", "了解")
-            val label = if (show && seconds > 0) {
-                tr("hdr_highlights_countdown", "%1\$s (%2\$ds)").format(gotIt, seconds)
-            } else gotIt
-            Text(label)
-        }
-    }
+        onConfirm = onConfirm,
+    )
 }
 
 @Composable

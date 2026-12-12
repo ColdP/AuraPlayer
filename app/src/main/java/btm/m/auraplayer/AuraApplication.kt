@@ -13,6 +13,9 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okio.Path.Companion.toOkioPath
 
 class AuraApplication : Application(), SingletonImageLoader.Factory {
+    internal val globalMaterial by lazy { btm.m.auraplayer.ui.GlobalMaterialStore(this) }
+    internal val hdrCoverDatabase by lazy { HdrCoverDatabase(this) }
+
     internal val localArtworkThumbnailCache by lazy {
         DiskCache.Builder()
             .directory(noBackupFilesDir.resolve(LocalArtworkThumbnail.CACHE_DIRECTORY).toOkioPath())

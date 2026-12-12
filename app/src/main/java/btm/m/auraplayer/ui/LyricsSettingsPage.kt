@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -15,12 +16,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.data.isXiaomiOrRedmiBrand
+import btm.m.auraplayer.lyrics.LyricReaderBackgroundColorMode
+import btm.m.auraplayer.lyrics.LyricReaderBackgroundStyle
+import btm.m.auraplayer.lyrics.LyricReaderPreferences
 import btm.m.auraplayer.playback.LyricCopyMode
 
 @Composable
 fun LyricsSettingsPage(
     padding: PaddingValues,
     open: (String) -> Unit = {},
+    readerPreferences: LyricReaderPreferences,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
@@ -33,6 +38,10 @@ fun LyricsSettingsPage(
     val state by store.state.collectAsState()
     val floatingConfig by floatingStore.state.collectAsState()
     val islandConfig by islandStore.state.collectAsState()
+    var readerBackground by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundStyle) }
+    var readerBackgroundColorMode by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundColorMode) }
+    var readerBackgroundColor by remember(readerPreferences) { mutableIntStateOf(readerPreferences.backgroundColor) }
+    var readerUsesOklab by remember(readerPreferences) { mutableStateOf(readerPreferences.useOklabCoverColor) }
     val showHyperIslandLyricsEntry = remember { isXiaomiOrRedmiBrand() }
     var canDrawFloatingLyrics by remember { mutableStateOf(FloatingLyricsBrandAdapter.canDrawOverlays(context)) }
     var pendingFloatingLyricsEnable by remember { mutableStateOf(false) }
@@ -54,7 +63,7 @@ fun LyricsSettingsPage(
     val listState = rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
-            "prefer_lyric_library", "lyric_library", "prefer_embedded_lyrics" -> 0
+            "prefer_lyric_library", "lyric_library", "prefer_embedded_lyrics", "lyric_reader_background_style" -> 0
             "llm_translation", "lyric_copy_mode" -> 1
             "floating_lyrics", "island_lyrics" -> 2
             else -> null
@@ -103,6 +112,63 @@ fun LyricsSettingsPage(
                     ) { enabled ->
                         store.update { it.copy(preferEmbeddedLyrics = enabled) }
                         app.lyricsRepository.clear()
+                    }
+                }
+                SettingsHighlightItem("lyric_reader_background_style") {
+                    GlassDropdownPreference(
+                        title = tr("lyric_reader_background_style", "查看歌词界面背景样式"),
+                        items = LyricReaderBackgroundStyle.entries.map { style ->
+                            when (style) {
+                                LyricReaderBackgroundStyle.DEFAULT -> tr("default", "默认")
+                                LyricReaderBackgroundStyle.AURORA -> tr("player_theme_aurora", "流光")
+                                LyricReaderBackgroundStyle.BLUR -> tr("player_theme_blur", "模糊")
+                                LyricReaderBackgroundStyle.AURORA_BLUR -> tr("player_theme_aurora_blur", "流光模糊")
+                                LyricReaderBackgroundStyle.COLOR -> tr("player_theme_color", "颜色")
+                            }
+                        },
+                        selectedIndex = readerBackground.ordinal,
+                        backdrop = LocalToolbarBackdrop.current,
+                    ) { index ->
+                        readerBackground = LyricReaderBackgroundStyle.entries[index]
+                        readerPreferences.backgroundStyle = readerBackground
+                    }
+                }
+                if (readerBackground == LyricReaderBackgroundStyle.COLOR) {
+                    GlassDropdownPreference(
+                        title = tr("lyric_reader_background_color", "查看歌词界面背景颜色"),
+                        items = listOf(tr("default", "默认"), tr("follow_cover", "跟随封面"), tr("custom", "自定义")),
+                        selectedIndex = readerBackgroundColorMode.ordinal,
+                        backdrop = LocalToolbarBackdrop.current,
+                    ) { index ->
+                        readerBackgroundColorMode = LyricReaderBackgroundColorMode.entries[index]
+                        readerPreferences.backgroundColorMode = readerBackgroundColorMode
+                    }
+                    if (readerBackgroundColorMode == LyricReaderBackgroundColorMode.FOLLOW_COVER) {
+                        val useOklab = readerUsesOklab ?: app.settings.value.isOklabColor
+                        GlassDropdownPreference(
+                            title = tr("color_extraction_mode", "取色模式"),
+                            items = listOf(
+                                tr("color_extraction_oklab", "Oklab 颜色"),
+                                tr("color_extraction_monet", "Monet 颜色"),
+                            ),
+                            selectedIndex = if (useOklab) 0 else 1,
+                            backdrop = LocalToolbarBackdrop.current,
+                        ) { index ->
+                            val selectedOklab = index == 0
+                            readerPreferences.useOklabCoverColor = selectedOklab
+                            readerUsesOklab = selectedOklab
+                        }
+                    }
+                    if (readerBackgroundColorMode == LyricReaderBackgroundColorMode.CUSTOM) {
+                        ThemeSeedColorPreference(
+                            title = tr("choose_color", "选择颜色"),
+                            color = readerBackgroundColor,
+                            onPreviewColor = {},
+                            onDismissPreview = {},
+                        ) { color ->
+                            readerPreferences.backgroundColor = color
+                            readerBackgroundColor = color
+                        }
                     }
                 }
             }

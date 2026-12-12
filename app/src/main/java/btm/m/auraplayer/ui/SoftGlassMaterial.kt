@@ -50,7 +50,7 @@ internal fun Modifier.softGlassSurface(
     layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
     onDrawSurface: (DrawScope.() -> Unit)? = null,
     dark: Boolean = MiuixTheme.colorScheme.surface.luminance() < .5f,
-    navigationMaterial: NavigationMaterial = NavigationMaterial(),
+    navigationMaterial: NavigationMaterial = globalMaterialParameters(),
 ): Modifier {
     if (backdrop == null || !LocalAdvancedMaterialEnabled.current || !isRuntimeShaderSupported()) {
         val positioned = if (layerBlock == null) this else graphicsLayer(layerBlock)

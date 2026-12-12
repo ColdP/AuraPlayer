@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import btm.m.auraplayer.ui.AuraRoot
+import btm.m.auraplayer.ui.ProvideAuraHaptics
 import btm.m.auraplayer.ui.ProvideHdrHighlights
 
 class MainActivity : ComponentActivity() {
@@ -34,8 +35,14 @@ class MainActivity : ComponentActivity() {
         floatingLyricsSettingsRequest = savedInstanceState?.getInt("floatingLyricsSettingsRequest", 0) ?: 0
         if (savedInstanceState == null) acceptMediaIntent(intent)
         setContent {
-            ProvideHdrHighlights(window, requested = model.settings.value.hdrHighlights) {
-                AuraRoot(model)
+            val settings = model.settings.value
+            ProvideHdrHighlights(
+                window,
+                requested = settings.hdrHighlights,
+                coverArt = settings.hdrCoverArt,
+                controlPeakGain = settings.hdrControlPeakGain,
+            ) {
+                ProvideAuraHaptics { AuraRoot(model) }
             }
         }
     }
