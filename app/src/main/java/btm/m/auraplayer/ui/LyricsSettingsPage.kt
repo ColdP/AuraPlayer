@@ -38,6 +38,7 @@ fun LyricsSettingsPage(
     val state by store.state.collectAsState()
     val floatingConfig by floatingStore.state.collectAsState()
     val islandConfig by islandStore.state.collectAsState()
+    val bluetoothLyricsConfig by app.bluetoothLyrics.state.collectAsState()
     var readerBackground by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundStyle) }
     var readerBackgroundColorMode by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundColorMode) }
     var readerBackgroundColor by remember(readerPreferences) { mutableIntStateOf(readerPreferences.backgroundColor) }
@@ -246,6 +247,37 @@ fun LyricsSettingsPage(
                             "样式、双行显示、逐字动画、字号颜色、锁定与主流机型权限适配",
                         ),
                     ) { open("floating_lyrics") }
+                }
+                // Bluetooth/AVRCP receivers read the MediaSession title. PlaybackService swaps it
+                // for the current lyric line while this is on; no Bluetooth permission is needed.
+                SettingsHighlightItem("bluetooth_lyrics") {
+                    SwitchPreference(
+                        title = tr("bluetooth_lyrics_title", "蓝牙歌词"),
+                        summary = tr(
+                            "bluetooth_lyrics_summary",
+                            "播放时将当前行歌词同步到蓝牙设备标题栏，暂停时恢复原曲名",
+                        ),
+                        checked = bluetoothLyricsConfig.bluetoothLyricsEnabled,
+                    ) { enabled ->
+                        app.bluetoothLyrics.update { it.copy(bluetoothLyricsEnabled = enabled) }
+                    }
+                }
+                // The translation is appended to the title, so it only makes sense while the
+                // Bluetooth lyric title override is enabled.
+                BlurAnimatedVisibility(
+                    visible = bluetoothLyricsConfig.bluetoothLyricsEnabled,
+                    label = "lyrics-system-lyrics-translation",
+                ) {
+                    SwitchPreference(
+                        title = tr("system_lyrics_show_translation_title", "同步显示翻译"),
+                        summary = tr(
+                            "system_lyrics_show_translation_summary",
+                            "在蓝牙标题中同时显示当前行的翻译或音译",
+                        ),
+                        checked = bluetoothLyricsConfig.showTranslation,
+                    ) { enabled ->
+                        app.bluetoothLyrics.update { it.copy(showTranslation = enabled) }
+                    }
                 }
                 if (showHyperIslandLyricsEntry) {
                     SettingsHighlightItem("island_lyrics") {

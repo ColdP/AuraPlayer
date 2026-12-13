@@ -42,6 +42,7 @@ import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.decodeSongArtists
 import btm.m.auraplayer.ui.tr
 import btm.m.auraplayer.widget.WidgetActionReceiver
+import btm.m.auraplayer.lyrics.LyricLine
 import btm.m.auraplayer.widget.WidgetPlaybackSnapshot
 import btm.m.auraplayer.widget.WidgetPlaybackState
 import btm.m.auraplayer.widget.WidgetUpdateCoordinator
@@ -77,6 +78,17 @@ class PlaybackService : MediaSessionService() {
     private var colorOsLyricsPlayer: ColorOsLyricsPlayer? = null
     private var colorOsLyricsJob: kotlinx.coroutines.Job? = null
     private var colorOsLyricsGeneration = 0L
+    // Lyrics currently resolved for [colorOsLyricMediaId]. Both the vendor payload and the
+    // Bluetooth title override are derived from this snapshot; the id guard prevents a late
+    // resolver emission from the previous track leaking into the new one.
+    private var colorOsLyricMediaId: String? = null
+    private var colorOsLyricLines: List<LyricLine> = emptyList()
+    private var colorOsLyricInfo: String? = null
+    // Last values handed to ColorOsLyricsPlayer. The refresh loop runs twice per second, so these
+    // guards keep us from invalidating MediaSession state when nothing actually changed.
+    private var lastPublishedLyricMediaId: String? = null
+    private var lastPublishedLyricInfo: String? = null
+    private var lastPublishedBluetoothLine: String? = null
     private var lastAppliedLyricsButtonActive: Boolean? = null
     private var playerInstance: ExoPlayer? = null
     private var transportInstance: btm.m.auraplayer.audio.FadingPlayer? = null
@@ -258,6 +270,7 @@ class PlaybackService : MediaSessionService() {
                     )) {
                     scrobbleTracker.onPlaybackStateChanged(player)
                     profileTracker.onPlaybackStateChanged(player)
+                    refreshBluetoothLyrics(force = true)
                 }
                 // Volume ramps must not serialize the entire queue on every animation frame.
                 if (events.containsAny(
@@ -325,6 +338,9 @@ class PlaybackService : MediaSessionService() {
             .setMediaButtonPreferences(buildMediaButtonPreferences(initialLyricsActive))
             .build()
         updateColorOsLyrics(player)
+        serviceScope.launch {
+            app.bluetoothLyrics.state.collect { refreshBluetoothLyrics(force = true) }
+        }
         app.floatingLyricsController.notifyPlaybackChanged()
         app.hyperIslandLyricsController.notifyPlaybackChanged()
         WidgetUpdateCoordinator.requestUpdate(this)
@@ -442,6 +458,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 scrobbleTracker.onTick(player)
                 profileTracker.onTick(player)
+                refreshBluetoothLyrics()
                 elapsedTicks++
                 if (elapsedTicks >= 4 && player.isPlaying) {
                     elapsedTicks = 0
@@ -667,6 +684,8 @@ class PlaybackService : MediaSessionService() {
         colorOsLyricsJob?.cancel()
         colorOsLyricsJob = null
         colorOsLyricsPlayer = null
+        colorOsLyricLines = emptyList()
+        colorOsLyricInfo = null
         neteaseScrobble?.flushOnStop()
         neteaseScrobble = null
         listeningProfile?.flushOnStop()
@@ -704,7 +723,10 @@ class PlaybackService : MediaSessionService() {
         colorOsLyricsJob?.cancel()
         colorOsLyricsGeneration++
         val generation = colorOsLyricsGeneration
-        colorOsLyricsPlayer?.publish(mediaId, null)
+        colorOsLyricMediaId = mediaId
+        colorOsLyricLines = emptyList()
+        colorOsLyricInfo = null
+        refreshBluetoothLyrics(force = true)
         if (item == null || mediaId == null) return
         val song = mediaItemToSong(item)
         val app = application as? AuraApplication ?: return
@@ -713,16 +735,92 @@ class PlaybackService : MediaSessionService() {
                 app.lyricsRepository.resolveLyrics(song).collect { resolved ->
                     if (generation != colorOsLyricsGeneration) return@collect
                     val lines = resolved.select(playbackPreferences.translationSource)
-                    colorOsLyricsPlayer?.publish(mediaId, ColorOsLyrics.payload(song, lines))
+                    colorOsLyricMediaId = mediaId
+                    colorOsLyricLines = lines
+                    colorOsLyricInfo = ColorOsLyrics.payload(song, lines)
+                    refreshBluetoothLyrics(force = true)
                 }
             }.onFailure {
-                if (generation == colorOsLyricsGeneration) colorOsLyricsPlayer?.publish(mediaId, null)
+                if (generation == colorOsLyricsGeneration) {
+                    colorOsLyricLines = emptyList()
+                    colorOsLyricInfo = null
+                    refreshBluetoothLyrics(force = true)
+                }
             }
         }
     }
 
     internal fun refreshColorOsLyrics() {
         playerInstance?.let(::updateColorOsLyrics)
+    }
+
+    /**
+     * Drives both lyric surfaces from one line lookup:
+     *
+     * - ColorOS/OxygenOS/UCAR/vivo receive the whole-track LRC payload through the session extras.
+     * - Bluetooth/AVRCP receivers read the MediaSession title, which is replaced with the current
+     *   line while the Bluetooth lyrics setting is on.
+     *
+     * Lifecycle rules:
+     * - Only publish a line while actually playing. Pausing restores the real song title so the
+     *   car/notification does not keep showing a stale lyric.
+     * - Track changes clear the line immediately; the resolver then repopulates it.
+     * - The line is only updated when its text changes (or when [force] is set), because this is
+     *   called from the service's 500 ms tick and from player/settings events.
+     * - Translation is appended in parentheses only when both the line and the option exist.
+     *
+     * @param force bypass the change guards. Used after track changes, play/pause transitions,
+     * lyric-load completion and settings changes where the previous published value may still look
+     * equal but the underlying session needs a refresh.
+     */
+    private fun refreshBluetoothLyrics(force: Boolean = false) {
+        val app = application as? AuraApplication ?: return
+        val config = app.bluetoothLyrics.state.value
+        val player = playerInstance
+        val item = player?.currentMediaItem
+        val mediaId = item?.mediaId?.takeIf(String::isNotBlank)
+        val playing = player?.isPlaying == true
+        val lines = colorOsLyricLines.takeIf { colorOsLyricMediaId == mediaId }.orEmpty()
+        val index = if (playing && lines.isNotEmpty()) {
+            findActiveLyricIndex(lines, player.currentPosition.coerceAtLeast(0L))
+        } else {
+            -1
+        }
+        val line = lines.getOrNull(index)?.takeIf { it.text.isNotBlank() }
+        val lineText = line?.text?.trim()?.takeIf { it.isNotEmpty() }
+        val translation = line?.translation?.trim()?.takeIf { it.isNotEmpty() }
+        val bluetoothLine = when {
+            !config.bluetoothLyricsEnabled || !playing || lineText == null -> null
+            config.showTranslation && translation != null -> "$lineText ($translation)"
+            else -> lineText
+        }
+        val targetInfo = colorOsLyricInfo.takeIf { colorOsLyricMediaId == mediaId }
+
+        if (force || mediaId != lastPublishedLyricMediaId ||
+            targetInfo != lastPublishedLyricInfo || bluetoothLine != lastPublishedBluetoothLine
+        ) {
+            lastPublishedLyricMediaId = mediaId
+            lastPublishedLyricInfo = targetInfo
+            lastPublishedBluetoothLine = bluetoothLine
+            colorOsLyricsPlayer?.publish(mediaId, targetInfo, bluetoothLine)
+        }
+    }
+
+    /** Returns the index of the last line whose start time is <= [positionMs], or -1 before the first line. */
+    private fun findActiveLyricIndex(lines: List<LyricLine>, positionMs: Long): Int {
+        var low = 0
+        var high = lines.size - 1
+        var result = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (lines[mid].start <= positionMs) {
+                result = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return result
     }
 
     private fun notifyAuraSingTrack(app: AuraApplication, player: androidx.media3.common.Player) {

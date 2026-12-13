@@ -25,6 +25,7 @@ import btm.m.auraplayer.lyrics.CUSTOM_LYRIC_SCALE_RANGE
 import btm.m.auraplayer.lyrics.LlmTranslationCacheEntry
 import btm.m.auraplayer.lyrics.LlmTranslationConfig
 import btm.m.auraplayer.lyrics.LlmTranslator
+import btm.m.auraplayer.playback.CANONICAL_TITLE_EXTRA
 import btm.m.auraplayer.playback.PlaybackService
 import btm.m.auraplayer.playback.PLAYBACK_SPEED_RANGE
 import btm.m.auraplayer.playback.SleepTimerEnd
@@ -1085,8 +1086,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         val numericId = item.mediaId.removePrefix("cloud:qq:").removePrefix("cloud:").toLongOrNull()
             ?: item.mediaId.hashCode().toLong()
+        // Bluetooth lyrics temporarily replace the session title with the current line. Prefer the
+        // canonical title extra so the in-app UI never caches a lyric line as the song name.
+        val canonicalTitle = md.extras?.getCharSequence(CANONICAL_TITLE_EXTRA)
+            ?.toString()?.takeIf { it.isNotBlank() }
         Song(numericId,
-            md.title?.toString().orEmpty(), md.artist?.toString().orEmpty(), md.albumTitle?.toString().orEmpty(),
+            canonicalTitle ?: md.title?.toString().orEmpty(), md.artist?.toString().orEmpty(), md.albumTitle?.toString().orEmpty(),
             albumId = md.extras?.getLong("albumId") ?: 0L, artistId = md.extras?.getLong("artistId") ?: 0L,
             duration = item.mediaMetadata.durationMs ?: 0,
             uri = cleanUri,
