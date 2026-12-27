@@ -623,6 +623,7 @@ private fun decimal(v: Double) = String.format(Locale.ROOT, "%.1f", v)
     val auraMix by app.auraMix.state.collectAsState()
     val state by store.state.collectAsState()
     val usbStatus by store.usbStatus.collectAsState()
+    val nativeTelemetry by store.nativeTelemetry.collectAsState()
     val auraSingState by app.auraSing.uiState.collectAsState()
     var decoderNoticeMode by remember { mutableStateOf<AudioDecoderMode?>(null) }
     DisposableEffect(context, state.usbExclusive) {
@@ -639,11 +640,6 @@ private fun decimal(v: Double) = String.format(Locale.ROOT, "%.1f", v)
         context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
-    LaunchedEffect(state.fade) {
-        app.auraMix.update { current -> current.copy(enabled = state.fade, mode = if (current.autoCalculate) btm.m.auraplayer.auramix.AuraMixMode.SMART else btm.m.auraplayer.auramix.AuraMixMode.TRADITIONAL) }
-    }
-    val transition = updateTransition(state.fade, label = "audio-fade-setting")
-    val blur by transition.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
     val usbTransition = updateTransition(state.usbExclusive, label = "audio-usb-exclusive-setting")
     val usbBlur by usbTransition.animateFloat(transitionSpec = { tween(220) }, label = "usb-blur") { if (it) 0f else 8f }
     val usbBufferOptions = listOf(40, 100, 200)
@@ -663,199 +659,478 @@ private fun decimal(v: Double) = String.format(Locale.ROOT, "%.1f", v)
         }
         is UsbExclusiveStatus.Fallback -> tr("audio_usb_exclusive_fallback", "%s 当前采样率或接口暂不兼容，已回退系统输出").format(status.deviceName)
     }
+    val engineTransition = updateTransition(state.audioEngineMode == AudioEngineMode.AURA_NATIVE, label = "audio-engine-mode")
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
-            "audio_decoder_mode", "audio_usb_exclusive" -> 0
-            "audio_blacklist" -> 1
+            "audio_fade", "audio_always_play", "audio_native_previous", "audio_anti_clipping" -> 0
+            "aura_mix" -> 1
+            "audio_engine_mode", "audio_decoder_mode" -> 2
+            "audio_usb_exclusive" -> 3
+            "aura_sing" -> 4
             else -> null
         }
     }
+    val fadeTransition = updateTransition(state.fade, label = "audio-fade-setting")
+    val fadeBlur by fadeTransition.animateFloat(transitionSpec = { tween(220) }, label = "fade-blur") { if (it) 0f else 8f }
+    val mixTransition = updateTransition(auraMix.enabled, label = "aura-mix-setting")
+    val mixBlur by mixTransition.animateFloat(transitionSpec = { tween(220) }, label = "mix-blur") { if (it) 0f else 8f }
     LazyColumn(
         pageContentModifier(),
         state = listState,
         contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { EffectsCard {
-            SwitchPreference(tr("audio_fade", "音频淡入淡出"), tr("audio_fade_summary", "播放与暂停时平滑调整音量"), state.fade) {
-                store.audio(fade = it)
-                app.auraMix.update { current -> current.copy(enabled = it, mode = if (current.autoCalculate) btm.m.auraplayer.auramix.AuraMixMode.SMART else btm.m.auraplayer.auramix.AuraMixMode.TRADITIONAL) }
-            }
-            transition.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)), exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
-                Column {
-                    SwitchPreference(tr("aura_mix_auto", "自动计算衔接时长"), tr("aura_mix_auto_summary", "根据歌曲开头、结尾和音量包络自动决定淡化方式"), auraMix.autoCalculate) {
-                        app.auraMix.update { current -> current.copy(enabled = state.fade, autoCalculate = it, mode = if (it) btm.m.auraplayer.auramix.AuraMixMode.SMART else btm.m.auraplayer.auramix.AuraMixMode.TRADITIONAL) }
+        item(key = "audio_playback") {
+            Group(tr("audio_group_playback", "播放控制")) {
+                SettingsHighlightItem("audio_fade") {
+                    SwitchPreference(tr("audio_fade", "音频淡入淡出"), tr("audio_fade_summary", "播放与暂停时平滑调整音量"), state.fade) {
+                        store.audio(fade = it)
                     }
-                    AnimatedVisibility(visible = !auraMix.autoCalculate, enter = fadeIn(tween(220)) + expandVertically(tween(220)), exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
-                        Box(Modifier.blur(blur.dp)) {
-                            SliderPreference(tr("audio_fade_duration", "音频淡入淡出时长"), state.fadeMs.toFloat(), 100f..3000f, "${state.fadeMs} ms", steps = 28, defaultValue = 600f) { value ->
-                                store.audio(ms = value.roundToInt())
-                                app.auraMix.update { current -> current.copy(durationMs = value.toLong(), enabled = state.fade) }
+                }
+                fadeTransition.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)), exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
+                    Box(Modifier.blur(fadeBlur.dp)) {
+                        SliderPreference(tr("audio_fade_duration", "音频淡入淡出时长"), state.fadeMs.toFloat(), 100f..3000f, "${state.fadeMs} ms", steps = 28, defaultValue = 600f) { value ->
+                            store.audio(ms = value.roundToInt())
+                        }
+                    }
+                }
+                SettingsHighlightItem("audio_always_play") {
+                    SwitchPreference(tr("audio_always_play", "始终播放"), tr("audio_always_play_summary", "当有其他内容播放时，在后台保持播放"), state.alwaysPlay) { store.audio(always = it) }
+                }
+                SettingsHighlightItem("audio_native_previous") {
+                    SwitchPreference(
+                        title = tr("audio_native_previous", "原生上一首逻辑"),
+                        summary = tr("audio_native_previous_summary", "播放超过 3 秒时点击上一首回到歌曲开头，否则切换至上一首"),
+                        checked = state.nativePreviousBehavior,
+                    ) { store.audio(nativePrevious = it) }
+                }
+                SettingsHighlightItem("audio_anti_clipping") {
+                    SwitchPreference(
+                        title = tr("audio_anti_clipping", "防爆音削波保护"),
+                        summary = tr("audio_anti_clipping_summary", "平滑抑制高响度音轨的真峰值削波与爆音；关闭以在原声直通下无损直出"),
+                        checked = state.antiClipping,
+                    ) { store.audio(antiClipping = it) }
+                }
+            }
+        }
+        item(key = "audio_mix") {
+            Group(tr("audio_group_mix", "智能混音")) {
+                SettingsHighlightItem("aura_mix") {
+                    SwitchPreference(
+                        title = tr("aura_mix_title", "Aura Mix 智能混音"),
+                        summary = tr("aura_mix_summary", "像 DJ 一样智能衔接下一首，自动匹配节拍、调性与均衡过渡"),
+                        checked = auraMix.enabled,
+                    ) { enabled ->
+                        app.auraMix.update { current ->
+                            current.copy(
+                                enabled = enabled,
+                                mode = if (current.autoCalculate) btm.m.auraplayer.auramix.AuraMixMode.SMART else btm.m.auraplayer.auramix.AuraMixMode.TRADITIONAL,
+                            )
+                        }
+                    }
+                }
+                mixTransition.AnimatedVisibility(
+                    visible = { it },
+                    enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(220)) + shrinkVertically(tween(220)),
+                ) {
+                    val modeItems = listOf(
+                        tr("aura_mix_mode_smart", "Aura Mix（智能 DJ 混音）"),
+                        tr("aura_mix_mode_crossfade", "传统交叉淡化"),
+                    )
+                    val selectedModeIndex = if (auraMix.autoCalculate) 0 else 1
+                    Box(Modifier.blur(mixBlur.dp)) {
+                        Column {
+                            GlassDropdownPreference(
+                                title = tr("aura_mix_mode", "过渡模式"),
+                                items = modeItems,
+                                selectedIndex = selectedModeIndex,
+                                backdrop = LocalToolbarBackdrop.current,
+                            ) { index ->
+                                val isSmart = index == 0
+                                app.auraMix.update { current ->
+                                    current.copy(
+                                        autoCalculate = isSmart,
+                                        mode = if (isSmart) btm.m.auraplayer.auramix.AuraMixMode.SMART else btm.m.auraplayer.auramix.AuraMixMode.TRADITIONAL,
+                                    )
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = auraMix.autoCalculate,
+                                enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                                exit = fadeOut(tween(220)) + shrinkVertically(tween(220)),
+                            ) {
+                                Column {
+                                    SwitchPreference(
+                                        title = tr("aura_mix_beat_match", "节拍匹配与变速对齐"),
+                                        summary = tr("aura_mix_beat_match_summary", "自动检测 BPM 并无变调拉伸衔接段，对齐两首歌的鼓点"),
+                                        checked = auraMix.beatMatch,
+                                    ) { checked ->
+                                        app.auraMix.update { it.copy(beatMatch = checked) }
+                                    }
+                                    SwitchPreference(
+                                        title = tr("aura_mix_eq_transition", "智能三段均衡过渡"),
+                                        summary = tr("aura_mix_eq_transition_summary", "使用低音置换与滤波扫频避免两首歌的低频和人声打架"),
+                                        checked = auraMix.eqTransition,
+                                    ) { checked ->
+                                        app.auraMix.update { it.copy(eqTransition = checked) }
+                                    }
+                                    SwitchPreference(
+                                        title = tr("aura_mix_loudness_match", "响度平衡"),
+                                        summary = tr("aura_mix_loudness_match_summary", "在过渡期间平滑匹配两首歌的感知响度"),
+                                        checked = auraMix.loudnessMatch,
+                                    ) { checked ->
+                                        app.auraMix.update { it.copy(loudnessMatch = checked) }
+                                    }
+                                    SwitchPreference(
+                                        title = tr("aura_mix_album_continuity", "保持专辑连贯性"),
+                                        summary = tr("aura_mix_album_continuity_summary", "顺序播放同一专辑时跳过混音，保留原版无缝衔接"),
+                                        checked = auraMix.respectAlbumContinuity,
+                                    ) { checked ->
+                                        app.auraMix.update { it.copy(respectAlbumContinuity = checked) }
+                                    }
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = !auraMix.autoCalculate,
+                                enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                                exit = fadeOut(tween(220)) + shrinkVertically(tween(220)),
+                            ) {
+                                val sec = (auraMix.durationMs.coerceIn(1000L, 12000L) / 1000.0)
+                                SliderPreference(
+                                    title = tr("aura_mix_crossfade_duration", "交叉淡化时长"),
+                                    value = sec.toFloat(),
+                                    range = 1f..12f,
+                                    valueText = String.format(java.util.Locale.US, "%.1f s", sec),
+                                    steps = 21,
+                                    defaultValue = 4f,
+                                ) { value ->
+                                    app.auraMix.update { it.copy(durationMs = (value * 1000f).roundToInt().toLong()) }
+                                }
                             }
                         }
                     }
                 }
             }
-            SwitchPreference(tr("audio_always_play", "始终播放"), tr("audio_always_play_summary", "当有其他内容播放时，在后台保持播放"), state.alwaysPlay) { store.audio(always = it) }
-            SwitchPreference(
-                title = tr("audio_anti_clipping", "防爆音削波保护"),
-                summary = tr("audio_anti_clipping_summary", "平滑抑制高响度音轨的真峰值削波与爆音；关闭以在原声直通下无损直出"),
-                checked = state.antiClipping,
-            ) { store.audio(antiClipping = it) }
-            val decoderModes = AudioDecoderMode.entries
-            val decoderModeLabels = listOf(
-                tr("audio_decoder_ffmpeg_first", "FFmpeg 优先（推荐）"),
-                tr("audio_decoder_system_first", "系统解码优先（FFmpeg 补充）"),
-                tr("audio_decoder_system_only", "仅系统原生解码"),
-            )
-            SettingsHighlightItem("audio_decoder_mode") {
-                GlassDropdownPreference(
-                    title = tr("audio_decoder_mode", "音频解码方式"),
-                    items = decoderModeLabels,
-                    selectedIndex = decoderModes.indexOf(state.decoderMode).coerceAtLeast(0),
-                    backdrop = LocalToolbarBackdrop.current,
-                ) { index ->
-                    val selectedMode = decoderModes[index]
-                    if (selectedMode != state.decoderMode) {
-                        store.audio(decoderMode = selectedMode)
-                        decoderNoticeMode = selectedMode
+        }
+        item(key = "audio_engine") {
+            Group(tr("audio_group_engine", "引擎与解码")) {
+                val engineModes = AudioEngineMode.entries
+                val engineModeLabels = listOf(
+                    tr("audio_engine_media3", "Media3 引擎（默认 · 稳定兼容）"),
+                    tr("audio_engine_aura_native", "Aura 原生引擎（AAudio / C++ 64位 DSP）"),
+                )
+                SettingsHighlightItem("audio_engine_mode") {
+                    GlassDropdownPreference(
+                        title = tr("audio_engine_mode", "音频播放引擎"),
+                        items = engineModeLabels,
+                        selectedIndex = engineModes.indexOf(state.audioEngineMode).coerceAtLeast(0),
+                        backdrop = LocalToolbarBackdrop.current,
+                    ) { index ->
+                        val selectedEngine = engineModes[index]
+                        if (selectedEngine != state.audioEngineMode) {
+                            store.audio(audioEngineMode = selectedEngine)
+                        }
+                    }
+                }
+                engineTransition.AnimatedVisibility(
+                    visible = { !it },
+                    enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(220)) + shrinkVertically(tween(220)),
+                ) {
+                    val decoderModes = AudioDecoderMode.entries
+                    val decoderModeLabels = listOf(
+                        tr("audio_decoder_ffmpeg_first", "FFmpeg 优先（推荐）"),
+                        tr("audio_decoder_system_first", "系统解码优先（FFmpeg 补充）"),
+                        tr("audio_decoder_system_only", "仅系统原生解码"),
+                    )
+                    SettingsHighlightItem("audio_decoder_mode") {
+                        GlassDropdownPreference(
+                            title = tr("audio_decoder_mode", "音频解码方式"),
+                            items = decoderModeLabels,
+                            selectedIndex = decoderModes.indexOf(state.decoderMode).coerceAtLeast(0),
+                            backdrop = LocalToolbarBackdrop.current,
+                        ) { index ->
+                            val selectedMode = decoderModes[index]
+                            if (selectedMode != state.decoderMode) {
+                                store.audio(decoderMode = selectedMode)
+                                decoderNoticeMode = selectedMode
+                            }
+                        }
+                    }
+                }
+                engineTransition.AnimatedVisibility(
+                    visible = { it },
+                    enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(220)) + shrinkVertically(tween(220)),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        val statusSummary = if (nativeTelemetry.active && nativeTelemetry.outputSampleRate > 0) {
+                            val backend = buildString {
+                                append(nativeTelemetry.outputBackend)
+                                if (nativeTelemetry.sharingMode == "EXCLUSIVE") append(" · ").append(tr("audio_native_exclusive", "独占"))
+                                if (nativeTelemetry.isMMap) append(" MMAP")
+                            }
+                            val srcKhz = if (nativeTelemetry.sourceSampleRate > 0) {
+                                String.format(Locale.US, "%.1f", nativeTelemetry.sourceSampleRate / 1000.0)
+                            } else "—"
+                            val outKhz = String.format(Locale.US, "%.1f", nativeTelemetry.outputSampleRate / 1000.0)
+                            val lat = String.format(Locale.US, "%.1f ms", nativeTelemetry.latencyMs)
+                            val rgSuffix = if (kotlin.math.abs(nativeTelemetry.replayGainDb) > 0.05f) {
+                                String.format(Locale.US, " · RG %+.1f dB", nativeTelemetry.replayGainDb)
+                            } else ""
+                            "$backend · $srcKhz → $outKhz kHz · $lat · XRun ${nativeTelemetry.xrunCount}$rgSuffix"
+                        } else {
+                            tr("audio_native_status_idle", "已就绪 · 切换即刻热生效（播放后显示实时链路参数）")
+                        }
+                        Preference(
+                            title = tr("audio_native_status_title", "原生引擎实时链路"),
+                            summary = statusSummary,
+                        ) {}
+                        val outputModes = listOf(
+                            NativeOutputMode.AAUDIO_HIFI_MUSIC,
+                            NativeOutputMode.AAUDIO_LOW_LATENCY,
+                            NativeOutputMode.AUDIOTRACK_COMPAT,
+                        )
+                        val outputModeLabels = listOf(
+                            tr("audio_native_output_aaudio_hifi", "AAudio 高响度 Hi-Fi（推荐）"),
+                            tr("audio_native_output_aaudio_low", "AAudio 极速低延迟（响度偏低）"),
+                            tr("audio_native_output_audiotrack", "AudioTrack 高兼容"),
+                        )
+                        val currentOutputMode = if (state.nativeOutputMode == NativeOutputMode.AAUDIO_POWER_SAVING) {
+                            NativeOutputMode.AAUDIO_HIFI_MUSIC
+                        } else {
+                            state.nativeOutputMode
+                        }
+                        GlassDropdownPreference(
+                            title = tr("audio_native_output_mode", "原生输出通道"),
+                            items = outputModeLabels,
+                            selectedIndex = outputModes.indexOf(currentOutputMode).coerceAtLeast(0),
+                            backdrop = LocalToolbarBackdrop.current,
+                        ) { index ->
+                            store.audio(nativeOutputMode = outputModes[index])
+                        }
+                        val gainLabel = if (state.nativeOutputGainDb <= 0.05f) {
+                            "0.0 dB"
+                        } else {
+                            String.format(Locale.US, "+%.1f dB", state.nativeOutputGainDb)
+                        }
+                        SliderPreference(
+                            title = tr("audio_native_output_gain", "输出响度增益"),
+                            value = state.nativeOutputGainDb,
+                            range = 0f..12f,
+                            valueText = gainLabel,
+                            steps = 23,
+                            defaultValue = 0f,
+                        ) { value ->
+                            store.audio(nativeOutputGainDb = value)
+                        }
+                        val resamplerModes = NativeResamplerQuality.entries
+                        val resamplerLabels = listOf(
+                            tr("audio_native_resampler_fast", "快速线性 (Cubic)"),
+                            tr("audio_native_resampler_balanced", "均衡 Sinc (16-tap)"),
+                            tr("audio_native_resampler_high", "发烧 Sinc (48-tap)"),
+                        )
+                        GlassDropdownPreference(
+                            title = tr("audio_native_resampler_quality", "重采样算法品质"),
+                            items = resamplerLabels,
+                            selectedIndex = resamplerModes.indexOf(state.nativeResamplerQuality).coerceAtLeast(0),
+                            backdrop = LocalToolbarBackdrop.current,
+                        ) { index ->
+                            store.audio(nativeResamplerQuality = resamplerModes[index])
+                        }
+                        val targetRates = listOf(0, 48000, 96000, 192000)
+                        val targetRateLabels = listOf(
+                            tr("audio_native_rate_auto", "自动（原生采样率直出）"),
+                            "48 kHz",
+                            "96 kHz",
+                            "192 kHz",
+                        )
+                        GlassDropdownPreference(
+                            title = tr("audio_native_sample_rate", "目标输出采样率"),
+                            items = targetRateLabels,
+                            selectedIndex = targetRates.indexOf(state.nativeTargetSampleRate).coerceAtLeast(0),
+                            backdrop = LocalToolbarBackdrop.current,
+                        ) { index ->
+                            store.audio(nativeTargetSampleRate = targetRates[index])
+                        }
+                        val rgModes = NativeReplayGainMode.entries
+                        val rgLabels = listOf(
+                            tr("audio_native_rg_off", "关闭"),
+                            tr("audio_native_rg_track", "按单曲均衡"),
+                            tr("audio_native_rg_album", "按专辑均衡"),
+                        )
+                        GlassDropdownPreference(
+                            title = tr("audio_native_replay_gain", "ReplayGain 响度均衡"),
+                            items = rgLabels,
+                            selectedIndex = rgModes.indexOf(state.nativeReplayGainMode).coerceAtLeast(0),
+                            backdrop = LocalToolbarBackdrop.current,
+                        ) { index ->
+                            store.audio(nativeReplayGainMode = rgModes[index])
+                        }
+                        val balPct = (state.nativeStereoBalance * 100f).roundToInt()
+                        val balLabel = when {
+                            balPct < 0 -> "L ${-balPct}%"
+                            balPct > 0 -> "R $balPct%"
+                            else -> tr("audio_native_balance_center", "居中")
+                        }
+                        SliderPreference(
+                            title = tr("audio_native_balance", "左右声道平衡"),
+                            value = state.nativeStereoBalance,
+                            range = -1f..1f,
+                            valueText = balLabel,
+                            steps = 19,
+                            defaultValue = 0f,
+                        ) { value ->
+                            store.audio(nativeStereoBalance = value)
+                        }
+                        SwitchPreference(
+                            title = tr("audio_native_mono", "单声道混音"),
+                            summary = tr("audio_native_mono_summary", "将左右声道合并输出，适合单耳佩戴场景"),
+                            checked = state.nativeMonoDownmix,
+                        ) { store.audio(nativeMonoDownmix = it) }
+                        SwitchPreference(
+                            title = tr("audio_native_dither", "TPDF 抖动降噪"),
+                            summary = tr("audio_native_dither_summary", "在 64 位浮点 DSP 输出末端叠加三角概率密度抖动以减少量化失真"),
+                            checked = state.nativeDitherEnabled,
+                        ) { store.audio(nativeDitherEnabled = it) }
                     }
                 }
             }
-            SwitchPreference(
-                title = tr("audio_native_previous", "原生上一首逻辑"),
-                summary = tr("audio_native_previous_summary", "播放超过 3 秒时点击上一首回到歌曲开头，否则切换至上一首"),
-                checked = state.nativePreviousBehavior,
-            ) { store.audio(nativePrevious = it) }
-            SettingsHighlightItem("audio_usb_exclusive") {
-                SwitchPreference(
-                    title = tr("audio_usb_exclusive", "USB 独占输出"),
-                    summary = usbExclusiveSummary,
-                    checked = state.usbExclusive,
-                ) { enabled ->
-                    store.audio(usbExclusive = enabled)
-                    if (enabled) {
-                        val usbDevice = UsbAudioDevice.getInstance(context)
-                        val dac = usbDevice.findUsbAudioDevice()
-                        if (dac != null && !usbDevice.hasPermission(dac)) {
-                            usbDevice.requestPermission(dac) {
+        }
+        item(key = "audio_usb") {
+            Group(tr("audio_group_usb", "USB 独占输出")) {
+                SettingsHighlightItem("audio_usb_exclusive") {
+                    SwitchPreference(
+                        title = tr("audio_usb_exclusive", "USB 独占输出"),
+                        summary = usbExclusiveSummary,
+                        checked = state.usbExclusive,
+                    ) { enabled ->
+                        store.audio(usbExclusive = enabled)
+                        if (enabled) {
+                            val usbDevice = UsbAudioDevice.getInstance(context)
+                            val dac = usbDevice.findUsbAudioDevice()
+                            if (dac != null && !usbDevice.hasPermission(dac)) {
+                                usbDevice.requestPermission(dac) {
+                                    store.refreshUsbStatus()
+                                }
+                            } else {
                                 store.refreshUsbStatus()
                             }
-                        } else {
-                            store.refreshUsbStatus()
+                        }
+                    }
+                }
+                usbTransition.AnimatedVisibility(
+                    visible = { it },
+                    enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(220)) + shrinkVertically(tween(220)),
+                ) {
+                    Box(Modifier.blur(usbBlur.dp)) {
+                        Column {
+                            GlassDropdownPreference(
+                                title = tr("audio_usb_buffer_size", "USB 缓冲区大小"),
+                                items = usbBufferLabels,
+                                selectedIndex = usbBufferOptions.indexOf(state.usbBufferMs).coerceAtLeast(1),
+                                backdrop = LocalToolbarBackdrop.current,
+                            ) { index ->
+                                store.audio(usbBufferMs = usbBufferOptions[index])
+                            }
+                            SwitchPreference(
+                                title = tr("audio_usb_lock_format", "锁定固定采样率/位深"),
+                                summary = tr("audio_usb_lock_format_summary", "兼容模式：固定以 48 kHz / 16 bit 输出，改善部分 DAC 切歌爆音或无声问题"),
+                                checked = state.usbLockFixedFormat,
+                            ) { locked ->
+                                store.audio(usbLockFixedFormat = locked)
+                            }
+                            SwitchPreference(
+                                title = tr("audio_usb_volume_collapse", "连续按压收起为细音量条"),
+                                summary = tr("audio_usb_volume_collapse_summary", "连续按下音量键时，音量条自动收起为侧边细条"),
+                                checked = state.usbVolumeCollapseOnRepeat,
+                            ) { collapse ->
+                                store.audio(usbVolumeCollapseOnRepeat = collapse)
+                            }
+                            val usbPositionValues = listOf("left", "right")
+                            val usbPositionLabels = listOf(
+                                tr("audio_usb_volume_pos_left", "左侧"),
+                                tr("audio_usb_volume_pos_right", "右侧"),
+                            )
+                            GlassDropdownPreference(
+                                title = tr("audio_usb_volume_position", "音量条显示位置"),
+                                items = usbPositionLabels,
+                                selectedIndex = usbPositionValues.indexOf(state.usbVolumePosition).coerceAtLeast(1),
+                                backdrop = LocalToolbarBackdrop.current,
+                            ) { index ->
+                                store.audio(usbVolumePosition = usbPositionValues[index])
+                                store.previewUsbVolumeHud()
+                            }
+                            SliderPreference(
+                                title = tr("audio_usb_volume_offset_y", "音量条垂直偏移"),
+                                value = state.usbVolumeOffsetY.toFloat(),
+                                range = -64f..96f,
+                                valueText = "${state.usbVolumeOffsetY} dp",
+                                steps = 159,
+                                defaultValue = 0f,
+                                centerValue = 0f,
+                            ) { value ->
+                                store.audio(usbVolumeOffsetY = value.roundToInt())
+                                store.previewUsbVolumeHud()
+                            }
+                            SliderPreference(
+                                title = tr("audio_usb_volume_offset_x", "音量条水平偏移"),
+                                value = state.usbVolumeOffsetX.toFloat(),
+                                range = -32f..64f,
+                                valueText = "${state.usbVolumeOffsetX} dp",
+                                steps = 95,
+                                defaultValue = 0f,
+                                centerValue = 0f,
+                            ) { value ->
+                                store.audio(usbVolumeOffsetX = value.roundToInt())
+                                store.previewUsbVolumeHud()
+                            }
+                            SliderPreference(
+                                title = tr("audio_usb_volume_height_scale", "音量条高度缩放"),
+                                value = state.usbVolumeHeightScale.toFloat(),
+                                range = -100f..100f,
+                                valueText = "${state.usbVolumeHeightScale}%",
+                                steps = 199,
+                                defaultValue = 0f,
+                                centerValue = 0f,
+                            ) { value ->
+                                store.audio(usbVolumeHeightScale = value.roundToInt())
+                                store.previewUsbVolumeHud()
+                            }
+                            SliderPreference(
+                                title = tr("audio_usb_volume_width_scale", "音量条宽度缩放"),
+                                value = state.usbVolumeWidthScale.toFloat(),
+                                range = -100f..100f,
+                                valueText = "${state.usbVolumeWidthScale}%",
+                                steps = 199,
+                                defaultValue = 0f,
+                                centerValue = 0f,
+                            ) { value ->
+                                store.audio(usbVolumeWidthScale = value.roundToInt())
+                                store.previewUsbVolumeHud()
+                            }
                         }
                     }
                 }
             }
-            usbTransition.AnimatedVisibility(
-                visible = { it },
-                enter = fadeIn(tween(220)) + expandVertically(tween(220)),
-                exit = fadeOut(tween(220)) + shrinkVertically(tween(220)),
-            ) {
-                Box(Modifier.blur(usbBlur.dp)) {
-                    Column {
-                        GlassDropdownPreference(
-                            title = tr("audio_usb_buffer_size", "USB 缓冲区大小"),
-                            items = usbBufferLabels,
-                            selectedIndex = usbBufferOptions.indexOf(state.usbBufferMs).coerceAtLeast(1),
-                            backdrop = LocalToolbarBackdrop.current,
-                        ) { index ->
-                            store.audio(usbBufferMs = usbBufferOptions[index])
-                        }
-                        SwitchPreference(
-                            title = tr("audio_usb_lock_format", "锁定固定采样率/位深"),
-                            summary = tr("audio_usb_lock_format_summary", "兼容模式：固定以 48 kHz / 16 bit 输出，改善部分 DAC 切歌爆音或无声问题"),
-                            checked = state.usbLockFixedFormat,
-                        ) { locked ->
-                            store.audio(usbLockFixedFormat = locked)
-                        }
-                        SwitchPreference(
-                            title = tr("audio_usb_volume_collapse", "连续按压收起为细音量条"),
-                            summary = tr("audio_usb_volume_collapse_summary", "连续按下音量键时，音量条自动收起为侧边细条"),
-                            checked = state.usbVolumeCollapseOnRepeat,
-                        ) { collapse ->
-                            store.audio(usbVolumeCollapseOnRepeat = collapse)
-                        }
-                        val usbPositionValues = listOf("left", "right")
-                        val usbPositionLabels = listOf(
-                            tr("audio_usb_volume_pos_left", "左侧"),
-                            tr("audio_usb_volume_pos_right", "右侧"),
-                        )
-                        GlassDropdownPreference(
-                            title = tr("audio_usb_volume_position", "音量条显示位置"),
-                            items = usbPositionLabels,
-                            selectedIndex = usbPositionValues.indexOf(state.usbVolumePosition).coerceAtLeast(1),
-                            backdrop = LocalToolbarBackdrop.current,
-                        ) { index ->
-                            store.audio(usbVolumePosition = usbPositionValues[index])
-                            store.previewUsbVolumeHud()
-                        }
-                        SliderPreference(
-                            title = tr("audio_usb_volume_offset_y", "音量条垂直偏移"),
-                            value = state.usbVolumeOffsetY.toFloat(),
-                            range = -64f..96f,
-                            valueText = "${state.usbVolumeOffsetY} dp",
-                            steps = 159,
-                            defaultValue = 0f,
-                            centerValue = 0f,
-                        ) { value ->
-                            store.audio(usbVolumeOffsetY = value.roundToInt())
-                            store.previewUsbVolumeHud()
-                        }
-                        SliderPreference(
-                            title = tr("audio_usb_volume_offset_x", "音量条水平偏移"),
-                            value = state.usbVolumeOffsetX.toFloat(),
-                            range = -32f..64f,
-                            valueText = "${state.usbVolumeOffsetX} dp",
-                            steps = 95,
-                            defaultValue = 0f,
-                            centerValue = 0f,
-                        ) { value ->
-                            store.audio(usbVolumeOffsetX = value.roundToInt())
-                            store.previewUsbVolumeHud()
-                        }
-                        SliderPreference(
-                            title = tr("audio_usb_volume_height_scale", "音量条高度缩放"),
-                            value = state.usbVolumeHeightScale.toFloat(),
-                            range = -100f..100f,
-                            valueText = "${state.usbVolumeHeightScale}%",
-                            steps = 199,
-                            defaultValue = 0f,
-                            centerValue = 0f,
-                        ) { value ->
-                            store.audio(usbVolumeHeightScale = value.roundToInt())
-                            store.previewUsbVolumeHud()
-                        }
-                        SliderPreference(
-                            title = tr("audio_usb_volume_width_scale", "音量条宽度缩放"),
-                            value = state.usbVolumeWidthScale.toFloat(),
-                            range = -100f..100f,
-                            valueText = "${state.usbVolumeWidthScale}%",
-                            steps = 199,
-                            defaultValue = 0f,
-                            centerValue = 0f,
-                        ) { value ->
-                            store.audio(usbVolumeWidthScale = value.roundToInt())
-                            store.previewUsbVolumeHud()
-                        }
-                    }
-                }
-            }
-        } }
-        item { AudioScanGroup(model, open) }
-        item {
+        }
+        item(key = "audio_experimental") {
             Group(tr("experimental_features", "实验性功能")) {
-                Preference(
-                    title = tr("aura_sing_title", "Aura Sing"),
-                    summary = if (auraSingState.enabled) {
-                        tr("aura_sing_entry_enabled_summary", "已开启 · %s").format(
-                            tr(auraSingState.model.labelKey, auraSingState.model.fallbackLabel),
-                        )
-                    } else {
-                        tr("aura_sing_entry_summary", "AI 伴唱与人声/伴奏音轨分离实验性功能")
-                    },
-                ) { open("aura_sing") }
+                SettingsHighlightItem("aura_sing") {
+                    Preference(
+                        title = tr("aura_sing_title", "Aura Sing"),
+                        summary = if (auraSingState.enabled) {
+                            tr("aura_sing_entry_enabled_summary", "已开启 · %s").format(
+                                tr(auraSingState.model.labelKey, auraSingState.model.fallbackLabel),
+                            )
+                        } else {
+                            tr("aura_sing_entry_summary", "AI 伴唱与人声/伴奏音轨分离实验性功能")
+                        },
+                    ) { open("aura_sing") }
+                }
             }
         }
     }

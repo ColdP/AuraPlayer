@@ -24,7 +24,7 @@ fun ArtistAlbumSettingsPage(padding: PaddingValues) {
             Group(tr("artists", "艺术家")) {
                 SwitchPreference(
                     title = tr("artist_apple_music_artwork", "从 Apple Music 获取艺术家图片"),
-                    summary = tr("artist_apple_music_artwork_summary", "在歌手详情页自动获取高清歌手肖像封面"),
+                    summary = tr("artist_apple_music_artwork_summary", "在艺术家列表与歌手详情页自动获取高清歌手肖像封面"),
                     checked = state.appleMusicArtistArtwork,
                 ) { value -> store.update { it.copy(appleMusicArtistArtwork = value) } }
                 SwitchPreference(
@@ -51,6 +51,11 @@ fun ArtistAlbumSettingsPage(padding: PaddingValues) {
                     summary = tr("album_apple_music_record_label_summary", "在专辑页面自动获取并显示 Apple Music 唱片公司与版权信息"),
                     checked = state.appleMusicAlbumRecordLabel,
                 ) { value -> store.update { it.copy(appleMusicAlbumRecordLabel = value) } }
+                SwitchPreference(
+                    title = tr("album_action_buttons_glass", "操作按钮玻璃材质"),
+                    summary = tr("album_action_buttons_glass_summary", "为专辑页面的收藏、播放和随机播放按钮启用玻璃材质效果"),
+                    checked = state.albumActionButtonsGlass,
+                ) { value -> store.update { it.copy(albumActionButtonsGlass = value) } }
             }
         }
     }

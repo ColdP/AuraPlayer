@@ -1,6 +1,11 @@
 package btm.m.auraplayer.ui
 
 import ui.feice.mochi.basic.MochiActivityIndicator
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonDefaults
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiIconButton
+import ui.feice.mochi.shape.MochiCapsule
 import android.widget.Toast
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -17,6 +22,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -24,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
@@ -42,6 +49,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import kotlinx.coroutines.launch
+import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.*
@@ -52,6 +60,7 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop as miuixLayerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -261,10 +270,10 @@ internal fun rememberCatalogMotionCoverPath(
         if (collection == null || isArtist || !enabled) null
         else representativeAlbumMotionSong(collection, tracks, albumArtist)
     }
-    var motionFile by remember(probeSong?.key, probeSong?.album, probeSong?.albumArtist, enabled) {
+    var motionPath by remember(probeSong?.key, probeSong?.album, probeSong?.albumArtist, enabled) {
         mutableStateOf(
             if (enabled && probeSong != null) {
-                AppleMusicMotionCoverManager.peekCachedFile(context, probeSong)
+                AppleMusicMotionCoverManager.peekCachedFile(context, probeSong)?.absolutePath
             } else {
                 null
             },
@@ -273,32 +282,29 @@ internal fun rememberCatalogMotionCoverPath(
     LaunchedEffect(probeSong?.key, probeSong?.album, probeSong?.albumArtist, enabled) {
         val target = probeSong
         if (!enabled || target == null) {
-            motionFile = null
+            motionPath = null
             return@LaunchedEffect
         }
-        val cached = AppleMusicMotionCoverManager.peekCachedFile(context, target)
+        val cached = AppleMusicMotionCoverManager.resolveCachedFile(context, target)
         if (cached != null) {
-            motionFile = cached
+            motionPath = cached.absolutePath
             return@LaunchedEffect
         }
         if (btm.m.auraplayer.playback.PlaybackPreferences(context).wifiOnlyMotionCover &&
             btm.m.auraplayer.data.NetworkTrafficPolicy.isMetered(context)
         ) {
-            motionFile = null
+            motionPath = null
             return@LaunchedEffect
         }
-        motionFile = null
-        motionFile = AppleMusicMotionCoverManager.resolve(
+        val previousPath = motionPath
+        motionPath = null
+        motionPath = AppleMusicMotionCoverManager.resolve(
             context = context,
             song = target,
-            activePlayingPath = motionFile?.absolutePath,
-        )
+            activePlayingPath = previousPath,
+        )?.absolutePath
     }
-    return if (enabled && !isArtist) {
-        motionFile?.takeIf { it.isFile && it.length() > 0L }?.absolutePath
-    } else {
-        null
-    }
+    return if (enabled && !isArtist) motionPath else null
 }
 
 @Composable
@@ -326,14 +332,22 @@ internal fun rememberCatalogArtistMedia(
             media = ResolvedArtistMedia()
             return@LaunchedEffect
         }
+        val cachedMotion = initialMotion ?: if (needMotionVideo) {
+            AppleMusicArtistLogoManager.resolveCachedArtistMotionPath(context, artistName)
+        } else {
+            null
+        }
+        if (cachedMotion != null && media.motionVideoPath == null) {
+            media = media.copy(motionVideoPath = cachedMotion)
+        }
         val wifiOnlyBlocked = btm.m.auraplayer.playback.PlaybackPreferences(context).wifiOnlyMotionCover &&
             btm.m.auraplayer.data.NetworkTrafficPolicy.isMetered(context)
-        val effectiveNeedMotion = needMotionVideo && (!wifiOnlyBlocked || initialMotion != null)
-        if (wifiOnlyBlocked && !needLogo && !needArtwork && initialMotion == null) {
+        val effectiveNeedMotion = needMotionVideo && (!wifiOnlyBlocked || cachedMotion != null)
+        if (wifiOnlyBlocked && !needLogo && !needArtwork && cachedMotion == null) {
             media = ResolvedArtistMedia()
             return@LaunchedEffect
         }
-        val activePath = media.motionVideoPath ?: initialMotion
+        val activePath = media.motionVideoPath ?: cachedMotion
         media = AppleMusicArtistLogoManager.resolveArtistMedia(
             context = context,
             artistName = artistName,
@@ -458,102 +472,126 @@ internal fun AlbumInfoBackground(collection: MusicCollection, modifier: Modifier
 @Composable
 private fun AlbumHeroActions(
     tracks: List<Song>,
-    destinationId: Long,
     isFavorite: Boolean,
     iconButtonFill: Color,
     foreground: Color,
     accent: Color,
     onAccent: Color,
-    onInfo: () -> Unit,
+    glassEnabled: Boolean,
+    glassBackdrop: Backdrop?,
     onFavorite: () -> Unit,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val enabled = tracks.isNotEmpty()
-    val buttonSize = 37.dp
-    Column(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        horizontalAlignment = Alignment.End,
-    ) {
+    val buttonSize = 42.dp
+    val activeBackdrop = if (glassEnabled && LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()) {
+        glassBackdrop
+    } else null
+    val behavior = MochiButtonDefaults.behavior(follow = 0.dp, maxGrow = 3.dp, yieldToScroll = true)
+    AuraMochiTheme {
+        val iconColors = MochiButtonDefaults.barColors().copy(
+            container = if (glassEnabled) Color.Transparent else iconButtonFill,
+            content = foreground,
+            disabledContainer = if (glassEnabled) Color.Transparent else iconButtonFill.copy(alpha = iconButtonFill.alpha * 0.45f),
+            disabledContent = foreground.copy(alpha = 0.45f),
+        )
+        val playColors = MochiButtonDefaults.colors(MochiButtonStyle.Filled).copy(
+            container = if (glassEnabled) Color.Transparent else accent,
+            content = onAccent,
+            disabledContainer = if (glassEnabled) Color.Transparent else accent.copy(alpha = 0.45f),
+            disabledContent = onAccent.copy(alpha = 0.45f),
+        )
         Row(
+            modifier = modifier,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                Modifier
-                    .height(buttonSize)
-                    .clip(RoundedCornerShape(999.dp))
-                    .alpha(if (enabled) 1f else 0.45f)
-                    .clickable(enabled = enabled, onClick = onPlay)
-                    .background(accent)
-                    .padding(horizontal = 15.dp),
-                contentAlignment = Alignment.Center,
+            MochiIconButton(
+                onClick = onFavorite,
+                size = buttonSize,
+                colors = iconColors,
+                behavior = behavior,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                val faceModifier = if (glassEnabled) {
+                    Modifier.size(buttonSize).toolbarSurface(activeBackdrop, iconButtonFill)
+                } else {
+                    Modifier.size(buttonSize)
+                }
+                Box(faceModifier, contentAlignment = Alignment.Center) {
+                    Image(
+                        painterResource(if (isFavorite) R.drawable.ic_player_favorite_on else R.drawable.ic_player_favorite),
+                        tr("favorite_album", "收藏专辑"),
+                        Modifier.size(20.dp),
+                        colorFilter = ColorFilter.tint(if (isFavorite) accent else foreground),
+                    )
+                }
+            }
+            MochiButton(
+                onClick = onPlay,
+                enabled = enabled,
+                style = MochiButtonStyle.Filled,
+                colors = playColors,
+                cornerRadius = buttonSize / 2,
+                minHeight = buttonSize,
+                contentPadding = if (glassEnabled) PaddingValues(0.dp) else PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                behavior = behavior,
+            ) {
+                val playContentModifier = if (glassEnabled) {
+                    Modifier
+                        .height(buttonSize)
+                        .alpha(if (enabled) 1f else 0.45f)
+                        .toolbarSurface(activeBackdrop, accent.copy(alpha = 0.82f))
+                        .clip(MochiCapsule)
+                        .drawBehind {
+                            if (activeBackdrop != null) {
+                                drawRect(accent.copy(alpha = 0.52f))
+                            }
+                        }
+                        .padding(horizontal = 20.dp)
+                } else {
+                    Modifier
+                }
+                val playInk = if (enabled) onAccent else onAccent.copy(alpha = 0.45f)
+                Row(playContentModifier, verticalAlignment = Alignment.CenterVertically) {
                     Image(
                         painterResource(R.drawable.ic_player_play),
                         tr("play", "播放"),
-                        Modifier.size(16.dp),
-                        colorFilter = ColorFilter.tint(onAccent),
+                        Modifier.size(18.dp),
+                        colorFilter = ColorFilter.tint(playInk),
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text(tr("play", "播放"), color = onAccent)
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        tr("play", "播放"),
+                        color = playInk,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
                 }
             }
-            Box(
-                Modifier
-                    .size(buttonSize)
-                    .clip(CircleShape)
-                    .clickable(enabled = destinationId > 0, onClick = onInfo)
-                    .background(iconButtonFill),
-                contentAlignment = Alignment.Center,
+            MochiIconButton(
+                onClick = onShuffle,
+                enabled = enabled,
+                size = buttonSize,
+                colors = iconColors,
+                behavior = behavior,
             ) {
-                Image(
-                    painterResource(R.drawable.ic_album_info),
-                    tr("album_details", "专辑详情"),
-                    Modifier.size(22.dp),
-                    colorFilter = ColorFilter.tint(foreground),
-                )
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(buttonSize)
-                    .clip(CircleShape)
-                    .clickable(onClick = onFavorite)
-                    .background(iconButtonFill),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painterResource(if (isFavorite) R.drawable.ic_player_favorite_on else R.drawable.ic_player_favorite),
-                    tr("favorite_album", "收藏专辑"),
-                    Modifier.size(18.dp),
-                    colorFilter = ColorFilter.tint(if (isFavorite) accent else foreground),
-                )
-            }
-            Box(
-                Modifier
-                    .height(buttonSize)
-                    .clip(RoundedCornerShape(999.dp))
-                    .alpha(if (enabled) 1f else 0.45f)
-                    .clickable(enabled = enabled, onClick = onShuffle)
-                    .background(accent)
-                    .padding(horizontal = 15.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                val faceModifier = if (glassEnabled) {
+                    Modifier
+                        .size(buttonSize)
+                        .alpha(if (enabled) 1f else 0.45f)
+                        .toolbarSurface(activeBackdrop, iconButtonFill)
+                } else {
+                    Modifier.size(buttonSize)
+                }
+                Box(faceModifier, contentAlignment = Alignment.Center) {
                     Image(
                         painterResource(R.drawable.ic_player_shuffle),
                         tr("shuffle", "随机播放"),
-                        Modifier.size(16.dp),
-                        colorFilter = ColorFilter.tint(onAccent),
+                        Modifier.size(20.dp),
+                        colorFilter = ColorFilter.tint(if (enabled) foreground else foreground.copy(alpha = 0.45f)),
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text(tr("shuffle", "随机播放"), color = onAccent)
                 }
             }
         }
@@ -573,13 +611,40 @@ internal fun CatalogDetailPage(
     artistLogoUrl: String? = null,
     artistMotionVideoPath: String? = null,
     appleMusicRecordLabel: String? = null,
+    backgroundBackdrop: Backdrop? = null,
+    motionPlaybackAllowed: Boolean = true,
 ) {
     val artist = collection.isArtist()
     val immersiveAlbum = shouldShowImmersiveAlbumHero(artist, nowPlayingConfig.albumAnimatedCover, motionVideoPath)
     val hasImmersiveHero = artist || immersiveAlbum
     val openSongActions = LocalSongActions.current
     val songActionsBackdrop = LocalToolbarBackdrop.current
-    val tracks = cloud?.songs ?: collection.songs
+    val context = LocalContext.current
+    val isLocalAlbum = !artist && cloud == null && !collection.key.startsWith("cloud:")
+    val liveLocalTracks = remember(isLocalAlbum, collection.songs, model.songs) {
+        if (!isLocalAlbum) emptyList()
+        else {
+            val byKey = model.songs.associateBy { it.key }
+            collection.songs.map { byKey[it.key] ?: it }
+        }
+    }
+    var resolvedLocalTracks by remember(collection.key) { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    LaunchedEffect(isLocalAlbum, liveLocalTracks) {
+        if (!isLocalAlbum) {
+            resolvedLocalTracks = emptyMap()
+            return@LaunchedEffect
+        }
+        val missing = liveLocalTracks.filter { !it.cloud && decodeAlbumTrackOrder(it.track) == null && it.uri.isNotBlank() }
+        resolvedLocalTracks = if (missing.isEmpty()) emptyMap()
+        else LocalAudioTrackResolver.resolveMissingTracks(context, missing)
+    }
+    val tracks = remember(isLocalAlbum, cloud?.songs, collection.songs, liveLocalTracks, resolvedLocalTracks) {
+        when {
+            cloud != null -> cloud.songs
+            isLocalAlbum -> sortLocalAlbumTracks(liveLocalTracks, resolvedLocalTracks)
+            else -> collection.songs
+        }
+    }
     val info = cloud?.catalog
     val albumArtist = remember(info?.artist, collection.subtitle, tracks) {
         resolveAlbumArtist(info?.artist, collection.subtitle, tracks)
@@ -599,10 +664,12 @@ internal fun CatalogDetailPage(
     val layout = LocalAuraLayout.current
     val margin = if (hasImmersiveHero) layout.pageMargin else (layout.width * .058f * 1.15f).dp
     val related = info?.albums ?: model.songs.filter { song -> tracks.any { it.artistId == song.artistId } }
-        .groupBy { it.albumId }.values.map { album -> val first = album.first()
-            CatalogAlbum(first.albumId, first.album, first.artwork, first.artistId, first.artist, count = album.size, tracks = album) }
+        .groupBy { it.albumId }.values.map { album ->
+            val sortedAlbum = sortLocalAlbumTracks(album)
+            val first = sortedAlbum.first()
+            CatalogAlbum(first.albumId, first.album, first.artwork, first.artistId, first.artist, count = sortedAlbum.size, tracks = sortedAlbum)
+        }
         .filterNot { !artist && it.id == collection.key.substringAfterLast(':').toLongOrNull() }
-    val context = LocalContext.current
     val favoritePrefs = remember { context.getSharedPreferences("aura.catalog.favorites", android.content.Context.MODE_PRIVATE) }
     val artistId = remember(collection.key) { collection.key.substringAfterLast(':').toLongOrNull() ?: 0L }
     val albumId = remember(collection.key, cloud?.playlist?.id) {
@@ -639,7 +706,12 @@ internal fun CatalogDetailPage(
         }
     }
     fun openAlbum(album: CatalogAlbum) { model.openCatalogAlbum(album, cloud = collection.key.startsWith("cloud:")) }
-    LazyColumn(pageContentModifier(), contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
+    val listState = rememberLazyListState()
+    val heroVisible by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 }
+    }
+    val motionPlaying = motionPlaybackAllowed && heroVisible
+    LazyColumn(pageContentModifier(), state = listState, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding()),
         verticalArrangement = Arrangement.spacedBy(0.dp)) {
         if (artist) item("hero") {
             val heroHeight = (LocalAuraLayout.current.width.dp / .95f).coerceIn(360.dp, 500.dp) * ArtistHeroHeightScale
@@ -667,15 +739,19 @@ internal fun CatalogDetailPage(
                         if (nowPlayingConfig.artistAnimatedCover && !artistMotionVideoPath.isNullOrBlank()) {
                             AnimatedMotionCoverVideo(
                                 videoPath = artistMotionVideoPath,
-                                playing = true,
+                                playing = motionPlaying,
                                 visibleAlpha = 1f,
+                                releaseWhenPaused = true,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }
                     // Keep the upper hero crisp; apply MIUIX bottom progressive blur + NowPlaying gradient mix.
                     if (LocalAdvancedMaterialEnabled.current) {
-                        Box(Modifier.matchParentSize()
+                        Box(Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.48f)
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .progressiveTextureBlur(
                                 backdrop = heroBackdrop,
@@ -687,8 +763,7 @@ internal fun CatalogDetailPage(
                                 drawRect(
                                     Brush.verticalGradient(
                                         0f to Color.Transparent,
-                                        .52f to Color.Transparent,
-                                        .92f to Color.White,
+                                        0.833f to Color.White,
                                         1f to Color.White,
                                     ),
                                     blendMode = BlendMode.DstIn,
@@ -773,11 +848,13 @@ internal fun CatalogDetailPage(
             }
         } else if (immersiveAlbum && motionVideoPath != null) item("album_immersive_hero") {
             val heroHeight = (LocalAuraLayout.current.width.dp * 1.12f).coerceIn(360.dp, 540.dp)
+            val heroGlassBackdrop = rememberLayerBackdrop { drawContent() }
             Box(Modifier.fillMaxWidth().height(heroHeight)) {
                 val heroBackdrop = rememberMiuixLayerBackdrop { drawContent() }
                 Box(
                     Modifier
                         .matchParentSize()
+                        .then(if (nowPlayingConfig.albumActionButtonsGlass) Modifier.layerBackdrop(heroGlassBackdrop) else Modifier)
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
                             drawContent()
@@ -796,13 +873,17 @@ internal fun CatalogDetailPage(
                         if (collection.artwork.isNotBlank()) AsyncImage(collection.artwork, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         AnimatedMotionCoverVideo(
                             videoPath = motionVideoPath,
-                            playing = true,
+                            playing = motionPlaying,
                             visibleAlpha = 1f,
+                            releaseWhenPaused = true,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
                     if (LocalAdvancedMaterialEnabled.current) {
-                        Box(Modifier.matchParentSize()
+                        Box(Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.48f)
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .progressiveTextureBlur(
                                 backdrop = heroBackdrop,
@@ -814,8 +895,7 @@ internal fun CatalogDetailPage(
                                 drawRect(
                                     Brush.verticalGradient(
                                         0f to Color.Transparent,
-                                        .52f to Color.Transparent,
-                                        .92f to Color.White,
+                                        0.833f to Color.White,
                                         1f to Color.White,
                                     ),
                                     blendMode = BlendMode.DstIn,
@@ -836,27 +916,45 @@ internal fun CatalogDetailPage(
                             ),
                     )
                 }
-                Row(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = margin, vertical = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = margin, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(collection.title, style = MiuixTheme.textStyles.title2, fontWeight = FontWeight.Bold, color = foreground, maxLines = 2)
-                        Text(albumArtist, color = muted,
-                            modifier = Modifier.padding(top = 4.dp).clickable { tracks.firstOrNull()?.let(model::openSongArtist) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Text(
+                        collection.title,
+                        style = MiuixTheme.textStyles.title2,
+                        fontWeight = FontWeight.Bold,
+                        color = foreground,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        albumArtist,
+                        color = muted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clickable { tracks.firstOrNull()?.let(model::openSongArtist) },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     AlbumHeroActions(
                         tracks = tracks,
-                        destinationId = destinationId,
                         isFavorite = model.isAlbumFavorite(collection.key, albumId, isQqAlbum),
                         iconButtonFill = heroCardFill,
                         foreground = foreground,
                         accent = accent,
                         onAccent = onAccent,
-                        onInfo = { open("albumInfo:$destinationId") },
+                        glassEnabled = nowPlayingConfig.albumActionButtonsGlass,
+                        glassBackdrop = heroGlassBackdrop,
                         onFavorite = { model.toggleAlbumFavorite(collection, albumId, isQqAlbum, tracks) },
                         onPlay = { model.playCollection(tracks, content = cloud) },
                         onShuffle = { model.playCollection(tracks, content = cloud, shuffle = true) },
+                        modifier = Modifier.padding(top = 14.dp),
                     )
                 }
             }
@@ -869,32 +967,53 @@ internal fun CatalogDetailPage(
                     Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1f)
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Artwork(collection.artwork, headerArtModifier) }
-                Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(collection.title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold, color = foreground, maxLines = 2)
-                        Text(albumArtist, color = muted,
-                            modifier = Modifier.padding(top = 4.dp).clickable { tracks.firstOrNull()?.let(model::openSongArtist) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 20.dp, bottom = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        collection.title,
+                        style = MiuixTheme.textStyles.title3,
+                        fontWeight = FontWeight.Bold,
+                        color = foreground,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        albumArtist,
+                        color = muted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clickable { tracks.firstOrNull()?.let(model::openSongArtist) },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     AlbumHeroActions(
                         tracks = tracks,
-                        destinationId = destinationId,
                         isFavorite = model.isAlbumFavorite(collection.key, albumId, isQqAlbum),
                         iconButtonFill = foreground.copy(alpha = .12f),
                         foreground = foreground,
                         accent = accent,
                         onAccent = onAccent,
-                        onInfo = { open("albumInfo:$destinationId") },
+                        glassEnabled = nowPlayingConfig.albumActionButtonsGlass,
+                        glassBackdrop = backgroundBackdrop,
                         onFavorite = { model.toggleAlbumFavorite(collection, albumId, isQqAlbum, tracks) },
                         onPlay = { model.playCollection(tracks, content = cloud) },
                         onShuffle = { model.playCollection(tracks, content = cloud, shuffle = true) },
+                        modifier = Modifier.padding(top = 14.dp),
                     )
                 }
             }
         }
         if (artist && related.isNotEmpty()) item("new_release") {
             val release = related.maxByOrNull { it.published }!!
-            Row(Modifier.padding(horizontal = margin, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                .background(heroCardFill).clickable { openAlbum(release) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 20.dp, containerColor = heroCardFill) { openAlbum(release) }
+            Row(Modifier.padding(horizontal = margin, vertical = 8.dp).fillMaxWidth().then(sourceModifier).clip(RoundedCornerShape(20.dp))
+                .background(heroCardFill).clickable(onClick = seamlessClick).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Artwork(release.artwork, Modifier.size(74.dp), cornerRadius = 20.dp - 12.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(if (release.published > 0) dateText(release.published) else tr("latest_release", "最新发行"), color = muted, fontSize = 11.sp)
@@ -1005,7 +1124,8 @@ internal fun CatalogDetailPage(
                 Text(if (artist) tr("albums", "专辑") else tr("more_by_artist", "更多该艺术家的作品"), color = foreground, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
                 LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 14.dp)) {
                     items(related, key = { it.id }) { album ->
-                        Column(Modifier.width(140.dp).clickable { openAlbum(album) }) {
+                        val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 14.dp) { openAlbum(album) }
+                        Column(Modifier.width(140.dp).then(sourceModifier).clickable(onClick = seamlessClick)) {
                             Artwork(album.artwork, Modifier.size(140.dp))
                             Text(album.title, color = foreground, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp))
                         }
@@ -1349,7 +1469,8 @@ private fun dateText(value: Long) = java.text.DateFormat.getDateInstance(java.te
 
 @Composable
 private fun CatalogSectionLink(title: String, margin: Dp, foreground: Color, onClick: () -> Unit) {
-    Row(Modifier.padding(horizontal = margin, vertical = 16.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+    val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 16.dp, onClick = onClick)
+    Row(Modifier.padding(horizontal = margin, vertical = 16.dp).then(sourceModifier).clickable(onClick = seamlessClick), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = foreground, fontWeight = FontWeight.SemiBold, style = MiuixTheme.textStyles.title3)
         Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), title, Modifier.padding(start = 4.dp).size(18.dp),
             colorFilter = ColorFilter.tint(foreground.copy(alpha = .66f)))
@@ -1404,8 +1525,9 @@ internal fun ArtistContentsPage(
         }
     } else {
         val allRows = cloud?.albums ?: collection.songs.groupBy { "${it.volume}:${it.albumId}:${it.album}" }.values.map {
-            val song = it.first()
-            CatalogAlbum(song.albumId, song.album, song.artwork, song.artistId, song.artist, count = it.size, tracks = it)
+            val sortedAlbum = sortLocalAlbumTracks(it)
+            val song = sortedAlbum.first()
+            CatalogAlbum(song.albumId, song.album, song.artwork, song.artistId, song.artist, count = sortedAlbum.size, tracks = sortedAlbum)
         }
         val rows = remember(allRows, mode) {
             when (mode) {

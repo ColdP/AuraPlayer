@@ -69,6 +69,9 @@ class PlaybackPreferences(context: Context) {
     internal var bluetoothLyricsEnabled: Boolean
         get() = prefs.getBoolean("bluetooth_lyrics_enabled", false)
         set(value) { prefs.edit().putBoolean("bluetooth_lyrics_enabled", value).apply() }
+    internal var bluetoothLyricsOnlyWhenConnected: Boolean
+        get() = prefs.getBoolean("bluetooth_lyrics_only_when_connected", false)
+        set(value) { prefs.edit().putBoolean("bluetooth_lyrics_only_when_connected", value).apply() }
     val speed: Float
         get() = prefs.getFloat("speed", DEFAULT_PLAYBACK_SPEED)
             .takeIf { it in PLAYBACK_SPEED_RANGE } ?: DEFAULT_PLAYBACK_SPEED

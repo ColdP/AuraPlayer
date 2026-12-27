@@ -117,6 +117,76 @@ class AppleMusicMotionCoverTest {
     }
 
     @Test
+    fun findMotionArtDeduplicatesDuplicateAlbumPageFetches() = runBlocking {
+        val searchJson = JSONObject().put(
+            "data",
+            JSONArray().put(
+                JSONObject().put(
+                    "data",
+                    JSONObject().put(
+                        "sections",
+                        JSONArray().put(
+                            JSONObject().put(
+                                "items",
+                                JSONArray()
+                                    .put(
+                                        JSONObject()
+                                            .put("title", "ABCD")
+                                            .put("subtitle", "歌曲 · NAYEON")
+                                            .put(
+                                                "contentDescriptor",
+                                                JSONObject()
+                                                    .put("kind", "song")
+                                                    .put("url", "/cn/album/na/1749999002?i=1749999111"),
+                                            ),
+                                    )
+                                    .put(
+                                        JSONObject()
+                                            .put("title", "ABCD (feat. Guest)")
+                                            .put("subtitle", "歌曲 · NAYEON")
+                                            .put(
+                                                "contentDescriptor",
+                                                JSONObject()
+                                                    .put("kind", "song")
+                                                    .put("url", "/cn/album/na/1749999002?i=1749999222"),
+                                            ),
+                                    ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        var albumFetchCount = 0
+        val matchedAlbum = albumHtml(
+            albumTitle = "NA - EP",
+            songId = "1749999222",
+            durationMs = 162_500L,
+            motionMasterUrl = "https://mvod.itunes.apple.com/na_master.m3u8",
+        )
+
+        val match = AppleMusicMotionCoverManager.findMotionArt(
+            title = "ABCD",
+            artist = "NAYEON",
+            album = "NA",
+            durationMs = 162_000L,
+            fetcher = { url ->
+                when {
+                    url.startsWith("https://music.apple.com/cn/search?") ->
+                        "<html><script id=\"serialized-server-data\">$searchJson</script></html>"
+                    url == "https://music.apple.com/cn/album/1749999002" -> {
+                        albumFetchCount++
+                        matchedAlbum
+                    }
+                    else -> null
+                }
+            },
+        )
+        assertNotNull(match)
+        assertEquals(1, albumFetchCount)
+    }
+
+    @Test
     fun pickSdrH264VariantAndParseMediaByteRangesSelectLeanest1080SdrStream() {
         val master = """
             #EXTM3U

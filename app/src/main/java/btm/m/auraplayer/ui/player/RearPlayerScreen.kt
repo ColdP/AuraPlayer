@@ -128,7 +128,8 @@ fun RearPlayerScreen(
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
-    val mainConfig by app.nowPlaying.state.collectAsState()
+    val workshop = rememberWorkshopPlayer(model)
+    val mainConfig = workshop.appearance
     val rearConfig by app.rearScreen.state.collectAsState()
     val appSettings = app.settings.value
 
@@ -264,6 +265,7 @@ fun RearPlayerScreen(
                         seed = seed,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    if (!isAodMode) WorkshopTexture("rear", Modifier.fillMaxSize(), workshop.pack)
                 }
             }
         }
@@ -446,20 +448,8 @@ fun RearPlayerScreen(
                     val favLabel = if (favorite) tr("unfavorite", "取消收藏") else tr("favorite", "收藏")
                     val lyricsIcon = if (rearLyricsMode) R.drawable.ic_player_lyrics_on else R.drawable.ic_player_lyrics
                     val lyricsLabel = tr("lyrics", "歌词")
-                    val modeIcon = when (model.playbackMode) {
-                        1 -> R.drawable.ic_player_shuffle
-                        2 -> R.drawable.ic_player_repeat_one
-                        btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> R.drawable.ic_player_heartbeat
-                        btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> R.drawable.ic_player_roaming
-                        else -> R.drawable.ic_player_repeat
-                    }
-                    val modeLabel = when (model.playbackMode) {
-                        1 -> tr("shuffle_mode", "随机播放")
-                        2 -> tr("repeat_one_mode", "单曲循环")
-                        btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> tr("heartbeat_mode", "心动模式")
-                        btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> tr("roaming_mode", "漫游模式")
-                        else -> tr("repeat_all_mode", "列表循环")
-                    }
+                    val modeIcon = playbackModeIcon(model.playbackMode)
+                    val modeLabel = playbackModeLabel(model.playbackMode)
                     val inlineVolumeWidth = (contentWidth * 0.30f).coerceIn(72.dp, 120.dp)
 
                     Row(
@@ -741,6 +731,11 @@ fun RearPlayerScreen(
                             )
                         }
                     } else {
+                        val rearFontConfig by model.app.lyricFonts.configState.collectAsState()
+                        val rearFontRevision by model.app.lyricFonts.revision.collectAsState()
+                        val rearPlayerFont = remember(rearFontConfig, rearFontRevision) {
+                            model.app.lyricFonts.resolveActivePlayerTypeface(rearFontConfig)
+                        }
                         RearEmbeddedLyricView(
                             lyrics = model.lyrics,
                             position = model.position,
@@ -755,6 +750,10 @@ fun RearPlayerScreen(
                             lyricsInteractive = displayMode == RearDisplayMode.LYRICS,
                             lyricTheme = resolvedAppearance.lyricTheme,
                             tokyoLandmark = resolvedAppearance.tokyoSceneLandmark,
+                            lyricFontId = rearPlayerFont.first,
+                            lyricTypeface = rearPlayerFont.second,
+                            overrideThemeFont = rearFontConfig.overrideThemeFont,
+                            lyricFontRevision = rearFontRevision,
                             ink = ink,
                             onSeek = model::seekTo,
                             modifier = Modifier.fillMaxSize(),
@@ -1041,6 +1040,10 @@ private fun RearEmbeddedLyricView(
     lyricsInteractive: Boolean,
     lyricTheme: btm.m.auraplayer.playback.LyricTheme,
     tokyoLandmark: btm.m.auraplayer.playback.TokyoSceneLandmark,
+    lyricFontId: String = "",
+    lyricTypeface: android.graphics.Typeface? = null,
+    overrideThemeFont: Boolean = true,
+    lyricFontRevision: Long = 0L,
     ink: Color,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -1071,6 +1074,7 @@ private fun RearEmbeddedLyricView(
             }
             view.onSeek = { targetMs -> latestOnSeek(targetMs) }
             view.lyricTheme(lyricTheme)
+            view.lyricFont(lyricFontId, lyricTypeface, overrideThemeFont, lyricFontRevision)
             view.tokyoLandmark(tokyoLandmark)
             view.inkColor(ink.toArgb())
             view.submit(

@@ -52,6 +52,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Audio
 import top.yukonga.miuix.kmp.icon.symbol.Camera1
 import top.yukonga.miuix.kmp.icon.symbol.CloudFill
 import top.yukonga.miuix.kmp.icon.symbol.Financial
+import top.yukonga.miuix.kmp.icon.symbol.FolderFill
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.MyDevice
 import top.yukonga.miuix.kmp.icon.symbol.PptNotes
@@ -98,7 +99,7 @@ fun SettingsPage(
     if (!filtering) {
         HandleSettingsHighlightScroll(listState) { targetId ->
             when (targetId) {
-                "appearance_settings" -> 0
+                "appearance_settings", "splash_settings" -> 0
                 else -> null
             }
         }
@@ -111,6 +112,7 @@ fun SettingsPage(
             llmState = llmState,
             cutoutRingState = cutoutRingState,
             rearScreenSupported = rearScreenSupported,
+            bluetoothLyricsEnabled = model.playbackPreferences.bluetoothLyricsEnabled,
         )
         val matched = filterSettingsSearchEntries(entries, searchQuery)
         SettingsSearchCategory.entries.mapNotNull { category ->
@@ -220,6 +222,12 @@ fun SettingsPage(
                         startAction = iconSlot(MiuixIcons.Symbol.Theme.toImageVector(), hyperPurple, "color-palette"),
                     ) { open("appearance_settings") }
                 }
+                SettingsHighlightItem("splash_settings") {
+                    Preference(
+                        title = tr("splash_screen", "启动界面"),
+                        startAction = iconSlot(null, hyperBlue, "sparkles"),
+                    ) { open("splash_settings") }
+                }
             }
         }
         item {
@@ -262,6 +270,10 @@ fun SettingsPage(
                     title = tr("audio_settings", "音频"),
                     startAction = iconSlot(MiuixIcons.Symbol.Audio.toImageVector(), hyperRed, "musical-notes"),
                 ) { open("audio_settings") }
+                Preference(
+                    title = tr("scan", "扫描"),
+                    startAction = iconSlot(MiuixIcons.Symbol.FolderFill.toImageVector(), hyperYellow, "file-tray-stacked"),
+                ) { open("scan_settings") }
                 Preference(
                     title = tr("audio_effects", "音效"),
                     startAction = iconSlot(MiuixIcons.Symbol.SoundWave.toImageVector(), hyperGreen, "volume-medium"),
@@ -391,6 +403,7 @@ internal fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
         InlineSettingKey.NAVIGATION_LABELS -> "navigation_labels"
         InlineSettingKey.PREDICTIVE_BACK -> "predictive_back"
         InlineSettingKey.BACK_MAXIMUM -> "back_maximum"
+        InlineSettingKey.SEAMLESS_TRANSITIONS -> "seamless_transitions"
         InlineSettingKey.ADAPT_IRREGULAR_COVERS -> "adapt_irregular_covers"
         InlineSettingKey.BOTTOM_NAVIGATION_CONTENT -> "bottom_navigation_content"
         InlineSettingKey.DISABLE_CLOUD -> "disable_cloud"
@@ -481,6 +494,14 @@ internal fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
                     defaultValue = .9f,
                 ) { progress -> model.updateSettings { it.copy(maxBackProgress = progress) } }
             }
+            InlineSettingKey.SEAMLESS_TRANSITIONS -> {
+                SwitchPreference(
+                    title = tr("seamless_transitions", "一镜到底无缝动画"),
+                    summary = tr("seamless_transitions_summary", "为页面切换与展开启用连续容器形变、动态模糊与背景缩放"),
+                    checked = value.seamlessTransitions,
+                    onCheckedChange = { checked -> model.updateSettings { it.copy(seamlessTransitions = checked) } },
+                )
+            }
             InlineSettingKey.ADAPT_IRREGULAR_COVERS -> {
                 SwitchPreference(
                     title = tr("adapt_irregular_covers", "适配不规则封面"),
@@ -567,8 +588,45 @@ internal fun AppLanguagePreference(model: AuraViewModel) {
 }
 
 @Composable
+internal fun WhitelistSheet(model: AuraViewModel, close: () -> Unit) {
+    FolderFilterSheet(
+        initialFolders = model.settings.value.whitelistFolders,
+        title = tr("whitelist_folders", "白名单文件夹"),
+        summary = tr("whitelist_sheet_summary", "开启白名单后，媒体库中仅显示所选文件夹及其子文件夹中的音乐"),
+        emptyText = tr("whitelist_empty", "尚未添加白名单文件夹"),
+        clearDialogTitle = tr("clear_whitelist", "清空白名单？"),
+        clearDialogSummary = tr("clear_whitelist_summary", "保存后，白名单将暂不生效，媒体库会恢复按默认规则扫描"),
+        onSave = { folders -> model.updateSettings { it.copy(whitelistFolders = folders) } },
+        close = close,
+    )
+}
+
+@Composable
 internal fun BlacklistSheet(model: AuraViewModel, close: () -> Unit) {
-    var folders by remember { mutableStateOf(model.settings.value.blacklist) }
+    FolderFilterSheet(
+        initialFolders = model.settings.value.blacklist,
+        title = tr("blacklist", "黑名单"),
+        summary = tr("blacklist_summary", "媒体库中将会隐藏黑名单文件夹中的内容"),
+        emptyText = tr("blacklist_empty", "尚未添加文件夹"),
+        clearDialogTitle = tr("clear_blacklist", "清空黑名单？"),
+        clearDialogSummary = tr("clear_blacklist_summary", "保存后，这些文件夹中的音乐将重新出现在媒体库"),
+        onSave = { folders -> model.updateSettings { it.copy(blacklist = folders) } },
+        close = close,
+    )
+}
+
+@Composable
+private fun FolderFilterSheet(
+    initialFolders: Set<String>,
+    title: String,
+    summary: String,
+    emptyText: String,
+    clearDialogTitle: String,
+    clearDialogSummary: String,
+    onSave: (Set<String>) -> Unit,
+    close: () -> Unit,
+) {
+    var folders by remember { mutableStateOf(initialFolders) }
     var confirmClear by remember { mutableStateOf(false) }
     var folderError by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -584,11 +642,11 @@ internal fun BlacklistSheet(model: AuraViewModel, close: () -> Unit) {
 
     AuraInputSheet(
         show = true,
-        title = tr("blacklist", "黑名单"),
-        summary = tr("blacklist_summary", "媒体库中将会隐藏黑名单文件夹中的内容"),
+        title = title,
+        summary = summary,
         onDismissRequest = close,
         onConfirm = {
-            model.updateSettings { it.copy(blacklist = folders) }
+            onSave(folders)
             close()
         },
         confirmLabel = tr("save", "保存"),
@@ -619,17 +677,23 @@ internal fun BlacklistSheet(model: AuraViewModel, close: () -> Unit) {
         }
         if (folders.isEmpty()) {
             MochiText(
-                tr("blacklist_empty", "尚未添加文件夹"),
+                emptyText,
                 color = MochiTheme.colorScheme.onSurfaceVariant,
                 style = MochiTheme.textStyles.bodyMedium,
             )
         } else {
             AuraSheetListCard {
                 for (folder in folders.sorted()) key(folder) {
-                    val volume = folder.substringBefore(':', "")
-                    val storage = if (volume == "external_primary") tr("internal_storage", "内部存储") else tr("storage_card", "存储卡")
+                    val hasVolume = ':' in folder
+                    val volume = if (hasVolume) folder.substringBefore(':') else ""
+                    val displayPath = if (hasVolume) folder.substringAfter(':') else folder
+                    val storage = when {
+                        volume.isEmpty() -> tr("all_storage", "所有存储")
+                        volume == "external_primary" -> tr("internal_storage", "内部存储")
+                        else -> tr("storage_card", "存储卡")
+                    }
                     MochiSheetListRow(
-                        title = folder.substringAfter(':', folder),
+                        title = displayPath,
                         subtitle = storage,
                         trailing = {
                             MochiButton(
@@ -645,8 +709,8 @@ internal fun BlacklistSheet(model: AuraViewModel, close: () -> Unit) {
         }
         AuraConfirmationDialog(
             show = confirmClear,
-            title = tr("clear_blacklist", "清空黑名单？"),
-            summary = tr("clear_blacklist_summary", "保存后，这些文件夹中的音乐将重新出现在媒体库"),
+            title = clearDialogTitle,
+            summary = clearDialogSummary,
             confirmLabel = tr("clear", "清空"),
             onDismissRequest = { confirmClear = false },
             destructive = true,
@@ -885,10 +949,19 @@ fun CloudSettingsPage(
                     val loggedIn = creds.cookie.isNotBlank()
                     val modeSummary = when {
                         creds.baseUrl.isNotBlank() -> creds.baseUrl
+                        src?.protocol == btm.m.auraplayer.data.WorkshopSourceProtocol.KUGOU_BUILTIN ->
+                            if (workshopStore.getKugouSession(plugin.manifest.id, creds.baseUrl) != null) {
+                                tr("kugou_connected", "酷狗账号已连接")
+                            } else tr("kugou_guest", "访客模式，仅播放酷狗提供公开音频的曲目")
                         src?.supportsBuiltinApi == true && loggedIn ->
                             tr("workshop_qishui_logged_in_sub", "已直连官方接口（账号：%s）").format(creds.accountName.ifBlank { "汽水音乐用户" })
                         src?.supportsBuiltinApi == true -> tr("workshop_qishui_direct_sub", "默认直连官方接口，无需配置服务器地址")
                         else -> tr("workshop_source_not_configured", "尚未配置服务器地址")
+                    }
+                    if (src?.protocol == btm.m.auraplayer.data.WorkshopSourceProtocol.KUGOU_BUILTIN) {
+                        item(key = "kugou_cloud_account_${plugin.manifest.id}") {
+                            KugouAccountPanel(model, plugin.manifest.id, workshopState.sourceConfigRevisions[plugin.manifest.id] ?: 0L)
+                        }
                     }
                     if (isQishui) {
                         item(key = "workshop_cloud_account_${plugin.manifest.id}") {
@@ -946,6 +1019,23 @@ fun CloudSettingsPage(
                                     }
                                 },
                             )
+                            if (src?.protocol == btm.m.auraplayer.data.WorkshopSourceProtocol.KUGOU_BUILTIN &&
+                                (creds.baseUrl.isNotBlank() || workshopStore.getKugouSession(plugin.manifest.id, creds.baseUrl) != null)
+                            ) {
+                                val levels = listOf("128", "320", "flac")
+                                GlassDropdownPreference(
+                                    title = tr("default_playback_quality", "默认播放音质"),
+                                    items = listOf(
+                                        tr("quality_standard", "标准") + " · 128 kbps",
+                                        tr("quality_high", "极高") + " · 320 kbps",
+                                        tr("quality_lossless", "无损") + " · FLAC",
+                                    ),
+                                    selectedIndex = levels.indexOf(creds.kugouQuality).coerceAtLeast(0),
+                                    backdrop = LocalToolbarBackdrop.current,
+                                ) { index ->
+                                    workshopStore.saveSourceCredentials(plugin.manifest.id, creds.copy(kugouQuality = levels[index]))
+                                }
+                            }
                             Preference(
                                 title = tr("workshop_configure_and_browse_source", "配置与浏览音源"),
                                 summary = modeSummary,
@@ -1034,10 +1124,11 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
             ) { index ->
                 model.updateSettings { it.copy(cloudSource = cloudSources[index]) }
             }
-            val searchSources = listOf("netease", "qq")
+            val searchSources = listOf("netease", "qq") + enabledWorkshopSources.map { "workshop:${it.manifest.id}" }
             GlassDropdownPreference(
                 tr("cloud_search_source", "云端搜索内容"),
-                listOf(tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")),
+                listOf(tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")) +
+                    enabledWorkshopSources.map { it.manifest.localizedName(lang) },
                 searchSources.indexOf(value.cloudSearchSource).coerceAtLeast(0),
                 backdrop = LocalToolbarBackdrop.current,
             ) { index ->

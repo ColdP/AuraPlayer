@@ -291,6 +291,13 @@ class FloatingLyricsOverlayController(
                 refreshRenderState()
             }
         }
+        scope.launch {
+            app.lyricFonts.revision.drop(1).collect {
+                overlayView?.updateTypeface(app.lyricFonts.resolveActiveFloatingTypeface())
+                updateOverlayGeometry(force = true)
+                refreshRenderState()
+            }
+        }
     }
 
     fun isEffectivelyActive(): Boolean =
@@ -480,7 +487,9 @@ class FloatingLyricsOverlayController(
             } else app
             val themedCtx = ContextThemeWrapper(baseCtx, android.R.style.Theme_Translucent_NoTitleBar)
             val wm = baseCtx.getSystemService(WindowManager::class.java) ?: return
-            val view = FloatingLyricsOverlayView(themedCtx, viewCallbacks)
+            val view = FloatingLyricsOverlayView(themedCtx, viewCallbacks).apply {
+                updateTypeface(app.lyricFonts.resolveActiveFloatingTypeface())
+            }
             val showControlsSlot = !config.locked && lastAppliedControlsSlot
             val windowWidth = computeWindowWidthPx(wm)
             val windowHeight = view.computeDesiredWindowHeightPx(config, showControlsSlot)
@@ -804,6 +813,7 @@ class FloatingLyricsOverlayController(
             )
         }
 
+        view.updateTypeface(app.lyricFonts.resolveActiveFloatingTypeface())
         view.updateState(config, state)
     }
 

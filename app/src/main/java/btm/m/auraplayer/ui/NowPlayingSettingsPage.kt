@@ -27,6 +27,8 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}, 
     val app = context.applicationContext as AuraApplication
     val store = app.nowPlaying
     val state by store.state.collectAsState()
+    val fontConfig by app.lyricFonts.configState.collectAsState()
+    val fontEntries by app.lyricFonts.entriesState.collectAsState()
     val workshopStore = app.workshop
     val workshopState by workshopStore.state.collectAsState()
     val enabledThemePlugins = remember(workshopState.installed) {
@@ -61,7 +63,7 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}, 
     }
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Group(tr("appearance", "外观")) {
+            Group(tr("player_group_theme_effects", "主题与效果")) {
                 val builtInThemes = listOf(
                     tr("player_theme_aurora", "流光"),
                     tr("player_theme_aurora_blur", "流光模糊"),
@@ -172,6 +174,10 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}, 
                         showWeather = true
                     }
                 }
+            }
+        }
+        item {
+            Group(tr("player_group_cover", "封面")) {
                 GlassDropdownPreference(tr("player_cover_animation", "切歌时的封面动画"),
                     listOf(tr("default", "默认"), tr("player_cover_card", "卡片"), tr("player_theme_blur", "模糊"), tr("player_cover_cover", "覆盖"),
                         tr("player_cover_page", "翻页"), tr("player_cover_stack", "堆叠"), tr("player_cover_vertical_flip", "垂直翻转"), tr("player_cover_horizontal_flip", "水平翻转")),
@@ -254,138 +260,45 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}, 
                     summary = tr("player_landscape_coverflow_summary", "横屏展开正在播放界面时自动切换为 3D Coverflow 视图"),
                     checked = state.landscapeAutoCoverflow,
                 ) { value -> store.update { it.copy(landscapeAutoCoverflow = value) } }
-                SwitchPreference(tr("player_show_volume", "显示音量控件"), checked = state.showVolume) { value -> store.update { it.copy(showVolume = value) } }
-                GlassDropdownPreference(
-                    title = tr("player_hide_status_bar", "隐藏状态栏"),
-                    items = listOf(
-                        tr("status_bar_hide_never", "不隐藏"),
-                        tr("status_bar_hide_always", "全局隐藏"),
-                        tr("status_bar_hide_now_playing", "仅正在播放界面隐藏"),
-                        tr("status_bar_hide_landscape", "仅横屏模式隐藏"),
-                    ),
-                    selectedIndex = state.statusBarHideMode.ordinal,
-                    backdrop = LocalToolbarBackdrop.current,
-                ) { index ->
-                    store.update { it.copy(statusBarHideMode = StatusBarHideMode.entries[index]) }
-                }
-            }
-        }
-        item {
-            Group(tr("player_functions", "功能")) {
-                SwitchPreference(tr("player_open_notification", "从媒体通知进入时显示正在播放界面"), checked = state.openFromNotification) { value -> store.update { it.copy(openFromNotification = value) } }
-                SwitchPreference(tr("player_show_audio_info", "正在播放界面显示音频信息"), checked = state.showAudioInfo) { value -> store.update { it.copy(showAudioInfo = value) } }
-                SwitchPreference(tr("player_swipe_tracks", "左右滑动切歌"), checked = state.swipeTracks) { value -> store.update { it.copy(swipeTracks = value) } }
                 SwitchPreference(
-                    title = tr("player_lyric_size_in_more", "在「更多」中调整歌词大小"),
-                    summary = tr("player_lyric_size_in_more_summary", "将歌词大小从歌词选项移到「更多」面板，以下拉菜单选择"),
-                    checked = state.lyricSizeInMoreSheet,
-                ) { value -> store.update { it.copy(lyricSizeInMoreSheet = value) } }
-            }
-        }
-        item {
-            Group(tr("lyrics", "歌词")) {
-                val combinedLyricThemeItems = lyricThemeItems + enabledLyricThemePlugins.map {
-                    stripParentheticalSuffix(it.manifest.localizedName(I18n.language))
-                }
-                val selectedLyricThemeIndex = workshopState.selectedLyricsPluginId?.let { selectedId ->
-                    val idx = enabledLyricThemePlugins.indexOfFirst { it.manifest.id == selectedId }
-                    if (idx >= 0) lyricThemeItems.size + idx else null
-                } ?: state.lyricTheme.ordinal
-                GlassDropdownPreference(
-                    tr("player_lyric_theme", "歌词主题"),
-                    combinedLyricThemeItems,
-                    selectedLyricThemeIndex,
-                    backdrop = LocalToolbarBackdrop.current,
-                ) { index ->
-                    if (index < lyricThemeItems.size) {
-                        workshopStore.selectLyricsPlugin(null, restoreSnapshot = false)
-                        val picked = LyricTheme.entries[index]
-                        if (shouldPromptLyricThemePowerNotice(picked, state.lyricThemePowerNoticeDismissed)) {
-                            pendingLyricTheme = picked
-                        } else {
-                            store.update { it.copy(lyricTheme = picked) }
-                        }
-                    } else {
-                        val plugin = enabledLyricThemePlugins.getOrNull(index - lyricThemeItems.size) ?: return@GlassDropdownPreference
-                        workshopStore.selectLyricsPlugin(plugin.manifest.id)
-                    }
-                }
+                    title = tr("player_pause_shrink_cover", "歌曲暂停时缩小封面"),
+                    checked = state.pauseShrinkCover,
+                ) { value -> store.update { it.copy(pauseShrinkCover = value) } }
                 BlurAnimatedVisibility(
-                    visible = state.lyricTheme == LyricTheme.TOKYO_CITYSCAPE,
-                    label = "player-tokyo-scene-time-setting",
+                    visible = state.pauseShrinkCover,
+                    label = "player-pause-shrink-cover-setting",
                 ) {
-                    GlassDropdownPreference(
-                        tr("lyric_theme_tokyo_time", "东京景色时段"),
-                        tokyoSceneTimeLabels(),
-                        state.tokyoSceneTime.ordinal,
-                        backdrop = LocalToolbarBackdrop.current,
-                    ) { index ->
-                        store.update { it.copy(tokyoSceneTime = TokyoSceneTime.entries[index]) }
+                    SliderPreference(
+                        title = tr("player_pause_shrink_cover_amount", "封面缩小程度"),
+                        value = state.pauseShrinkCoverAmount.toFloat(),
+                        range = COVER_EFFECT_PERCENT_MIN.toFloat()..COVER_EFFECT_PERCENT_MAX.toFloat(),
+                        valueText = "${state.pauseShrinkCoverAmount}%",
+                        steps = 199,
+                        defaultValue = COVER_EFFECT_PERCENT_DEFAULT.toFloat(),
+                        centerValue = COVER_EFFECT_PERCENT_DEFAULT.toFloat(),
+                    ) { value ->
+                        store.update { it.copy(pauseShrinkCoverAmount = clampCoverEffectPercent(value.roundToInt())) }
                     }
                 }
-                BlurAnimatedVisibility(
-                    visible = state.lyricTheme == LyricTheme.TOKYO_CITYSCAPE,
-                    label = "player-tokyo-scene-landmark-setting",
-                ) {
-                    GlassDropdownPreference(
-                        tr("lyric_theme_tokyo_landmark", "东京景色"),
-                        tokyoSceneLandmarkLabels(),
-                        state.tokyoSceneLandmark.ordinal,
-                        backdrop = LocalToolbarBackdrop.current,
-                    ) { index ->
-                        store.update { it.copy(tokyoSceneLandmark = TokyoSceneLandmark.entries[index]) }
-                    }
-                }
-                SwitchPreference(tr("player_lyrics_awake", "显示歌词时屏幕常亮"), checked = state.keepLyricsAwake) { value -> store.update { it.copy(keepLyricsAwake = value) } }
-                SwitchPreference(tr("player_lyrics_immersive", "歌词自动沉浸"), checked = state.immersiveLyrics) { value -> store.update { it.copy(immersiveLyrics = value) } }
-                immersion.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
-                    exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
-                    Box(Modifier.blur(immersionBlur.dp)) {
-                        SliderPreference(tr("player_immersive_delay", "沉浸等待时间"), state.immersiveSeconds.toFloat(), 0f..30f,
-                            "${state.immersiveSeconds} s", steps = 29, defaultValue = 5f) { value -> store.update { it.copy(immersiveSeconds = value.roundToInt()) } }
-                    }
-                }
-                SliderPreference(
-                    title = tr("player_main_lyric_scale", "主歌词缩放"),
-                    value = state.mainLyricScalePercent,
-                    range = LYRIC_SCALE_MIN_PERCENT..LYRIC_SCALE_MAX_PERCENT,
-                    valueText = formatLyricScalePercent(state.mainLyricScalePercent),
-                    defaultValue = LYRIC_SCALE_DEFAULT_PERCENT,
-                    centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
-                ) { value ->
-                    store.update { it.copy(mainLyricScalePercent = clampLyricScalePercent(value)) }
-                }
-                SliderPreference(
-                    title = tr("player_bg_lyric_scale", "翻译与发音缩放"),
-                    value = state.bgLyricScalePercent,
-                    range = LYRIC_SCALE_MIN_PERCENT..LYRIC_SCALE_MAX_PERCENT,
-                    valueText = formatLyricScalePercent(state.bgLyricScalePercent),
-                    defaultValue = LYRIC_SCALE_DEFAULT_PERCENT,
-                    centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
-                ) { value ->
-                    store.update { it.copy(bgLyricScalePercent = clampLyricScalePercent(value)) }
-                }
-            }
-        }
-        item {
-            Group(tr("experimental_features", "实验性功能")) {
                 SwitchPreference(
-                    title = tr("player_spatial_lyrics", "空间歌词效果"),
-                    checked = state.spatialLyrics,
-                ) { value ->
-                    if (shouldPromptSpatialLyricsPowerNotice(value, state.spatialLyricsPowerNoticeDismissed)) {
-                        pendingSpatialNotice = true
-                    } else {
-                        store.update { it.copy(spatialLyrics = value) }
+                    title = tr("player_cover_shadow", "添加封面阴影"),
+                    checked = state.coverShadow,
+                ) { value -> store.update { it.copy(coverShadow = value) } }
+                BlurAnimatedVisibility(
+                    visible = state.coverShadow,
+                    label = "player-cover-shadow-setting",
+                ) {
+                    SliderPreference(
+                        title = tr("player_cover_shadow_strength", "阴影强度"),
+                        value = state.coverShadowStrength.toFloat(),
+                        range = COVER_EFFECT_PERCENT_MIN.toFloat()..COVER_EFFECT_PERCENT_MAX.toFloat(),
+                        valueText = "${state.coverShadowStrength}%",
+                        steps = 199,
+                        defaultValue = COVER_EFFECT_PERCENT_DEFAULT.toFloat(),
+                        centerValue = COVER_EFFECT_PERCENT_DEFAULT.toFloat(),
+                    ) { value ->
+                        store.update { it.copy(coverShadowStrength = clampCoverEffectPercent(value.roundToInt())) }
                     }
-                }
-                ParallaxSensitivitySlider(
-                    visible = state.spatialLyrics,
-                    label = "player-spatial-lyrics-sensitivity-setting",
-                    title = tr("player_parallax_tilt_sensitivity", "倾斜灵敏度"),
-                    value = state.spatialLyricsSensitivity,
-                ) { snapped ->
-                    store.update { it.copy(spatialLyricsSensitivity = snapped) }
                 }
                 SwitchPreference(
                     title = tr("player_spatial_cover", "空间封面效果"),
@@ -448,6 +361,139 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}, 
                         ) { open("spatial_cover_cache") }
                     }
                 }
+            }
+        }
+        item {
+            Group(tr("lyrics", "歌词")) {
+                val combinedLyricThemeItems = lyricThemeItems + enabledLyricThemePlugins.map {
+                    stripParentheticalSuffix(it.manifest.localizedName(I18n.language))
+                }
+                val selectedLyricThemeIndex = workshopState.selectedLyricsPluginId?.let { selectedId ->
+                    val idx = enabledLyricThemePlugins.indexOfFirst { it.manifest.id == selectedId }
+                    if (idx >= 0) lyricThemeItems.size + idx else null
+                } ?: state.lyricTheme.ordinal
+                GlassDropdownPreference(
+                    tr("player_lyric_theme", "歌词主题"),
+                    combinedLyricThemeItems,
+                    selectedLyricThemeIndex,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index ->
+                    if (index < lyricThemeItems.size) {
+                        workshopStore.selectLyricsPlugin(null, restoreSnapshot = false)
+                        val picked = LyricTheme.entries[index]
+                        if (shouldPromptLyricThemePowerNotice(picked, state.lyricThemePowerNoticeDismissed)) {
+                            pendingLyricTheme = picked
+                        } else {
+                            store.update { it.copy(lyricTheme = picked) }
+                        }
+                    } else {
+                        val plugin = enabledLyricThemePlugins.getOrNull(index - lyricThemeItems.size) ?: return@GlassDropdownPreference
+                        workshopStore.selectLyricsPlugin(plugin.manifest.id)
+                    }
+                }
+                BlurAnimatedVisibility(
+                    visible = state.lyricTheme == LyricTheme.TOKYO_CITYSCAPE,
+                    label = "player-tokyo-scene-time-setting",
+                ) {
+                    GlassDropdownPreference(
+                        tr("lyric_theme_tokyo_time", "东京景色时段"),
+                        tokyoSceneTimeLabels(),
+                        state.tokyoSceneTime.ordinal,
+                        backdrop = LocalToolbarBackdrop.current,
+                    ) { index ->
+                        store.update { it.copy(tokyoSceneTime = TokyoSceneTime.entries[index]) }
+                    }
+                }
+                BlurAnimatedVisibility(
+                    visible = state.lyricTheme == LyricTheme.TOKYO_CITYSCAPE,
+                    label = "player-tokyo-scene-landmark-setting",
+                ) {
+                    GlassDropdownPreference(
+                        tr("lyric_theme_tokyo_landmark", "东京景色"),
+                        tokyoSceneLandmarkLabels(),
+                        state.tokyoSceneLandmark.ordinal,
+                        backdrop = LocalToolbarBackdrop.current,
+                    ) { index ->
+                        store.update { it.copy(tokyoSceneLandmark = TokyoSceneLandmark.entries[index]) }
+                    }
+                }
+                Preference(
+                    title = tr("lyric_font_library", "歌词字体库"),
+                    summary = activeLyricFontSummary(fontConfig, fontEntries),
+                ) { open("lyric_font_library") }
+                SwitchPreference(tr("player_lyrics_awake", "显示歌词时屏幕常亮"), checked = state.keepLyricsAwake) { value -> store.update { it.copy(keepLyricsAwake = value) } }
+                SwitchPreference(tr("player_lyrics_immersive", "歌词自动沉浸"), checked = state.immersiveLyrics) { value -> store.update { it.copy(immersiveLyrics = value) } }
+                immersion.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
+                    Box(Modifier.blur(immersionBlur.dp)) {
+                        SliderPreference(tr("player_immersive_delay", "沉浸等待时间"), state.immersiveSeconds.toFloat(), 0f..30f,
+                            "${state.immersiveSeconds} s", steps = 29, defaultValue = 5f) { value -> store.update { it.copy(immersiveSeconds = value.roundToInt()) } }
+                    }
+                }
+                SliderPreference(
+                    title = tr("player_main_lyric_scale", "主歌词缩放"),
+                    value = state.mainLyricScalePercent,
+                    range = LYRIC_SCALE_MIN_PERCENT..LYRIC_SCALE_MAX_PERCENT,
+                    valueText = formatLyricScalePercent(state.mainLyricScalePercent),
+                    defaultValue = LYRIC_SCALE_DEFAULT_PERCENT,
+                    centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
+                ) { value ->
+                    store.update { it.copy(mainLyricScalePercent = clampLyricScalePercent(value)) }
+                }
+                SliderPreference(
+                    title = tr("player_bg_lyric_scale", "翻译与发音缩放"),
+                    value = state.bgLyricScalePercent,
+                    range = LYRIC_SCALE_MIN_PERCENT..LYRIC_SCALE_MAX_PERCENT,
+                    valueText = formatLyricScalePercent(state.bgLyricScalePercent),
+                    defaultValue = LYRIC_SCALE_DEFAULT_PERCENT,
+                    centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
+                ) { value ->
+                    store.update { it.copy(bgLyricScalePercent = clampLyricScalePercent(value)) }
+                }
+                SwitchPreference(
+                    title = tr("player_spatial_lyrics", "空间歌词效果"),
+                    checked = state.spatialLyrics,
+                ) { value ->
+                    if (shouldPromptSpatialLyricsPowerNotice(value, state.spatialLyricsPowerNoticeDismissed)) {
+                        pendingSpatialNotice = true
+                    } else {
+                        store.update { it.copy(spatialLyrics = value) }
+                    }
+                }
+                ParallaxSensitivitySlider(
+                    visible = state.spatialLyrics,
+                    label = "player-spatial-lyrics-sensitivity-setting",
+                    title = tr("player_parallax_tilt_sensitivity", "倾斜灵敏度"),
+                    value = state.spatialLyricsSensitivity,
+                ) { snapped ->
+                    store.update { it.copy(spatialLyricsSensitivity = snapped) }
+                }
+            }
+        }
+        item {
+            Group(tr("player_functions", "功能")) {
+                SwitchPreference(tr("player_show_volume", "显示音量控件"), checked = state.showVolume) { value -> store.update { it.copy(showVolume = value) } }
+                GlassDropdownPreference(
+                    title = tr("player_hide_status_bar", "隐藏状态栏"),
+                    items = listOf(
+                        tr("status_bar_hide_never", "不隐藏"),
+                        tr("status_bar_hide_always", "全局隐藏"),
+                        tr("status_bar_hide_now_playing", "仅正在播放界面隐藏"),
+                        tr("status_bar_hide_landscape", "仅横屏模式隐藏"),
+                    ),
+                    selectedIndex = state.statusBarHideMode.ordinal,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index ->
+                    store.update { it.copy(statusBarHideMode = StatusBarHideMode.entries[index]) }
+                }
+                SwitchPreference(tr("player_open_notification", "从媒体通知进入时显示正在播放界面"), checked = state.openFromNotification) { value -> store.update { it.copy(openFromNotification = value) } }
+                SwitchPreference(tr("player_show_audio_info", "正在播放界面显示音频信息"), checked = state.showAudioInfo) { value -> store.update { it.copy(showAudioInfo = value) } }
+                SwitchPreference(tr("player_swipe_tracks", "左右滑动切歌"), checked = state.swipeTracks) { value -> store.update { it.copy(swipeTracks = value) } }
+                SwitchPreference(
+                    title = tr("player_lyric_size_in_more", "在「更多」中调整歌词大小"),
+                    summary = tr("player_lyric_size_in_more_summary", "将歌词大小从歌词选项移到「更多」面板，以下拉菜单选择"),
+                    checked = state.lyricSizeInMoreSheet,
+                ) { value -> store.update { it.copy(lyricSizeInMoreSheet = value) } }
             }
         }
     }

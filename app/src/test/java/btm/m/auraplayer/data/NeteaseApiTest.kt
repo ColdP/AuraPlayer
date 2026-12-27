@@ -42,6 +42,22 @@ class NeteaseApiTest {
         assertFalse(form.contains("password"))
         assertFalse(form.contains("secret-session"))
     }
+    @Test fun personalFmPreservesRecommendationOrderAndSkipsMissingTracks() = runBlocking {
+        reply("""{"code":200,"data":[{"id":9},{"id":5},{"id":9},{"id":0},{"id":7}]}""")
+        reply("""{"code":200,"songs":[{"id":7,"name":"Seven"},{"id":9,"name":"Nine"}]}""")
+        assertEquals(listOf(9L, 7L), api.personalFmSongs().map { it.id })
+        assertEquals("/api/personal_fm", server.takeRequest().path)
+        assertEquals("/api/song/detail", server.takeRequest().path)
+    }
+    @Test fun personalFmDismissalUsesCurrentSongAndWholeSeconds() = runBlocking {
+        reply("""{"code":200}""")
+        api.dismissPersonalFmSong(42L, 12_750L)
+        val request = server.takeRequest()
+        assertEquals("/api/fm_trash", request.path)
+        val form = request.body.readUtf8().split('&')
+        assertTrue("id=42" in form)
+        assertTrue("time=12" in form)
+    }
     @Test fun loadsOnePlaylistPageAtATimeAndKeepsServerOffset() = runBlocking {
         reply("""{"code":200,"more":true,"playlist":[{"id":1,"name":"One","trackCount":2}]}""")
         reply("""{"code":200,"more":false,"playlist":[{"id":2,"name":"Two","trackCount":3}]}""")

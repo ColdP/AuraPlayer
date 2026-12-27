@@ -51,6 +51,7 @@ import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.HomeSectionTarget
 import btm.m.auraplayer.data.InstalledWorkshopPlugin
+import btm.m.auraplayer.data.KugouAccountApi
 import btm.m.auraplayer.data.LocalBannerStyle
 import btm.m.auraplayer.data.MusicCollection
 import btm.m.auraplayer.data.WorkshopClient
@@ -96,6 +97,7 @@ internal fun WorkshopSourceHomePage(
     val backdrop = LocalToolbarBackdrop.current
     val showSongActions = LocalSongActions.current
     val lang = I18n.language
+    val isKugou = source.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN
     val isQishui = source.protocol == WorkshopSourceProtocol.QISHUI_BUILTIN
 
     // Align Home Banner & Immersive Pull with CloudHomePage (NetEase)
@@ -261,12 +263,26 @@ internal fun WorkshopSourceHomePage(
             }
         }
 
+        if (isKugou && KugouAccountApi.scope(creds.baseUrl) != null) {
+            item("kugou_account") {
+                Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
+                    KugouAccountPanel(model, pluginId, credentialRevision)
+                }
+            }
+        }
+
         item("source_explorer") {
             Box(Modifier.padding(horizontal = itemHorizontalPadding)) {
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     Preference(
                         title = tr("workshop_source_query", "检索"),
-                        summary = tr("workshop_edit_config", "连接配置"),
+                        summary = when {
+                            !isKugou -> tr("workshop_edit_config", "连接配置")
+                            creds.baseUrl.isNotBlank() -> tr("kugou_custom", "自建服务只解析播放地址，搜索、首页和歌词仍直连酷狗")
+                            workshopStore.getKugouSession(pluginId, creds.baseUrl) != null ->
+                                tr("kugou_connected", "酷狗账号已连接")
+                            else -> tr("kugou_guest", "访客模式，仅播放酷狗提供公开音频的曲目")
+                        },
                         onClick = { showExplorerSheet = true },
                     )
                 }
@@ -309,7 +325,7 @@ internal fun WorkshopSourceHomePage(
                         val dailySongs = remember(content.dailyTracks, plugin.manifest.id) {
                             content.dailyTracks.map { it.toSong(plugin.manifest.id) }
                         }
-                        val dailyTitle = tr("daily_recommend", "每日推荐")
+                        val dailyTitle = if (isKugou) tr("kugou_new", "新歌首发") else tr("daily_recommend", "每日推荐")
                         val sourceName = plugin.manifest.localizedName(lang)
                         val dailyArtwork = content.dailyTracks.firstOrNull()?.artworkUrl.orEmpty()
                         val radarTracks = content.singleTracks.ifEmpty { content.dailyTracks }
@@ -338,7 +354,7 @@ internal fun WorkshopSourceHomePage(
                                 }
                                 item("card_radar") {
                                     WorkshopSpotlightCard(
-                                        title = tr("private_roaming", "私人漫游"),
+                                        title = if (isKugou) tr("kugou_mix", "热歌随机听") else tr("private_roaming", "私人漫游"),
                                         subtitle = tr("workshop_radar_sub", "即刻畅听热门旋律"),
                                         artworkUrl = radarTracks.firstOrNull()?.artworkUrl.orEmpty(),
                                         accentColor = Color(0xFF8B5CF6),
@@ -398,7 +414,7 @@ internal fun WorkshopSourceHomePage(
                                 displayedSingles.take(6).forEachIndexed { idx, track ->
                                     val song = songs[idx]
                                     WorkshopTrackRowItem(
-                                        title = track.title,
+                                        title = if (track.vip) "${track.title} · ${tr("kugou_paid", "付费曲目")}" else track.title,
                                         subtitle = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
                                         artworkUrl = track.artworkUrl,
                                         onClick = { model.play(songs, start = idx) },
@@ -430,7 +446,11 @@ internal fun WorkshopSourceHomePage(
                                         modifier = Modifier
                                             .width(136.dp)
                                             .clip(RoundedCornerShape(16.dp))
-                                            .clickable { openTracks("playlist:${pl.id}", pl.title, pl.subtitle, pl.artworkUrl, pl.tracks) },
+                                            .clickable {
+                                                if (isKugou) {
+                                                    model.openWorkshopCollection(pluginId, "playlist", pl.id.toLong(), pl.title, pl.subtitle, pl.artworkUrl)
+                                                } else openTracks("playlist:${pl.id}", pl.title, pl.subtitle, pl.artworkUrl, pl.tracks)
+                                            },
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Box(
@@ -502,8 +522,10 @@ internal fun WorkshopSourceHomePage(
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = scheme.onSurface,
                                                 modifier = Modifier.weight(1f).clickable {
-                                                    openTracks("chart:${chart.id}", chartTitle, plugin.manifest.localizedName(lang),
-                                                        chart.tracks.firstOrNull()?.artworkUrl.orEmpty(), chart.tracks)
+                                                    val cover = chart.tracks.firstOrNull()?.artworkUrl.orEmpty()
+                                                    val name = plugin.manifest.localizedName(lang)
+                                                    if (isKugou) model.openWorkshopCollection(pluginId, "chart", chart.id.toLong(), chartTitle, name, cover)
+                                                    else openTracks("chart:${chart.id}", chartTitle, name, cover, chart.tracks)
                                                 },
                                             )
                                             Text(
@@ -513,7 +535,11 @@ internal fun WorkshopSourceHomePage(
                                                 color = scheme.primary,
                                                 modifier = Modifier
                                                     .clip(CircleShape)
-                                                    .clickable { if (chartSongs.isNotEmpty()) model.play(chartSongs, start = 0) }
+                                                    .clickable {
+                                                        if (isKugou) model.openWorkshopCollection(
+                                                            pluginId, "chart", chart.id.toLong(), chartTitle, "", "", playNow = true,
+                                                        ) else if (chartSongs.isNotEmpty()) model.play(chartSongs, start = 0)
+                                                    }
                                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                                             )
                                         }
@@ -535,7 +561,7 @@ internal fun WorkshopSourceHomePage(
                                                     modifier = Modifier.width(18.dp),
                                                 )
                                                 Text(
-                                                    text = track.title,
+                                                    text = if (track.vip) "${track.title} · ${tr("kugou_paid", "付费曲目")}" else track.title,
                                                     fontSize = 14.sp,
                                                     color = scheme.onSurface,
                                                     maxLines = 1,

@@ -43,7 +43,7 @@ import ui.feice.mochi.icons.MochiIonicon
 
 private val catalogIonicons = listOf(
     "arrow-up-circle", "cloud", "color-palette", "copy", "disc",
-    "ellipsis-horizontal-circle", "information-circle", "journal", "musical-notes",
+    "ellipsis-horizontal-circle", "file-tray-stacked", "information-circle", "journal", "musical-notes",
     "people-circle", "phone-portrait", "play-circle", "search-circle", "text", "volume-medium", "wallet",
 )
 
@@ -51,7 +51,7 @@ private val catalogPlayerIcons = listOf(
     R.drawable.ic_player_check, R.drawable.ic_player_cube, R.drawable.ic_player_favorite,
     R.drawable.ic_player_favorite_on, R.drawable.ic_player_forward, R.drawable.ic_player_heartbeat,
     R.drawable.ic_player_lyrics, R.drawable.ic_player_lyrics_on, R.drawable.ic_player_more,
-    R.drawable.ic_player_next, R.drawable.ic_player_pause, R.drawable.ic_player_play,
+    R.drawable.ic_player_next, R.drawable.ic_player_pause, R.drawable.ic_player_personal_fm, R.drawable.ic_player_play,
     R.drawable.ic_player_previous, R.drawable.ic_player_queue, R.drawable.ic_player_queue_on,
     R.drawable.ic_player_reorder, R.drawable.ic_player_repeat, R.drawable.ic_player_repeat_one,
     R.drawable.ic_player_rewind, R.drawable.ic_player_roaming, R.drawable.ic_player_shuffle,
@@ -61,7 +61,7 @@ private val catalogPlayerIcons = listOf(
 private val catalogSymbols by lazy {
     with(MiuixIcons.Symbol) {
         listOf(
-            Audio, Camera1, ChevronBackward, CloudFill, Financial, Info, MyDevice, RearScreen,
+            Audio, Camera1, ChevronBackward, CloudFill, Financial, FolderFill, Info, MyDevice, RearScreen,
             Search, SharedMembers, Sidebar, SoundWave, Theme, Update, WeatherForecastPlay, Widget,
         ).map { it.toImageVector() }
     }

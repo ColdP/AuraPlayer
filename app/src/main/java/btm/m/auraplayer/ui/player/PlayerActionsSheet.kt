@@ -14,6 +14,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.AuraApplication
+import btm.m.auraplayer.data.WorkshopPack
+import btm.m.auraplayer.data.WorkshopShortcut
 import btm.m.auraplayer.data.creditedArtists
 import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.netease
@@ -28,6 +30,7 @@ import top.yukonga.miuix.kmp.icon.symbol.AppRecording
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.EditSubtitle
 import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Merge
 import top.yukonga.miuix.kmp.icon.symbol.SearchDevice
@@ -45,6 +48,7 @@ internal fun PlayerActionsSheet(
     model: AuraViewModel,
     show: Boolean,
     appearance: NowPlayingConfig,
+    shortcuts: List<WorkshopShortcut>,
     dismiss: () -> Unit,
     openPage: (String) -> Unit,
     closePlayer: () -> Unit,
@@ -55,6 +59,16 @@ internal fun PlayerActionsSheet(
         LocalAuraExpressiveScheme.current?.toPlayerExpressiveColors()
     } else null
     val song = model.current ?: return
+    val workshop by model.app.workshop.state.collectAsState()
+    var openPack by remember { mutableStateOf<WorkshopPack?>(null) }
+    val panels = remember(workshop.installed) {
+        workshop.installed.filter { it.enabled && it.pack?.hasPanel == true }
+    }
+    panels.firstOrNull { it.pack === openPack }?.let { plugin ->
+        WorkshopPanel(model, requireNotNull(plugin.pack), plugin.manifest.localizedName(I18n.language)) {
+            openPack = null
+        }
+    }
     val effects = (LocalContext.current.applicationContext as AuraApplication).effects
     val effectsState by effects.state.collectAsState()
     // Both menus include the actual stream when the catalogue has not arrived yet.
@@ -69,7 +83,6 @@ internal fun PlayerActionsSheet(
         show = show,
         onDismissRequest = dismiss,
         dismissEnabled = !audioInfoOpen && !model.downloadBusy,
-        initiallyExpanded = true,
         contentPadding = PaddingValues(top = 20.dp, bottom = 12.dp),
         spaceShortContent = true,
         containerColor = effectiveExpressive?.surfaceContainerLow ?: Color.Unspecified,
@@ -78,11 +91,72 @@ internal fun PlayerActionsSheet(
     ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SheetSongHeader(song, effectiveExpressive)
-            SheetActionCard(effectiveExpressive) {
-                if (song.cloud) {
-                    if (song.netease) {
-                        SongDownloadPreference(model, song, show, expressive = effectiveExpressive)
+            if (model.playbackMode == btm.m.auraplayer.PERSONAL_FM_PLAYBACK_MODE && song.netease) {
+                SheetActionCard(effectiveExpressive) {
+                    SheetActionRow(
+                        MiuixIcons.Symbol.Hide.toImageVector(),
+                        tr("personal_fm_dismiss", "不感兴趣"),
+                        tr("personal_fm_dismiss_hint", "从网易云私人 FM 移除这首歌并切到下一首"),
+                        expressive = effectiveExpressive,
+                    ) {
+                        model.dismissPersonalFmSong(song)
+                        dismiss()
                     }
+                }
+            }
+            if (panels.isNotEmpty()) {
+                SheetActionCard(effectiveExpressive) {
+                    panels.forEach { plugin ->
+                        SheetActionRow(
+                            MiuixIcons.Symbol.AppRecording.toImageVector(),
+                            plugin.manifest.localizedName(I18n.language),
+                            tr("workshop_panel_action", "打开 Mod 面板 · 可读取当前曲目并控制播放"),
+                            expressive = effectiveExpressive,
+                        ) { openPack = plugin.pack }
+                    }
+                }
+            }
+            if (shortcuts.isNotEmpty()) {
+                SheetActionCard(effectiveExpressive) {
+                    for (action in shortcuts) {
+                        when (action) {
+                            is WorkshopShortcut.Seek -> SheetActionRow(
+                                MiuixIcons.Symbol.AppRecording.toImageVector(),
+                                if (action.seconds < 0) tr("workshop_back_seconds", "后退 %1\$d 秒").format(-action.seconds)
+                                else tr("workshop_forward_seconds", "快进 %1\$d 秒").format(action.seconds),
+                                enabled = model.duration > 0,
+                                expressive = effectiveExpressive,
+                            ) {
+                                model.seekTo(model.position + action.seconds * 1000L)
+                                dismiss()
+                            }
+                            is WorkshopShortcut.Speed -> SheetActionRow(
+                                MiuixIcons.Symbol.SearchDevice.toImageVector(),
+                                tr("playback_speed", "倍速播放"),
+                                speedText(action.percent / 100f),
+                                expressive = effectiveExpressive,
+                            ) {
+                                model.changePlaybackSpeed(action.percent / 100f, custom = true)
+                                dismiss()
+                            }
+                            is WorkshopShortcut.Sleep -> SheetActionRow(
+                                MiuixIcons.Symbol.Timer.toImageVector(),
+                                tr("sleep_timer", "定时关闭"),
+                                "${action.minutes} ${tr("minutes", "分钟")}",
+                                expressive = effectiveExpressive,
+                            ) {
+                                model.setSleepTimer(action.minutes)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+            }
+            SheetActionCard(effectiveExpressive) {
+                if (song.netease || model.canDownloadKugou(song)) {
+                    SongDownloadPreference(model, song, show, expressive = effectiveExpressive)
+                }
+                if (song.cloud) {
                     val current = model.streamInfo?.let { stream -> levels.firstOrNull { it.quality.level == stream.level } }
                         ?: levels.firstOrNull { it.quality == model.quality }
                     val summary = current?.let { cloudQualityText(it, model.streamInfo?.takeIf { s -> s.level == it.quality.level }, model.audioFormat, song.isQq) }
@@ -210,13 +284,20 @@ internal fun PlayerActionsSheet(
                     }
                 }
                 if (appearance.lyricSizeInMoreSheet) {
+                    val lyricFontConfig by model.app.lyricFonts.configState.collectAsState()
+                    val lyricFontRevision by model.app.lyricFonts.revision.collectAsState()
+                    val previewFontFamily = remember(lyricFontConfig, lyricFontRevision) {
+                        if (lyricFontConfig.applyToPlayer && lyricFontConfig.selectedFontId.isNotBlank()) {
+                            model.app.lyricFonts.resolveFontFamily(lyricFontConfig.selectedFontId)
+                        } else null
+                    }
                     SheetMultiplierPage(
                         icon = MiuixIcons.Symbol.EditSubtitle.toImageVector(),
                         title = tr("lyrics_size", "歌词大小"),
                         summary = if (model.usesCustomLyricScale) multiplierText(model.customLyricScale) else lyricSizeLabel(model.lyricSize),
                         expressive = effectiveExpressive,
                     ) {
-                        SheetLyricSizePreview(model.playerLyricScale, appearance, effectiveExpressive)
+                        SheetLyricSizePreview(model.playerLyricScale, appearance, effectiveExpressive, previewFontFamily)
                         AuraSheetListCard {
                             for (size in LyricSize.entries) {
                                 MochiSheetListRow(
@@ -241,6 +322,100 @@ internal fun PlayerActionsSheet(
                                 onChangeFinished = {},
                                 onReset = { model.changeCustomLyricScale(DEFAULT_CUSTOM_LYRIC_SCALE) },
                             )
+                        }
+                    }
+                }
+                run {
+                    val fontStore = model.app.lyricFonts
+                    val fontConfig by fontStore.configState.collectAsState()
+                    val fontEntries by fontStore.entriesState.collectAsState()
+                    val fontRevision by fontStore.revision.collectAsState()
+                    val activeFontName = resolveLyricFontDisplayName(fontConfig.selectedFontId, fontEntries)
+                    val activePreviewFamily = remember(fontConfig.selectedFontId, fontRevision) {
+                        fontStore.resolveFontFamily(fontConfig.selectedFontId)
+                    }
+                    MochiSheetPageLink(
+                        title = tr("lyric_font", "歌词字体"),
+                        enabled = true,
+                        anchor = { onClick, enabled ->
+                            MochiSheetListRow(
+                                title = tr("lyric_font", "歌词字体"),
+                                value = activeFontName,
+                                leading = {
+                                    ui.feice.mochi.icons.MochiIonicon(
+                                        "text",
+                                        style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                                        tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                chevron = true,
+                                enabled = enabled,
+                                onClick = onClick,
+                            )
+                        },
+                    ) {
+                        val fg = effectiveExpressive?.onSurface ?: sheetForeground()
+                        AuraSheetListCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                MochiText(
+                                    text = fontConfig.previewText.ifBlank {
+                                        tr("lyric_font_preview_main", "愿我们能说着「有过这样一首歌呢」")
+                                    },
+                                    color = fg,
+                                    style = TextStyle(
+                                        fontFamily = activePreviewFamily,
+                                        fontSize = 19.sp,
+                                        lineHeight = 25.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                )
+                                MochiText(
+                                    text = tr("lyric_font_preview_next", "在每一个音符里，细数每一次相遇"),
+                                    color = fg.copy(alpha = 0.72f),
+                                    style = TextStyle(
+                                        fontFamily = activePreviewFamily,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                    ),
+                                )
+                            }
+                        }
+                        if (fontEntries.isNotEmpty()) {
+                            AuraSheetListCard {
+                                for (entry in fontEntries) {
+                                    MochiSheetListRow(
+                                        title = entry.displayName,
+                                        subtitle = entry.format,
+                                        checked = fontConfig.selectedFontId == entry.id,
+                                        onClick = { fontStore.selectFont(entry.id) },
+                                    )
+                                }
+                            }
+                        }
+                        AuraSheetListCard {
+                            for (preset in BuiltinLyricFont.entries) {
+                                MochiSheetListRow(
+                                    title = builtinLyricFontLabel(preset),
+                                    checked = fontConfig.selectedFontId == preset.id,
+                                    onClick = { fontStore.selectFont(preset.id) },
+                                )
+                            }
+                        }
+                        MochiButton(
+                            onClick = {
+                                dismiss()
+                                closePlayer()
+                                openPage("lyric_font_library")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MochiButtonStyle.Tonal,
+                        ) {
+                            MochiText(tr("lyric_font_open_library", "管理与导入字体"))
                         }
                     }
                 }
@@ -321,6 +496,7 @@ private fun SheetLyricSizePreview(
     scale: Float,
     appearance: NowPlayingConfig,
     expressive: PlayerExpressiveColors?,
+    fontFamily: androidx.compose.ui.text.font.FontFamily? = null,
 ) {
     val previewScale = scale * .8f
     val mainScale = previewScale * lyricScaleMultiplier(appearance.mainLyricScalePercent)
@@ -341,6 +517,7 @@ private fun SheetLyricSizePreview(
                     tr("lyric_size_preview_original", "「こんな歌あったね」って\n出会いを数えられるように"),
                     color = foreground,
                     style = TextStyle(
+                        fontFamily = fontFamily,
                         fontSize = (PLAYER_MAIN_LYRIC_SP * mainScale).sp,
                         lineHeight = (PLAYER_MAIN_LYRIC_SP * mainScale * 1.2f).sp,
                         fontWeight = FontWeight(spec.mainWeight),
@@ -355,6 +532,7 @@ private fun SheetLyricSizePreview(
                     text = "$pronunciation\n$translation",
                     color = foreground.copy(alpha = .75f),
                     style = TextStyle(
+                        fontFamily = fontFamily,
                         fontSize = size.sp,
                         lineHeight = (size * 1.25f).sp,
                         fontWeight = FontWeight(spec.subWeight),

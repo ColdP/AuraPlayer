@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -42,12 +44,13 @@ import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.theme.MochiTheme
 
 @Composable
-internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
+internal fun ScanSettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) -> Unit) {
     val context = LocalContext.current
     val settings = model.settings.value
     val scanning = model.scanning
     val manualCount = model.manualImportCount
 
+    var showWhitelist by remember { mutableStateOf(false) }
     var showBlacklist by remember { mutableStateOf(false) }
     var showFilenameBlockRules by rememberSaveable { mutableStateOf(false) }
     var showManualImport by remember { mutableStateOf(false) }
@@ -81,73 +84,142 @@ internal fun AudioScanGroup(model: AuraViewModel, open: (String) -> Unit) {
         tr("manual_import_summary", "从文件选择器手动导入音频文件")
     }
 
-    Group(tr("scan", "扫描")) {
-        SettingsHighlightItem("audio_blacklist") {
-            Preference(
-                title = tr("blacklist", "黑名单"),
-                summary = if (settings.whitelist) tr("scan_folder_blacklist_paused", "白名单已开启，文件夹黑名单暂不生效")
-                    else tr("blacklist_summary", "黑名单中的文件夹不会在音乐库中显示"),
-            ) { showBlacklist = true }
+    val listState = rememberLazyListState()
+    HandleSettingsHighlightScroll(listState) { targetId ->
+        when (targetId) {
+            "scan_rescan", "scan_manual_import" -> 0
+            "scan_whitelist", "scan_whitelist_folders", "audio_blacklist" -> 1
+            "scan_duration_filter", "scan_filename_block", "blocked_songs" -> 2
+            else -> null
         }
-        val blockedCount = model.blockedSongs.size
-        Preference(
-            title = tr("blocked_songs", "已屏蔽的歌曲"),
-            summary = if (blockedCount > 0) {
-                tr("blocked_songs_count_summary", "已屏蔽 %d 首歌曲").format(blockedCount)
-            } else {
-                tr("blocked_songs_empty_summary", "暂无已屏蔽的歌曲")
-            },
-        ) { open("blocked_songs") }
-        val filenameRuleCount = settings.filenameBlockRules.count
-        Preference(
-            title = tr("scan_filename_block", "文件名屏蔽"),
-            summary = when {
-                filenameRuleCount == 0 -> tr("scan_filename_no_rules", "暂无规则")
-                !settings.filenameBlockRules.enabled -> tr("scan_filename_rules_paused", "%d 条规则 · 已暂停").format(filenameRuleCount)
-                else -> tr("scan_filename_rules_active", "%d 条规则 · 已启用").format(filenameRuleCount)
-            },
-        ) { showFilenameBlockRules = true }
-        SwitchPreference(
-            title = tr("whitelist", "白名单"),
-            summary = tr("whitelist_summary", "只显示 Music 目录中的音乐"),
-            checked = settings.whitelist,
-        ) {
-            model.updateSettings { current -> current.copy(whitelist = it) }
-        }
-        SwitchPreference(
-            title = tr("filter_duration", "筛选歌曲时长"),
-            summary = tr("filter_duration_summary", "隐藏低于最短时长的音频文件"),
-            checked = settings.durationFilter,
-        ) {
-            model.updateSettings { current -> current.copy(durationFilter = it) }
-        }
-        BlurAnimatedVisibility(settings.durationFilter, label = "duration_filter") {
-            EditableSliderPreference(
-                value = settings.minimumSeconds.toFloat(),
-                onValueChange = { value ->
-                    val seconds = value.roundToInt().coerceIn(SCAN_MINIMUM_SECONDS_RANGE)
-                    model.updateSettings { current -> current.copy(minimumSeconds = seconds) }
-                },
-                onValueChangeFinished = { model.refreshLibrary(debounce = false) },
-                title = tr("minimum_duration", "最短歌曲时长"),
-                valueText = tr("seconds_value", "%d 秒").format(settings.minimumSeconds),
-                valueRange = SCAN_MINIMUM_SECONDS_RANGE.first.toFloat()..SCAN_MINIMUM_SECONDS_RANGE.last.toFloat(),
-                steps = SCAN_MINIMUM_SECONDS_RANGE.last - SCAN_MINIMUM_SECONDS_RANGE.first - 1,
-                defaultValue = 15f,
-            )
-        }
-        Preference(
-            title = tr("manual_import_songs", "手动导入歌曲"),
-            summary = manualSummary,
-            enabled = !scanning,
-        ) { showManualImport = true }
-        Preference(
-            title = tr("rescan", "重新扫描"),
-            summary = tr("rescan_summary", "选择全盘扫描或部分扫描"),
-            enabled = !scanning,
-        ) { showRescanDialog = true }
     }
 
+    LazyColumn(
+        pageContentModifier(),
+        state = listState,
+        contentPadding = padding,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "scan_actions") {
+            Group(tr("scan_group_actions", "扫描与导入")) {
+                SettingsHighlightItem("scan_rescan") {
+                    Preference(
+                        title = tr("rescan", "重新扫描"),
+                        summary = if (scanning) tr("scanning", "正在扫描…")
+                        else tr("rescan_summary", "选择全盘扫描或部分扫描"),
+                        enabled = !scanning,
+                    ) { showRescanDialog = true }
+                }
+                SettingsHighlightItem("scan_manual_import") {
+                    Preference(
+                        title = tr("manual_import_songs", "手动导入歌曲"),
+                        summary = manualSummary,
+                        enabled = !scanning,
+                    ) { showManualImport = true }
+                }
+            }
+        }
+        item(key = "scan_folders") {
+            Group(tr("scan_group_folders", "文件夹范围")) {
+                val whitelistCount = settings.whitelistFolders.size
+                SettingsHighlightItem("scan_whitelist") {
+                    SwitchPreference(
+                        title = tr("whitelist", "白名单"),
+                        summary = when {
+                            !settings.whitelist -> tr("whitelist_summary", "开启后仅显示白名单文件夹中的音乐")
+                            whitelistCount == 0 -> tr("whitelist_empty_inactive_summary", "已开启 · 请添加白名单文件夹后生效")
+                            else -> tr("whitelist_active_summary", "已开启 · 仅显示已添加的 %d 个文件夹中的音乐").format(whitelistCount)
+                        },
+                        checked = settings.whitelist,
+                    ) { checked ->
+                        model.updateSettings { current -> current.copy(whitelist = checked) }
+                        if (checked && settings.whitelistFolders.isEmpty()) {
+                            showWhitelist = true
+                        }
+                    }
+                }
+                BlurAnimatedVisibility(
+                    visible = settings.whitelist || settings.whitelistFolders.isNotEmpty(),
+                    label = "whitelist_folders",
+                ) {
+                    SettingsHighlightItem("scan_whitelist_folders") {
+                        Preference(
+                            title = tr("whitelist_folders", "白名单文件夹"),
+                            summary = when {
+                                whitelistCount == 0 -> tr("whitelist_folders_empty_summary", "尚未添加文件夹，点击添加")
+                                !settings.whitelist -> tr("whitelist_folders_paused_summary", "已添加 %d 个文件夹 · 白名单未开启").format(whitelistCount)
+                                else -> tr("whitelist_folders_count_summary", "已添加 %d 个文件夹").format(whitelistCount)
+                            },
+                        ) { showWhitelist = true }
+                    }
+                }
+                SettingsHighlightItem("audio_blacklist") {
+                    Preference(
+                        title = tr("blacklist", "黑名单"),
+                        summary = when {
+                            settings.isWhitelistActive -> tr("scan_folder_blacklist_paused", "白名单已开启，文件夹黑名单暂不生效")
+                            settings.blacklist.isNotEmpty() -> tr("blacklist_count_summary", "已排除 %d 个文件夹").format(settings.blacklist.size)
+                            else -> tr("blacklist_summary", "黑名单中的文件夹不会在音乐库中显示")
+                        },
+                    ) { showBlacklist = true }
+                }
+            }
+        }
+        item(key = "scan_filters") {
+            Group(tr("scan_group_filters", "筛选与屏蔽")) {
+                SettingsHighlightItem("scan_duration_filter") {
+                    SwitchPreference(
+                        title = tr("filter_duration", "筛选歌曲时长"),
+                        summary = tr("filter_duration_summary", "隐藏低于最短时长的音频文件"),
+                        checked = settings.durationFilter,
+                    ) {
+                        model.updateSettings { current -> current.copy(durationFilter = it) }
+                    }
+                }
+                BlurAnimatedVisibility(settings.durationFilter, label = "duration_filter") {
+                    EditableSliderPreference(
+                        value = settings.minimumSeconds.toFloat(),
+                        onValueChange = { value ->
+                            val seconds = value.roundToInt().coerceIn(SCAN_MINIMUM_SECONDS_RANGE)
+                            model.updateSettings { current -> current.copy(minimumSeconds = seconds) }
+                        },
+                        onValueChangeFinished = { model.refreshLibrary(debounce = false) },
+                        title = tr("minimum_duration", "最短歌曲时长"),
+                        valueText = tr("seconds_value", "%d 秒").format(settings.minimumSeconds),
+                        valueRange = SCAN_MINIMUM_SECONDS_RANGE.first.toFloat()..SCAN_MINIMUM_SECONDS_RANGE.last.toFloat(),
+                        steps = SCAN_MINIMUM_SECONDS_RANGE.last - SCAN_MINIMUM_SECONDS_RANGE.first - 1,
+                        defaultValue = 15f,
+                    )
+                }
+                val filenameRuleCount = settings.filenameBlockRules.count
+                SettingsHighlightItem("scan_filename_block") {
+                    Preference(
+                        title = tr("scan_filename_block", "文件名屏蔽"),
+                        summary = when {
+                            filenameRuleCount == 0 -> tr("scan_filename_no_rules", "暂无规则")
+                            !settings.filenameBlockRules.enabled -> tr("scan_filename_rules_paused", "%d 条规则 · 已暂停").format(filenameRuleCount)
+                            else -> tr("scan_filename_rules_active", "%d 条规则 · 已启用").format(filenameRuleCount)
+                        },
+                    ) { showFilenameBlockRules = true }
+                }
+                val blockedCount = model.blockedSongs.size
+                SettingsHighlightItem("blocked_songs") {
+                    Preference(
+                        title = tr("blocked_songs", "已屏蔽的歌曲"),
+                        summary = if (blockedCount > 0) {
+                            tr("blocked_songs_count_summary", "已屏蔽 %d 首歌曲").format(blockedCount)
+                        } else {
+                            tr("blocked_songs_empty_summary", "暂无已屏蔽的歌曲")
+                        },
+                    ) { open("blocked_songs") }
+                }
+            }
+        }
+    }
+
+    if (showWhitelist) {
+        WhitelistSheet(model) { showWhitelist = false }
+    }
     if (showBlacklist) {
         BlacklistSheet(model) { showBlacklist = false }
     }

@@ -94,7 +94,7 @@ class MediaLibrary(private val context: Context) {
             currentCoroutineContext().ensureActive()
             val normFolder = LibraryFilter.normalize(doc.folderRelativePath)
             val fallbackTitle = doc.displayName.substringBeforeLast('.').ifBlank { doc.displayName }
-            if (isExternalStorageDoc && !LibraryFilter.accepts(normFolder, 60_000L, settings.whitelist, settings.blacklist, false, 0, volume)) {
+            if (isExternalStorageDoc && !LibraryFilter.accepts(normFolder, 60_000L, settings.whitelist, settings.blacklist, false, 0, volume, settings.whitelistFolders)) {
                 continue
             }
             val alreadyInMediaStore = mediaStoreMatches.any { ms ->
@@ -134,6 +134,7 @@ class MediaLibrary(private val context: Context) {
             Audio._ID, Audio.TITLE, Audio.ARTIST, Audio.ALBUM, Audio.ALBUM_ID, Audio.ARTIST_ID,
             Audio.DURATION, Audio.RELATIVE_PATH, Audio.DATE_ADDED, Audio.TRACK, Audio.VOLUME_NAME,
             Audio.YEAR, Audio.DATE_MODIFIED, Audio.COMPOSER, Audio.ALBUM_ARTIST, Audio.DISPLAY_NAME,
+            Audio.CD_TRACK_NUMBER, Audio.DISC_NUMBER,
         )
         val songs = mutableListOf<Song>()
         val collection = Audio.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -144,7 +145,9 @@ class MediaLibrary(private val context: Context) {
             null,
             null,
         )?.use { cursor ->
-            val ix = columns.map(cursor::getColumnIndexOrThrow)
+            val ix = columns.take(16).map(cursor::getColumnIndexOrThrow)
+            val cdTrackIdx = cursor.getColumnIndex(Audio.CD_TRACK_NUMBER)
+            val discIdx = cursor.getColumnIndex(Audio.DISC_NUMBER)
             while (cursor.moveToNext()) {
                 currentCoroutineContext().ensureActive()
                 val volume = cursor.getString(ix[10]) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
@@ -155,7 +158,7 @@ class MediaLibrary(private val context: Context) {
                     continue
                 }
                 val duration = cursor.getLong(ix[6])
-                if (!LibraryFilter.accepts(path, duration, settings.whitelist, settings.blacklist, settings.durationFilter, settings.minimumSeconds, volume)) {
+                if (!LibraryFilter.accepts(path, duration, settings.whitelist, settings.blacklist, settings.durationFilter, settings.minimumSeconds, volume, settings.whitelistFolders)) {
                     continue
                 }
                 val displayName = cursor.getString(ix[15]).orEmpty()
@@ -179,7 +182,11 @@ class MediaLibrary(private val context: Context) {
                     artwork = LocalAudioArtwork.uriFor(songUri = songUri, albumArtUri = albumArtUri, version = modified),
                     relativePath = normalizedPath,
                     added = cursor.getLong(ix[8]),
-                    track = cursor.getInt(ix[9]),
+                    track = resolveMediaStoreTrack(
+                        rawTrack = cursor.getInt(ix[9]),
+                        cdTrackNumber = if (cdTrackIdx >= 0) cursor.getString(cdTrackIdx) else null,
+                        discNumber = if (discIdx >= 0) cursor.getString(discIdx) else null,
+                    ),
                     volume = volume,
                     year = cursor.getInt(ix[11]),
                     modified = modified,
@@ -279,9 +286,11 @@ class MediaLibrary(private val context: Context) {
             artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty().trim()
             album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty().trim()
             duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-            track = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
-                ?.substringBefore('/')
-                ?.toIntOrNull() ?: 0
+            track = resolveMediaStoreTrack(
+                rawTrack = 0,
+                cdTrackNumber = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER),
+                discNumber = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER),
+            )
             year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.take(4)?.toIntOrNull() ?: 0
             true
         }.getOrDefault(false)

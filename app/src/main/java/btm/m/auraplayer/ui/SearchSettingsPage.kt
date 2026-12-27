@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,7 +104,12 @@ internal fun SearchSettingsPage(model: AuraViewModel, padding: PaddingValues) {
         idx.takeIf { scope in activeScopes }
     }.toSet()
     val effectiveDefaultScope = search.effectiveDefaultScope(cloudDisabled)
-    val defaultCategories = search.categories(effectiveDefaultScope, settings.cloudSearchSource)
+    val workshop by model.app.workshop.state.collectAsState()
+    val sources = workshop.installed.filter { it.enabled && it.manifest.sourcePayload != null }
+    val preferred = sources.firstOrNull { "workshop:${it.manifest.id}" == settings.cloudSearchSource }
+    val defaultCategories = if (effectiveDefaultScope == SearchContentScope.CLOUD && preferred != null &&
+        preferred.manifest.sourcePayload?.protocol != btm.m.auraplayer.data.WorkshopSourceProtocol.KUGOU_BUILTIN
+    ) listOf(btm.m.auraplayer.data.SearchCategory.SONG) else search.categories(effectiveDefaultScope, settings.cloudSearchSource)
 
     LazyColumn(
         pageContentModifier(),
@@ -147,10 +153,11 @@ internal fun SearchSettingsPage(model: AuraViewModel, padding: PaddingValues) {
                     visible = !cloudDisabled && SearchContentScope.CLOUD in activeScopes,
                     label = "search-cloud-provider",
                 ) {
-                    val providers = listOf("netease", "qq")
+                    val providers = listOf("netease", "qq") + sources.map { "workshop:${it.manifest.id}" }
                     GlassDropdownPreference(
                         title = tr("cloud_search_source", "云端搜索内容"),
-                        items = listOf(tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")),
+                        items = listOf(tr("netease", "网易云音乐"), tr("qq_music", "QQ音乐")) +
+                            sources.map { it.manifest.localizedName(I18n.language) },
                         selectedIndex = providers.indexOf(settings.cloudSearchSource).coerceAtLeast(0),
                         backdrop = backdrop,
                     ) { index ->

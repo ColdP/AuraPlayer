@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.data.AppleMusicArtistLogoManager
 import btm.m.auraplayer.data.HomeBackgroundStyle
 import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.HomeLibrary
@@ -314,9 +315,13 @@ private fun LocalHomeShortcuts(
             shortcuts.chunked(columns).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     row.forEach { shortcut ->
+                        val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+                            cornerRadius = 16.dp,
+                            containerColor = colors.surfaceContainer,
+                        ) { onOpen(shortcut) }
                         Column(
-                            modifier = Modifier.weight(1f).clip(SmoothRoundedCornerShape(16.dp))
-                                .clickable(role = Role.Button) { onOpen(shortcut) }.padding(vertical = 5.dp),
+                            modifier = Modifier.weight(1f).then(sourceModifier).clip(SmoothRoundedCornerShape(16.dp))
+                                .clickable(role = Role.Button, onClick = seamlessClick).padding(vertical = 5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -363,11 +368,31 @@ private fun LazyListScope.localCollectionShelf(
     if (collections.isEmpty()) return
     item(key) {
         val tileWidth = LocalAuraLayout.current.homeTileWidth
+        val nowPlayingConfig by model.app.nowPlaying.state.collectAsState()
+        val appleArtistEnabled = artists && nowPlayingConfig.appleMusicArtistArtwork
+        val context = androidx.compose.ui.platform.LocalContext.current
+        var indexReady by remember { mutableStateOf(false) }
+        LaunchedEffect(appleArtistEnabled) {
+            if (appleArtistEnabled) {
+                AppleMusicArtistLogoManager.preloadIndex(context)
+                indexReady = true
+            }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             LocalHomeLinkHeading(title, inset, accent) { model.openDirectory(MusicDirectory(title, collections, artists)) }
             LazyRow(contentPadding = PaddingValues(horizontal = inset), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(collections, key = { it.key }) { collection ->
-                    LocalCollectionTile(collection, artists, Modifier.width(tileWidth)) { model.openCollection(collection) }
+                    LocalCollectionTile(
+                        collection = collection,
+                        artists = artists,
+                        appleArtistEnabled = appleArtistEnabled,
+                        indexReady = indexReady,
+                        modifier = Modifier.width(tileWidth),
+                    ) { resolvedArt ->
+                        model.openCollection(
+                            if (!resolvedArt.isNullOrBlank()) collection.copy(artwork = resolvedArt) else collection,
+                        )
+                    }
                 }
             }
         }
@@ -382,9 +407,35 @@ private fun LocalHomeLinkHeading(title: String, inset: Dp, accent: Color, onClic
 }
 
 @Composable
-private fun LocalCollectionTile(collection: MusicCollection, artists: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(SmoothRoundedCornerShape(14.dp)).clickable(onClick = onClick)) {
-        Artwork(collection.artwork, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 14.dp)
+private fun LocalCollectionTile(
+    collection: MusicCollection,
+    artists: Boolean,
+    appleArtistEnabled: Boolean = false,
+    indexReady: Boolean = true,
+    modifier: Modifier,
+    onClick: (String?) -> Unit,
+) {
+    val appleArtwork = if (artists) {
+        rememberAppleMusicArtistAvatar(
+            artistName = collection.title,
+            enabled = appleArtistEnabled,
+            indexReady = indexReady,
+        )
+    } else null
+    val corner = if (artists) 16.dp else 14.dp
+    val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = corner, onClick = { onClick(appleArtwork) })
+    Column(modifier.then(sourceModifier).clip(SmoothRoundedCornerShape(corner)).clickable(onClick = seamlessClick)) {
+        if (artists) {
+            ArtistRoundedRectPortrait(
+                artistName = collection.title,
+                appleArtworkUrl = appleArtwork,
+                fallbackArtworkUri = collection.artwork,
+                shape = SmoothRoundedCornerShape(corner),
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            )
+        } else {
+            Artwork(collection.artwork, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = corner)
+        }
         Text(
             collection.title,
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
@@ -400,6 +451,16 @@ private fun LocalCollectionTile(collection: MusicCollection, artists: Boolean, m
 @Composable
 internal fun DirectoryPage(model: AuraViewModel, padding: PaddingValues) {
     val directory = model.directory ?: return
+    val nowPlayingConfig by model.app.nowPlaying.state.collectAsState()
+    val appleArtistEnabled = directory.artists && nowPlayingConfig.appleMusicArtistArtwork
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var indexReady by remember { mutableStateOf(false) }
+    LaunchedEffect(appleArtistEnabled) {
+        if (appleArtistEnabled) {
+            AppleMusicArtistLogoManager.preloadIndex(context)
+            indexReady = true
+        }
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(LocalAuraLayout.current.gridColumns),
         modifier = pageContentModifier(),
@@ -408,7 +469,17 @@ internal fun DirectoryPage(model: AuraViewModel, padding: PaddingValues) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(directory.collections, key = { it.key }) { collection ->
-            LocalCollectionTile(collection, directory.artists, Modifier.fillMaxWidth()) { model.openCollection(collection) }
+            LocalCollectionTile(
+                collection = collection,
+                artists = directory.artists,
+                appleArtistEnabled = appleArtistEnabled,
+                indexReady = indexReady,
+                modifier = Modifier.fillMaxWidth(),
+            ) { resolvedArt ->
+                model.openCollection(
+                    if (!resolvedArt.isNullOrBlank()) collection.copy(artwork = resolvedArt) else collection,
+                )
+            }
         }
     }
 }

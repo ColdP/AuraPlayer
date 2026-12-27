@@ -50,11 +50,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import btm.m.auraplayer.AuraViewModel
-import btm.m.auraplayer.data.HomeSectionLayoutConfig
 import btm.m.auraplayer.data.HomeSectionTarget
+import btm.m.auraplayer.data.ItemOrderLayout
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -62,19 +61,20 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private sealed interface HomeOrderEntry {
+private sealed interface ItemOrderEntry {
     val key: String
 
-    data class Section(val id: String, val hidden: Boolean) : HomeOrderEntry {
+    data class Section(val id: String, val hidden: Boolean) : ItemOrderEntry {
         override val key: String get() = "section:$id"
     }
 
-    data object Divider : HomeOrderEntry {
+    data object Divider : ItemOrderEntry {
         override val key: String get() = "__divider__"
     }
 }
@@ -85,8 +85,32 @@ internal fun HomeOrderPage(
     target: HomeSectionTarget,
     padding: PaddingValues,
 ) {
-    val persistedLayout = model.settings.value.homeLayout(target)
-    var layout by remember(target) { mutableStateOf(persistedLayout) }
+    key(target) {
+        ItemOrderPage(
+            persistedLayout = model.settings.value.homeLayout(target),
+            padding = padding,
+            normalize = { it.normalized(target) },
+            title = { homeSectionTitle(target, it) },
+            onLayoutChange = { next ->
+                model.updateSettings { it.withHomeLayout(target) { next } }
+                true
+            },
+        )
+    }
+}
+
+@Composable
+internal fun ItemOrderPage(
+    persistedLayout: ItemOrderLayout,
+    padding: PaddingValues,
+    normalize: (ItemOrderLayout) -> ItemOrderLayout,
+    title: @Composable (String) -> String,
+    onLayoutChange: (ItemOrderLayout) -> Boolean,
+    hint: String? = null,
+    icon: (@Composable (String) -> Unit)? = null,
+    showHiddenAction: Boolean = false,
+) {
+    var layout by remember { mutableStateOf(persistedLayout) }
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -107,10 +131,10 @@ internal fun HomeOrderPage(
     val hiddenIds = remember(layout) { layout.order.filter { it in layout.hidden } }
     val entries = remember(visibleIds, hiddenIds) {
         buildList {
-            visibleIds.forEach { add(HomeOrderEntry.Section(it, hidden = false)) }
+            visibleIds.forEach { add(ItemOrderEntry.Section(it, hidden = false)) }
             if (hiddenIds.isNotEmpty()) {
-                add(HomeOrderEntry.Divider)
-                hiddenIds.forEach { add(HomeOrderEntry.Section(it, hidden = true)) }
+                add(ItemOrderEntry.Divider)
+                hiddenIds.forEach { add(ItemOrderEntry.Section(it, hidden = true)) }
             }
         }
     }
@@ -119,11 +143,18 @@ internal fun HomeOrderPage(
     val itemSpacingPx = with(density) { itemSpacing.toPx() }
     val currentEntries by rememberUpdatedState(entries)
     val currentLayout by rememberUpdatedState(layout)
+    val currentPersistedLayout by rememberUpdatedState(persistedLayout)
+    val normalizeLayout by rememberUpdatedState(normalize)
+    val saveLayout by rememberUpdatedState(onLayoutChange)
+    val hintCount = if (hint == null) 0 else 1
 
-    fun persistLayout(next: HomeSectionLayoutConfig) {
-        val normalized = next.normalized(target)
-        layout = normalized
-        model.updateSettings { it.withHomeLayout(target) { normalized } }
+    fun persistLayout(next: ItemOrderLayout) {
+        val normalized = normalizeLayout(next)
+        layout = if (normalized == currentPersistedLayout || saveLayout(normalized)) {
+            normalized
+        } else {
+            currentPersistedLayout
+        }
     }
 
     fun startDrag(id: String) {
@@ -138,13 +169,13 @@ internal fun HomeOrderPage(
         if (draggingId != id) return
         draggingOffsetY += deltaY
         val activeEntries = currentEntries
-        val currentIndex = activeEntries.indexOfFirst { it is HomeOrderEntry.Section && it.id == id }
+        val currentIndex = activeEntries.indexOfFirst { it is ItemOrderEntry.Section && it.id == id }
         if (currentIndex < 0) return
 
         val visibleItems = listState.layoutInfo.visibleItemsInfo
         val draggedInfo = visibleItems.firstOrNull { it.key == "section:$id" } ?: return
         // Wait for Compose layout to catch up with the latest swap before checking the next boundary.
-        val layoutSynced = draggedInfo.index == currentIndex &&
+        val layoutSynced = draggedInfo.index == currentIndex + hintCount &&
             activeEntries.getOrNull(currentIndex)?.key == "section:$id"
         if (!layoutSynced) return
 
@@ -155,10 +186,10 @@ internal fun HomeOrderPage(
             val nextInfo = visibleItems.firstOrNull { it.key == nextEntry.key }
             if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
                 val base = currentLayout
-                layout = when (nextEntry) {
-                    HomeOrderEntry.Divider -> base.copy(hidden = base.hidden + id).normalized(target)
-                    is HomeOrderEntry.Section -> swapOrderItems(base, id, nextEntry.id, target)
-                }
+                layout = normalizeLayout(when (nextEntry) {
+                    ItemOrderEntry.Divider -> base.copy(hidden = base.hidden + id)
+                    is ItemOrderEntry.Section -> swapOrderItems(base, id, nextEntry.id)
+                })
                 draggingOffsetY -= (nextInfo.size + itemSpacingPx)
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 return
@@ -170,10 +201,10 @@ internal fun HomeOrderPage(
             val prevInfo = visibleItems.firstOrNull { it.key == prevEntry.key }
             if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
                 val base = currentLayout
-                layout = when (prevEntry) {
-                    HomeOrderEntry.Divider -> base.copy(hidden = base.hidden - id).normalized(target)
-                    is HomeOrderEntry.Section -> swapOrderItems(base, id, prevEntry.id, target)
-                }
+                layout = normalizeLayout(when (prevEntry) {
+                    ItemOrderEntry.Divider -> base.copy(hidden = base.hidden - id)
+                    is ItemOrderEntry.Section -> swapOrderItems(base, id, prevEntry.id)
+                })
                 draggingOffsetY += (prevInfo.size + itemSpacingPx)
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
@@ -227,9 +258,19 @@ internal fun HomeOrderPage(
             verticalArrangement = Arrangement.spacedBy(itemSpacing),
             userScrollEnabled = draggingId == null,
         ) {
+            if (hint != null) {
+                item("order_hint") {
+                    Text(
+                        text = hint,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+            }
             items(entries, key = { it.key }) { entry ->
                 when (entry) {
-                    HomeOrderEntry.Divider -> {
+                    ItemOrderEntry.Divider -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -251,7 +292,7 @@ internal fun HomeOrderPage(
                             )
                         }
                     }
-                    is HomeOrderEntry.Section -> {
+                    is ItemOrderEntry.Section -> {
                         val isDragging = draggingId == entry.id
                         val isSettling = settlingId == entry.id
                         val isFloating = isDragging || isSettling
@@ -325,10 +366,12 @@ internal fun HomeOrderPage(
                             insideMargin = PaddingValues(0.dp),
                         ) {
                             HomeOrderCardRow(
-                                title = homeSectionTitle(target, entry.id),
+                                title = title(entry.id),
                                 hidden = entry.hidden,
                                 contentAlpha = contentAlpha,
                                 hideIconColor = hideIconColor,
+                                showHiddenAction = showHiddenAction,
+                                icon = icon?.let { { it(entry.id) } },
                                 handleModifier = Modifier
                                     .onGloballyPositioned { handleCoords = it }
                                     .pointerInput(entry.id) {
@@ -364,13 +407,14 @@ internal fun HomeOrderPage(
                                             onDragCancel = { finishDrag(entry.id) },
                                         )
                                     },
-                                onHide = {
+                                onChangeVisibility = {
                                     if (draggingId == null) {
                                         val nextOrder = currentLayout.order.filter { it != entry.id } + entry.id
                                         persistLayout(
                                             currentLayout.copy(
                                                 order = nextOrder,
-                                                hidden = currentLayout.hidden + entry.id,
+                                                hidden = if (entry.hidden) currentLayout.hidden - entry.id
+                                                    else currentLayout.hidden + entry.id,
                                             ),
                                         )
                                     }
@@ -384,7 +428,7 @@ internal fun HomeOrderPage(
 
         val activeId = draggingId ?: settlingId
         val activeEntry = activeId?.let { id ->
-            entries.firstOrNull { it is HomeOrderEntry.Section && it.id == id } as? HomeOrderEntry.Section
+            entries.firstOrNull { it is ItemOrderEntry.Section && it.id == id } as? ItemOrderEntry.Section
         }
         if (activeEntry != null && activeSlotWidthPx > 0) {
             val isDragging = draggingId == activeEntry.id
@@ -441,12 +485,14 @@ internal fun HomeOrderPage(
                 colors = CardDefaults.defaultColors(color = Color.Transparent),
             ) {
                 HomeOrderCardRow(
-                    title = homeSectionTitle(target, activeEntry.id),
+                    title = title(activeEntry.id),
                     hidden = activeEntry.hidden,
                     contentAlpha = contentAlpha,
                     hideIconColor = hideIconColor,
+                    showHiddenAction = showHiddenAction,
+                    icon = icon?.let { { it(activeEntry.id) } },
                     handleModifier = Modifier,
-                    onHide = {},
+                    onChangeVisibility = {},
                 )
             }
         }
@@ -459,8 +505,10 @@ private fun HomeOrderCardRow(
     hidden: Boolean,
     contentAlpha: Float,
     hideIconColor: Color,
+    showHiddenAction: Boolean,
+    icon: (@Composable () -> Unit)?,
     handleModifier: Modifier,
-    onHide: () -> Unit,
+    onChangeVisibility: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -489,6 +537,10 @@ private fun HomeOrderCardRow(
                 )
             }
             Spacer(Modifier.width(10.dp))
+            if (icon != null) {
+                icon()
+                Spacer(Modifier.width(10.dp))
+            }
             Text(
                 text = title,
                 color = MiuixTheme.colorScheme.onSurface,
@@ -498,7 +550,7 @@ private fun HomeOrderCardRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val hideTransition = updateTransition(!hidden, label = "hide_btn_$title")
+        val hideTransition = updateTransition(!hidden || showHiddenAction, label = "hide_btn_$title")
         val hideBlur by hideTransition.animateFloat(
             transitionSpec = { tween(220, easing = FastOutSlowInEasing) },
             label = "hide_btn_blur_$title",
@@ -510,14 +562,14 @@ private fun HomeOrderCardRow(
         ) {
             Box(Modifier.blur(hideBlur.dp)) {
                 IconButton(
-                    onClick = onHide,
+                    onClick = onChangeVisibility,
                     modifier = Modifier.size(36.dp).clip(CircleShape),
                 ) {
                     Image(
-                        imageVector = MiuixIcons.Symbol.Hide.toImageVector(),
-                        contentDescription = tr("hide", "隐藏"),
+                        imageVector = (if (hidden) MiuixIcons.Symbol.Show else MiuixIcons.Symbol.Hide).toImageVector(),
+                        contentDescription = if (hidden) tr("launcher_shortcuts_show", "显示") else tr("hide", "隐藏"),
                         modifier = Modifier.size(20.dp),
-                        colorFilter = ColorFilter.tint(hideIconColor),
+                        colorFilter = ColorFilter.tint(if (hidden) MiuixTheme.colorScheme.primary else hideIconColor),
                     )
                 }
             }
@@ -526,11 +578,10 @@ private fun HomeOrderCardRow(
 }
 
 private fun swapOrderItems(
-    layout: HomeSectionLayoutConfig,
+    layout: ItemOrderLayout,
     firstId: String,
     secondId: String,
-    target: HomeSectionTarget,
-): HomeSectionLayoutConfig {
+): ItemOrderLayout {
     val mutable = layout.order.toMutableList()
     val a = mutable.indexOf(firstId)
     val b = mutable.indexOf(secondId)
@@ -538,7 +589,7 @@ private fun swapOrderItems(
     val tmp = mutable[a]
     mutable[a] = mutable[b]
     mutable[b] = tmp
-    return layout.copy(order = mutable).normalized(target)
+    return layout.copy(order = mutable)
 }
 
 @Composable

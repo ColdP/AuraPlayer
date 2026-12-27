@@ -11,6 +11,8 @@ import androidx.core.app.NotificationCompat
 import androidx.work.*
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.Song
+import btm.m.auraplayer.data.netease
+import btm.m.auraplayer.data.workshopPluginId
 import btm.m.auraplayer.playback.DownloadSource
 import btm.m.auraplayer.playback.PlaybackAudioCache
 import btm.m.auraplayer.ui.tr
@@ -29,8 +31,11 @@ object MusicDownloads {
     private fun prefs(context: Context) = context.getSharedPreferences("aura.downloads", Context.MODE_PRIVATE)
     internal fun completedPreferences(context: Context) = context.getSharedPreferences("aura.downloaded", Context.MODE_PRIVATE)
 
+    private fun downloadKey(song: Song, quality: String): String =
+        if (song.workshopPluginId != null) "${song.key}:$quality" else "${song.id}:$quality"
+
     fun isDownloaded(context: Context, song: Song, quality: btm.m.auraplayer.playback.StreamQuality): Boolean =
-        completedPreferences(context).contains("${song.id}:${quality.level}")
+        completedPreferences(context).contains(downloadKey(song, quality.level))
 
     fun downloadedSongs(context: Context): List<Song> = completedPreferences(context).all.values.mapNotNull { value ->
         runCatching {
@@ -43,7 +48,7 @@ object MusicDownloads {
     }.distinctBy { it.key }
 
     internal fun markDownloaded(context: Context, song: Song, quality: String, publishedUri: String) {
-        check(completedPreferences(context).edit().putString("${song.id}:$quality", JSONObject().apply {
+        check(completedPreferences(context).edit().putString(downloadKey(song, quality), JSONObject().apply {
             put("id", song.id); put("title", song.title); put("artist", song.artist); put("album", song.album)
             put("albumId", song.albumId); put("artistId", song.artistId); put("duration", song.duration)
             put("uri", publishedUri); put("artwork", song.artwork); put("artists", btm.m.auraplayer.data.encodeSongArtists(song.artists))
@@ -52,14 +57,15 @@ object MusicDownloads {
 
     internal fun markDownloaded(context: Context, info: JSONObject, publishedUri: String) {
         markDownloaded(context, Song(info.getLong("id"), info.optString("title"), info.optString("artist"), info.optString("album"),
-            info.optLong("albumId"), info.optLong("artistId"), info.optLong("duration"), publishedUri, info.optString("artwork"),
-            artists = btm.m.auraplayer.data.decodeSongArtists(info.optString("artists"))), info.optString("quality"), publishedUri)
+            info.optLong("albumId"), info.optLong("artistId"), info.optLong("duration"),
+            info.optString("sourceUri").ifBlank { publishedUri }, info.optString("artwork"),
+            provider = info.optString("provider"), artists = btm.m.auraplayer.data.decodeSongArtists(info.optString("artists"))), info.optString("quality"), publishedUri)
     }
     fun enqueue(context: Context, song: Song, source: DownloadSource): Long {
-        val cacheKey = PlaybackAudioCache.key(context, song.id, source.quality)
+        val cacheKey = if (song.netease) PlaybackAudioCache.key(context, song.id, source.quality) else null
         val cachedId = -(System.currentTimeMillis() * 1000L + (cachedDownloadIds.incrementAndGet() % 1000L))
         val cached = File(context.cacheDir, "download-cache-$cachedId.source")
-        if (PlaybackAudioCache.copyIfFullyCached(context, cacheKey, cached)) {
+        if (cacheKey != null && PlaybackAudioCache.copyIfFullyCached(context, cacheKey, cached)) {
             val record = downloadRecord(song, source, cached.name, cachedSource = cached.absolutePath)
             check(prefs(context).edit().putString("$cachedId", record.toString()).commit())
             schedule(context, cachedId)
@@ -69,7 +75,7 @@ object MusicDownloads {
         val manager = context.getSystemService(DownloadManager::class.java)
         val request = DownloadManager.Request(Uri.parse(source.url))
             .setTitle(song.title).setDescription(song.artist)
-            .addRequestHeader("Referer", "https://music.163.com/")
+            .apply { if (song.netease) addRequestHeader("Referer", "https://music.163.com/") }
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, name)
         val id = manager.enqueue(request)
@@ -95,6 +101,7 @@ object MusicDownloads {
         JSONObject().put("id", song.id).put("title", song.title).put("artist", song.artist)
             .put("album", song.album).put("albumId", song.albumId).put("artistId", song.artistId).put("duration", song.duration)
             .put("artwork", song.artwork).put("track", song.track).put("year", song.year)
+            .put("provider", song.provider).put("sourceUri", song.uri)
             .put("artists", btm.m.auraplayer.data.encodeSongArtists(song.artists))
             .put("quality", source.quality.level).put("codec", source.codec).put("name", name)
             .put("cachedSource", cachedSource ?: "").put("started", System.currentTimeMillis())

@@ -145,6 +145,13 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private var builtHorizontalInsetDp = -1f
     private var lyricTheme: LyricTheme = LyricTheme.BLUR
     private var builtLyricTheme: LyricTheme = LyricTheme.BLUR
+    private var customFontId: String = ""
+    private var customFontRevision: Long = -1L
+    private var customTypeface: Typeface? = null
+    private var overrideThemeFont: Boolean = true
+    private var builtFontId: String = ""
+    private var builtFontRevision: Long = -1L
+    private var builtOverrideThemeFont: Boolean = true
     private var tokyoLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK
     private var themeSpec = lyricThemeSpec(LyricTheme.BLUR)
     private var spatialEnabled = false
@@ -257,6 +264,20 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         invalidate()
     }
 
+    fun lyricFont(fontId: String, typeface: Typeface?, overrideTheme: Boolean = true, revision: Long = 0L) {
+        if (customFontId == fontId && customTypeface === typeface &&
+            overrideThemeFont == overrideTheme && customFontRevision == revision
+        ) return
+        customFontId = fontId
+        customTypeface = typeface
+        overrideThemeFont = overrideTheme
+        customFontRevision = revision
+        timestampPaint.typeface = themedTypeface(themeSpec.subWeight, themeSpec.italicSub)
+        masks.evictAll()
+        rebuild()
+        invalidate()
+    }
+
     fun tokyoLandmark(landmark: TokyoSceneLandmark) {
         if (tokyoLandmark == landmark) return
         tokyoLandmark = landmark
@@ -338,7 +359,10 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         if (w != oldw) rebuild()
     }
     private fun themedTypeface(weight: Int, italic: Boolean): Typeface {
-        val base = if (themeSpec.fontFamilyName == "default") {
+        val custom = customTypeface
+        val base = if (custom != null && (overrideThemeFont || themeSpec.fontFamilyName == "default")) {
+            custom
+        } else if (themeSpec.fontFamilyName == "default") {
             Typeface.DEFAULT
         } else {
             Typeface.create(themeSpec.fontFamilyName, Typeface.NORMAL)
@@ -400,10 +424,14 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         val spacing = lineSpacingScale; val insetDp = horizontalInsetDp
         val activeTheme = lyricTheme
         val activeSpec = themeSpec
+        val activeFontId = customFontId
+        val activeFontRev = customFontRevision
+        val activeOverrideTheme = overrideThemeFont
         // Retain the layout and appearance when the same content is attached again unchanged.
         if (source === lines && builtWidth == width && builtMode == mode && builtScale == scale &&
             builtBgScale == bgScale && builtLineSpacing == spacing && builtHorizontalInsetDp == insetDp &&
-            builtLyricTheme == activeTheme
+            builtLyricTheme == activeTheme && builtFontId == activeFontId &&
+            builtFontRevision == activeFontRev && builtOverrideThemeFont == activeOverrideTheme
         ) return
         val gen = ++generation
         val targetWidth = width
@@ -451,6 +479,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             maskBlend.reset(prepared.keys)
             builtWidth = targetWidth; builtMode = mode; builtScale = scale; builtBgScale = bgScale
             builtLineSpacing = spacing; builtHorizontalInsetDp = insetDp; builtLyricTheme = activeTheme
+            builtFontId = activeFontId; builtFontRevision = activeFontRev; builtOverrideThemeFont = activeOverrideTheme
             heights = FloatArray(rows.size) { rows[it].height }
             var y = 0f
             base = FloatArray(rows.size) { i -> y.also { y += heights[i] + rowGapPx } }

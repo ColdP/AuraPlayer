@@ -24,6 +24,7 @@ internal class OfficialNeteaseClient(
     private val clientlogOrigin: String = "https://clientlog.music.163.com",
     private val clientlog3Origin: String = "https://clientlog3.music.163.com",
     private val metadataCache: CloudMetadataCache? = null,
+    private val deviceName: () -> String = { NeteaseNcblClient.DEFAULT_DEVICE_NAME },
 ) {
     private val deviceId: String = java.util.UUID.randomUUID().toString().replace("-", "").uppercase()
 
@@ -71,6 +72,8 @@ internal class OfficialNeteaseClient(
             "simi/artist" -> call("/api/discovery/simiArtist", JSONObject()
                 .put("artistid", value("id")), authenticated)
             "personal_fm" -> call("/api/v1/radio/get", JSONObject(), authenticated)
+            "fm_trash" -> call("/api/radio/trash/add", JSONObject()
+                .put("songId", value("id")).put("alg", "RT").put("time", value("time", "0")), authenticated)
             "personalized/playlist" -> call("/api/personalized/playlist", JSONObject().put("limit", value("limit", "30")).put("offset", value("offset", "0")), authenticated = false)
             "login/status" -> call("/api/w/nuser/account/get", JSONObject(), authenticated)
             "vip/info/v2" -> call(
@@ -193,6 +196,8 @@ internal class OfficialNeteaseClient(
                 level = value("level", "exhigh"),
                 endReason = value("end", "playend"),
                 uploadOrigin = clientlog3Origin,
+                deviceName = deviceName(),
+                eapiOrigin = eapiOrigin,
             )
             "listen/data/today/song" -> call("/api/content/activity/listen/data/today/song/play/rank", JSONObject(), authenticated, eapi = true)
             "listen/data/realtime/report" -> call(

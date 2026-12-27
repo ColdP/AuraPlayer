@@ -18,6 +18,7 @@ enum class WorkshopCategory(val key: String) {
     AUDIO("AUDIO"),
     LYRICS("LYRICS"),
     LANGUAGE("LANGUAGE"),
+    WIDGET("WIDGET"),
     ;
 
     companion object {
@@ -31,6 +32,7 @@ enum class WorkshopSourceProtocol {
     WEBDAV,
     HTTP_JSON,
     QISHUI_BUILTIN,
+    KUGOU_BUILTIN,
     ALIYUN_NAS,
     ;
 
@@ -119,6 +121,8 @@ data class WorkshopCutoutRingThemeSpec(
 data class WorkshopThemePayload(
     val nowPlaying: WorkshopNowPlayingThemeSpec? = null,
     val cutoutRing: WorkshopCutoutRingThemeSpec? = null,
+    val scenes: List<WorkshopPlayerScene> = emptyList(),
+    val mod: Boolean = false,
 )
 
 data class WorkshopLyricsPayload(
@@ -144,9 +148,12 @@ data class WorkshopSourceEndpoints(
     val supportedExtensions: List<String> = listOf("flac", "mp3", "m4a", "aac", "ogg", "opus", "wav"),
 )
 
+internal enum class WorkshopSearchKind { SONG, ALBUM, ARTIST, PLAYLIST }
+
 internal data class WorkshopSearchPage(
     val tracks: List<WorkshopTrackResult>,
     val nextOffset: Int? = null,
+    val collections: List<WorkshopPlaylistResult> = emptyList(),
 )
 
 data class WorkshopFeedSection(
@@ -194,6 +201,7 @@ data class WorkshopSourceCredentials(
     val accountId: String = "",
     val rootPath: String = "",
     val nasRootPath: String? = null,
+    val kugouQuality: String = "128",
 )
 
 data class WorkshopTrackResult(
@@ -204,6 +212,10 @@ data class WorkshopTrackResult(
     val durationMs: Long,
     val streamUrl: String,
     val artworkUrl: String = "",
+    val vip: Boolean = false,
+    val albumId: Long = 0,
+    val artistId: Long = 0,
+    val albumAudioId: String = "",
 ) {
     fun toSong(pluginId: String): Song {
         val stableId = (pluginId + ":" + id).hashCode().toLong() and 0x7FFFFFFFL
@@ -222,6 +234,10 @@ data class WorkshopTrackResult(
             cloud = false,
             provider = "workshop:$pluginId",
             fileName = title,
+            vip = vip,
+            albumId = albumId,
+            artistId = artistId,
+            albumRemoteId = albumAudioId,
         )
     }
 }
@@ -251,6 +267,7 @@ data class WorkshopPluginManifest(
     val lyricsPayload: WorkshopLyricsPayload? = null,
     val languagePayload: WorkshopLanguagePayload? = null,
     val sourcePayload: WorkshopSourcePayload? = null,
+    val widgetPayload: WorkshopWidgetPayload? = null,
 ) {
     fun localizedName(lang: String): String = stripParentheticalSuffix(i18n[lang]?.name?.takeIf { it.isNotBlank() } ?: name)
     fun localizedSummary(lang: String): String = i18n[lang]?.summary?.takeIf { it.isNotBlank() } ?: summary
@@ -263,6 +280,7 @@ data class InstalledWorkshopPlugin(
     val installedAt: Long,
     val sourceRepoId: String,
     val rawJson: String,
+    val pack: WorkshopPack? = null,
 )
 
 private val PARENTHETICAL_SUFFIX_REGEX = Regex("\\s*[(\uff08][^)\uff09]*[)\uff09]\\s*$")
@@ -383,6 +401,7 @@ internal object WorkshopCodec {
             lyricsPayload = lyricsPayload,
             languagePayload = languagePayload,
             sourcePayload = sourcePayload,
+            widgetPayload = if (category == WorkshopCategory.WIDGET) parseWorkshopWidget(payload) else null,
         )
     }
 
@@ -434,8 +453,11 @@ internal object WorkshopCodec {
                 glowEnabled = if (obj.has("glowEnabled")) obj.optBoolean("glowEnabled") else null,
             )
         }
-        require(np != null || ring != null) { "EMPTY_THEME_PAYLOAD" }
-        return WorkshopThemePayload(nowPlaying = np, cutoutRing = ring)
+        val scenes = parsePlayerScenes(payload)
+        val mod = payload.has("modVersion")
+        if (mod) require(payload.opt("modVersion") == 1) { "UNSUPPORTED_MOD_VERSION" }
+        require(np != null || ring != null || scenes.isNotEmpty() || mod) { "EMPTY_THEME_PAYLOAD" }
+        return WorkshopThemePayload(nowPlaying = np, cutoutRing = ring, scenes = scenes, mod = mod)
     }
 
     private fun parseLyricsPayload(payload: JSONObject): WorkshopLyricsPayload {
@@ -508,7 +530,7 @@ internal object WorkshopCodec {
                 supportedExtensions = exts,
             ),
             supportsBuiltinApi = src.optBoolean("builtinApi", proto == WorkshopSourceProtocol.QISHUI_BUILTIN) ||
-                proto == WorkshopSourceProtocol.QISHUI_BUILTIN,
+                proto == WorkshopSourceProtocol.QISHUI_BUILTIN || proto == WorkshopSourceProtocol.KUGOU_BUILTIN,
             mountAsLocal = mountAsLocal,
         )
     }

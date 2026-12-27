@@ -6,17 +6,21 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -66,10 +70,22 @@ object AppleMusicMotionCoverManager {
     }
 
     private val indexMutex = Mutex()
-    private val lookupMutex = Mutex()
+    private val keyLocks = Array(16) { Mutex() }
+    private val resolveSemaphore = Semaphore(permits = 2)
     private val indexCache = ConcurrentHashMap<String, IndexEntry>()
+    private val verifiedFileCache = ConcurrentHashMap<String, File>()
     @Volatile
     private var indexLoaded = false
+    private const val TOUCH_INTERVAL_MS = 60L * 60 * 1000
+
+    private fun lockForKey(key: String): Mutex =
+        keyLocks[(key.hashCode() and Int.MAX_VALUE) % keyLocks.size]
+
+    private fun touchIfStale(file: File, now: Long) {
+        if (now - file.lastModified() > TOUCH_INTERVAL_MS) {
+            file.setLastModified(now)
+        }
+    }
 
     internal data class IndexEntry(val state: String, val timestampMs: Long)
     internal data class SongCandidate(val songId: String, val albumId: String)
@@ -79,15 +95,46 @@ object AppleMusicMotionCoverManager {
     internal data class MediaByteRanges(val fileUrl: String, val ranges: List<ByteRange>)
     internal class TransientError(message: String) : IOException(message)
 
+    suspend fun preloadIndex(context: Context) {
+        if (indexLoaded) return
+        withContext(Dispatchers.IO) {
+            ensureIndexLoaded(context.applicationContext)
+        }
+    }
+
+    /**
+     * Lock-free, zero-disk-I/O memory lookup for UI composition.
+     * Returns null if the index has not finished preloading yet; callers should follow up on IO
+     * via [resolveCachedFile] or [resolve].
+     */
     fun peekCachedFile(context: Context, song: Song): File? {
-        if (song.title.isBlank()) return null
+        if (!indexLoaded || song.title.isBlank()) return null
         val key = albumCacheKey(song.title, song.artist, song.album, song.albumArtist)
+        return verifiedFileCache[key]
+    }
+
+    suspend fun resolveCachedFile(context: Context, song: Song): File? = withContext(Dispatchers.IO) {
+        if (song.title.isBlank()) return@withContext null
         val appContext = context.applicationContext
-        ensureIndexLoadedSync(appContext)
-        val entry = indexCache[key] ?: return null
-        if (!entry.state.startsWith("v:")) return null
+        val key = albumCacheKey(song.title, song.artist, song.album, song.albumArtist)
+        ensureIndexLoaded(appContext)
+        verifiedFileCache[key]?.let { cached ->
+            if (cached.isFile && cached.length() > 0L) {
+                touchIfStale(cached, System.currentTimeMillis())
+                return@withContext cached
+            }
+            verifiedFileCache.remove(key, cached)
+        }
+        val entry = indexCache[key] ?: return@withContext null
+        if (!entry.state.startsWith("v:")) return@withContext null
         val file = File(cacheDir(appContext), entry.state.removePrefix("v:"))
-        return if (file.isFile && file.length() > 0L) file else null
+        if (file.isFile && file.length() > 0L) {
+            touchIfStale(file, System.currentTimeMillis())
+            verifiedFileCache[key] = file
+            file
+        } else {
+            null
+        }
     }
 
     suspend fun resolve(context: Context, song: Song, activePlayingPath: String? = null): File? = withContext(Dispatchers.IO) {
@@ -102,67 +149,75 @@ object AppleMusicMotionCoverManager {
         if (existing != null) {
             when {
                 existing.state.startsWith("v:") -> {
-                    val f = File(dir, existing.state.removePrefix("v:"))
+                    val f = verifiedFileCache[key] ?: File(dir, existing.state.removePrefix("v:"))
                     if (f.isFile && f.length() > 0L) {
-                        f.setLastModified(now)
+                        touchIfStale(f, now)
+                        verifiedFileCache[key] = f
                         return@withContext f
                     }
+                    verifiedFileCache.remove(key, f)
                 }
                 existing.state == "none" && now - existing.timestampMs < NONE_TTL_MS -> return@withContext null
                 existing.state == "fail" && now - existing.timestampMs < FAIL_TTL_MS -> return@withContext null
             }
         }
 
-        lookupMutex.withLock {
+        lockForKey(key).withLock {
             ensureIndexLoaded(appContext)
             val recheck = indexCache[key]
             val recheckNow = System.currentTimeMillis()
             if (recheck != null) {
                 when {
                     recheck.state.startsWith("v:") -> {
-                        val f = File(dir, recheck.state.removePrefix("v:"))
+                        val f = verifiedFileCache[key] ?: File(dir, recheck.state.removePrefix("v:"))
                         if (f.isFile && f.length() > 0L) {
-                            f.setLastModified(recheckNow)
+                            touchIfStale(f, recheckNow)
+                            verifiedFileCache[key] = f
                             return@withLock f
                         }
+                        verifiedFileCache.remove(key, f)
                     }
                     recheck.state == "none" && recheckNow - recheck.timestampMs < NONE_TTL_MS -> return@withLock null
                     recheck.state == "fail" && recheckNow - recheck.timestampMs < FAIL_TTL_MS -> return@withLock null
                 }
             }
 
-            try {
-                val found = findMotionArt(
-                    title = song.title,
-                    artist = song.artist,
-                    album = song.album,
-                    albumArtist = song.albumArtist,
-                    durationMs = song.duration,
-                )
-                if (found == null) {
-                    putIndexEntry(appContext, key, "none")
-                    return@withLock null
-                }
-                val fileName = "${found.albumId}.mp4"
-                val outFile = File(dir, fileName)
-                if (!outFile.isFile || outFile.length() == 0L) {
-                    val ok = downloadMotionMp4(found.masterUrl, outFile)
-                    if (!ok) {
+            resolveSemaphore.withPermit {
+                currentCoroutineContext().ensureActive()
+                try {
+                    val found = findMotionArt(
+                        title = song.title,
+                        artist = song.artist,
+                        album = song.album,
+                        albumArtist = song.albumArtist,
+                        durationMs = song.duration,
+                    )
+                    if (found == null) {
                         putIndexEntry(appContext, key, "none")
-                        return@withLock null
+                        return@withPermit null
                     }
-                    trimCache(dir, activePlayingPath)
+                    val fileName = "${found.albumId}.mp4"
+                    val outFile = File(dir, fileName)
+                    if (!outFile.isFile || outFile.length() == 0L) {
+                        val ok = downloadMotionMp4(found.masterUrl, outFile)
+                        if (!ok) {
+                            putIndexEntry(appContext, key, "none")
+                            return@withPermit null
+                        }
+                        trimCache(dir, activePlayingPath)
+                    }
+                    outFile.setLastModified(System.currentTimeMillis())
+                    verifiedFileCache[key] = outFile
+                    putIndexEntry(appContext, key, "v:$fileName")
+                    outFile
+                } catch (_: TransientError) {
+                    putIndexEntry(appContext, key, "fail")
+                    null
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    putIndexEntry(appContext, key, "fail")
+                    null
                 }
-                outFile.setLastModified(System.currentTimeMillis())
-                putIndexEntry(appContext, key, "v:$fileName")
-                outFile
-            } catch (_: TransientError) {
-                putIndexEntry(appContext, key, "fail")
-                null
-            } catch (t: Throwable) {
-                if (t is kotlinx.coroutines.CancellationException) throw t
-                putIndexEntry(appContext, key, "fail")
-                null
             }
         }
     }
@@ -190,18 +245,20 @@ object AppleMusicMotionCoverManager {
             if (songs.isEmpty()) continue
 
             val candidates = songs.take(MAX_CANDIDATES)
-            val albumPages = coroutineScope {
-                candidates.map { candidate ->
-                    async { fetcher("https://music.apple.com/$cc/album/${candidate.albumId}") }
-                }.awaitAll()
+            val uniqueAlbumIds = candidates.map { it.albumId }.distinct()
+            val albumSectionsById = coroutineScope {
+                uniqueAlbumIds.associateWith { albumId ->
+                    async {
+                        val albumPage = fetcher("https://music.apple.com/$cc/album/$albumId")
+                        albumPage?.let { extractSectionsJson(it) }
+                    }
+                }.mapValues { it.value.await() }
             }
 
             var fallback: MotionArtMatch? = null
             val wantAlbumNorm = norm(stripEdition(album))
-            for (k in candidates.indices) {
-                val candidate = candidates[k]
-                val albumPage = albumPages[k] ?: continue
-                val sections = extractSectionsJson(albumPage) ?: continue
+            for (candidate in candidates) {
+                val sections = albumSectionsById[candidate.albumId] ?: continue
                 val storeMs = extractTrackDurationMs(sections, candidate.songId)
                 if (durationMs > 0L && storeMs > 0L && abs(storeMs - durationMs) > DURATION_SLACK_MS) {
                     continue
@@ -425,14 +482,25 @@ object AppleMusicMotionCoverManager {
     }
 
     private fun playlistAttr(line: String, name: String): String? {
-        val pattern = Regex("(?:^|[:,])${Regex.escape(name)}=(\"[^\"]*\"|[^,]*)")
-        val match = pattern.find(line) ?: return null
-        val raw = match.groupValues[1]
-        return if (raw.startsWith("\"") && raw.endsWith("\"") && raw.length >= 2) {
-            raw.substring(1, raw.length - 1)
-        } else {
-            raw
+        val token = "$name="
+        var pos = 0
+        while (pos < line.length) {
+            val idx = line.indexOf(token, pos)
+            if (idx < 0) return null
+            if (idx == 0 || line[idx - 1] == ':' || line[idx - 1] == ',') {
+                val valueStart = idx + token.length
+                if (valueStart >= line.length) return ""
+                return if (line[valueStart] == '"') {
+                    val valueEnd = line.indexOf('"', valueStart + 1)
+                    if (valueEnd < 0) null else line.substring(valueStart + 1, valueEnd)
+                } else {
+                    val comma = line.indexOf(',', valueStart)
+                    if (comma < 0) line.substring(valueStart) else line.substring(valueStart, comma)
+                }
+            }
+            pos = idx + 1
         }
+        return null
     }
 
     private fun resolveUrl(base: String, ref: String?): String? {
@@ -443,19 +511,35 @@ object AppleMusicMotionCoverManager {
     private fun encodeParam(value: String): String =
         runCatching { URLEncoder.encode(value, "UTF-8").replace("+", "%20") }.getOrDefault(value)
 
-    private fun fetchText(url: String): String? {
+    private suspend fun <T> executeCancellable(req: Request, block: (Response) -> T): T {
+        currentCoroutineContext().ensureActive()
+        val call = httpClient.newCall(req)
+        val handle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) call.cancel()
+        }
+        return try {
+            call.execute().use(block)
+        } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
+            throw t
+        } finally {
+            handle?.dispose()
+        }
+    }
+
+    private suspend fun fetchText(url: String): String? {
         val req = Request.Builder().url(url).header("User-Agent", UA).build()
         return try {
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                resp.body?.string()
+            executeCancellable(req) { resp ->
+                if (!resp.isSuccessful) null else resp.body?.string()
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             null
         }
     }
 
-    internal fun downloadMotionMp4(masterUrl: String, outFile: File): Boolean {
+    internal suspend fun downloadMotionMp4(masterUrl: String, outFile: File): Boolean {
         val m3u = fetchText(masterUrl) ?: throw TransientError("master")
         val variantUrl = pickSdrH264Variant(masterUrl, m3u) ?: return false
         val mediaPlaylist = fetchText(variantUrl) ?: throw TransientError("media playlist")
@@ -468,6 +552,7 @@ object AppleMusicMotionCoverManager {
             FileOutputStream(fragFile).use { os ->
                 var i = 0
                 while (i < byteRanges.ranges.size) {
+                    currentCoroutineContext().ensureActive()
                     val from = byteRanges.ranges[i].offset
                     var to = from + byteRanges.ranges[i].length
                     var j = i + 1
@@ -489,6 +574,8 @@ object AppleMusicMotionCoverManager {
             if (outFile.exists()) outFile.delete()
             if (!tmpFile.renameTo(outFile)) throw IOException("rename failed")
             true
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: TransientError) {
             throw t
         } catch (_: Throwable) {
@@ -499,7 +586,7 @@ object AppleMusicMotionCoverManager {
         }
     }
 
-    private fun fetchByteRange(
+    private suspend fun fetchByteRange(
         uri: String,
         from: Long,
         to: Long,
@@ -514,7 +601,8 @@ object AppleMusicMotionCoverManager {
             .header("Range", "bytes=$from-${to - 1}")
             .build()
         try {
-            httpClient.newCall(req).execute().use { resp ->
+            val ctx = currentCoroutineContext()
+            return executeCancellable(req) { resp ->
                 if (resp.code != 206 && !(resp.code == 200 && from == 0L)) {
                     throw TransientError("range answered ${resp.code}")
                 }
@@ -523,6 +611,7 @@ object AppleMusicMotionCoverManager {
                 var got = 0L
                 stream.use { input ->
                     while (got < want) {
+                        ctx.ensureActive()
                         val read = input.read(buf, 0, minOf(buf.size.toLong(), want - got).toInt())
                         if (read <= 0) break
                         os.write(buf, 0, read)
@@ -530,8 +619,10 @@ object AppleMusicMotionCoverManager {
                     }
                 }
                 if (got != want) throw TransientError("short read $got/$want")
-                return got
+                got
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: SocketException) {
             throw TransientError(e.message ?: "socket")
         } catch (e: SocketTimeoutException) {
@@ -545,7 +636,9 @@ object AppleMusicMotionCoverManager {
      * Copies H.264 samples from Apple's fragmented MP4 into a plain MP4 whose timestamps start at 0
      * so seamless video looping lands directly back on the first frame.
      */
-    private fun remuxZeroBasedMp4(src: File, dst: File) {
+    private suspend fun remuxZeroBasedMp4(src: File, dst: File) {
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var started = false
@@ -569,13 +662,14 @@ object AppleMusicMotionCoverManager {
             val cap = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
                 format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
             } else {
-                4 * 1024 * 1024
+                2 * 1024 * 1024
             }
-            val buffer = ByteBuffer.allocate(max(cap, 1024 * 1024))
+            val buffer = ByteBuffer.allocateDirect(max(cap, 1024 * 1024))
             val info = MediaCodec.BufferInfo()
             var origin = -1L
             var samples = 0
             while (true) {
+                if ((samples and 31) == 0) ctx.ensureActive()
                 buffer.clear()
                 val n = extractor.readSampleData(buffer, 0)
                 if (n < 0) break
@@ -608,14 +702,28 @@ object AppleMusicMotionCoverManager {
         if (indexLoaded) return
         synchronized(this) {
             if (indexLoaded) return
-            val indexFile = File(cacheDir(context), INDEX_NAME)
+            val dir = cacheDir(context)
+            val existingMp4s = HashMap<String, File>()
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.endsWith(".mp4") && file.length() > 0L) {
+                    existingMp4s[file.name] = file
+                }
+            }
+            val indexFile = File(dir, INDEX_NAME)
             if (indexFile.isFile) {
                 runCatching {
-                    indexFile.readLines().forEach { line ->
+                    indexFile.forEachLine { line ->
                         val parts = line.split('\t')
                         if (parts.size == 3) {
                             val ts = parts[2].toLongOrNull() ?: 0L
-                            indexCache[parts[0]] = IndexEntry(parts[1], ts)
+                            val state = parts[1]
+                            indexCache[parts[0]] = IndexEntry(state, ts)
+                            if (state.startsWith("v:")) {
+                                val file = existingMp4s[state.removePrefix("v:")]
+                                if (file != null) {
+                                    verifiedFileCache[parts[0]] = file
+                                }
+                            }
                         }
                     }
                 }
@@ -635,18 +743,32 @@ object AppleMusicMotionCoverManager {
         indexMutex.withLock {
             ensureIndexLoadedSync(context)
             indexCache[key] = IndexEntry(state, System.currentTimeMillis())
+            if (!state.startsWith("v:")) {
+                verifiedFileCache.remove(key)
+            }
             if (indexCache.size > 2000) {
                 val oldestKey = indexCache.entries.minByOrNull { it.value.timestampMs }?.key
-                if (oldestKey != null) indexCache.remove(oldestKey)
+                if (oldestKey != null) {
+                    indexCache.remove(oldestKey)
+                    verifiedFileCache.remove(oldestKey)
+                }
             }
-            val lines = indexCache.entries.map { "${it.key}\t${it.value.state}\t${it.value.timestampMs}" }
             val dir = cacheDir(context)
             val tmp = File(dir, "$INDEX_NAME.tmp")
             val dst = File(dir, INDEX_NAME)
             runCatching {
-                tmp.writeText(lines.joinToString("\n"))
+                tmp.bufferedWriter().use { writer ->
+                    indexCache.entries.forEach { entry ->
+                        writer.write(entry.key)
+                        writer.write('\t'.code)
+                        writer.write(entry.value.state)
+                        writer.write('\t'.code)
+                        writer.write(entry.value.timestampMs.toString())
+                        writer.newLine()
+                    }
+                }
                 if (!tmp.renameTo(dst)) {
-                    dst.writeText(lines.joinToString("\n"))
+                    tmp.copyTo(dst, overwrite = true)
                     tmp.delete()
                 }
             }
@@ -661,8 +783,12 @@ object AppleMusicMotionCoverManager {
         for (file in files) {
             if (total <= CACHE_BUDGET_BYTES) break
             if (activePlayingPath != null && file.absolutePath == activePlayingPath) continue
+            val deletedPath = file.absolutePath
             total -= file.length()
-            file.delete()
+            if (file.delete()) {
+                verifiedFileCache.entries.removeIf { it.value.absolutePath == deletedPath }
+                AppleMusicArtistLogoManager.evictCachedMotionPath(deletedPath)
+            }
         }
     }
 }

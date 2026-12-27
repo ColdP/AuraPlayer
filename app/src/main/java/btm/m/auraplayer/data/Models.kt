@@ -86,16 +86,36 @@ object LibraryFilter {
     fun acceptsDuration(duration: Long, enabled: Boolean, minimumSeconds: Int): Boolean =
         !enabled || duration >= minimumSeconds.coerceIn(SCAN_MINIMUM_SECONDS_RANGE) * 1000L
 
-    fun accepts(path: String, duration: Long, white: Boolean, blocked: Set<String>, filterDuration: Boolean, minimumSeconds: Int, volume: String = "external_primary"): Boolean {
+    private fun matchesFolder(normalizedPath: String, volume: String, entry: String): Boolean {
+        val hasVolume = ':' in entry
+        val targetVolume = if (hasVolume) entry.substringBefore(':') else ""
+        val targetPath = normalize(if (hasVolume) entry.substringAfter(':') else entry)
+        return (targetVolume.isEmpty() || targetVolume.equals(volume, ignoreCase = true)) &&
+            targetPath.isNotEmpty() && normalizedPath.startsWith(targetPath, ignoreCase = true)
+    }
+
+    fun hasValidEntries(folders: Set<String>): Boolean =
+        folders.any { entry ->
+            val rawPath = if (':' in entry) entry.substringAfter(':') else entry
+            normalize(rawPath).isNotEmpty()
+        }
+
+    fun accepts(
+        path: String,
+        duration: Long,
+        white: Boolean,
+        blocked: Set<String>,
+        filterDuration: Boolean,
+        minimumSeconds: Int,
+        volume: String = "external_primary",
+        allowed: Set<String> = emptySet(),
+    ): Boolean {
         val normalized = normalize(path)
         if (!acceptsDuration(duration, filterDuration, minimumSeconds)) return false
-        if (white) return normalized.startsWith("Music/", ignoreCase = true)
-        return blocked.none { entry ->
-            val targetVolume = entry.substringBefore(':', "")
-            val targetPath = normalize(if (':' in entry) entry.substringAfter(':') else entry)
-            (targetVolume.isEmpty() || targetVolume.equals(volume, ignoreCase = true)) &&
-                targetPath.isNotEmpty() && normalized.startsWith(targetPath, ignoreCase = true)
+        if (white && hasValidEntries(allowed)) {
+            return allowed.any { entry -> matchesFolder(normalized, volume, entry) }
         }
+        return blocked.none { entry -> matchesFolder(normalized, volume, entry) }
     }
 }
 

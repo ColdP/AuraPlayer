@@ -167,6 +167,11 @@ private fun LyricReaderContent(
     }
     val lines = resolved?.select(source).orEmpty()
     val fontScale = size.scale / LyricSize.REGULAR.scale
+    val lyricFontConfig by model.app.lyricFonts.configState.collectAsState()
+    val lyricFontRevision by model.app.lyricFonts.revision.collectAsState()
+    val lyricFontFamily = remember(lyricFontConfig, lyricFontRevision) {
+        model.app.lyricFonts.resolveActiveReaderFontFamily(lyricFontConfig)
+    }
     AppPage(
         title = tr("lyrics", "歌词"), onBack = back, showLargeTitle = true,
         pageBackground = pageBackground,
@@ -247,7 +252,7 @@ private fun LyricReaderContent(
             if (loading && resolved == null) item("loading") { Text(tr("lyrics_loading", "正在获取歌词…"), color = supportingColor) }
             else if (lines.isEmpty()) item("empty") { Text(tr("lyrics_empty", "暂无歌词"), color = supportingColor) }
             else itemsIndexed(lines, key = { index, line -> "${line.start}-$index" }) { index, line ->
-                LyricReaderLine(line, showTranslation, showPronunciation, fontScale, solidInk) {
+                LyricReaderLine(line, showTranslation, showPronunciation, fontScale, solidInk, lyricFontFamily) {
                     if (isActive) {
                         model.prepareLyricShareFromReader(song, lines, index)
                         openShare()
@@ -309,6 +314,7 @@ private fun LyricReaderLine(
     pronunciation: Boolean,
     fontScale: Float,
     solidInk: Color?,
+    fontFamily: androidx.compose.ui.text.font.FontFamily?,
     onLongPress: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -337,13 +343,26 @@ private fun LyricReaderLine(
             fontSize = (19 * fontScale).sp,
             lineHeight = (27 * fontScale).sp,
             fontWeight = FontWeight.Medium,
+            fontFamily = fontFamily,
             color = solidInk ?: colors.onSurface,
         )
         if (pronunciation && !line.roma.isNullOrBlank()) {
-            Text(line.roma, fontSize = (14 * fontScale).sp, lineHeight = (20 * fontScale).sp, color = solidInk ?: colors.primary)
+            Text(
+                line.roma,
+                fontSize = (14 * fontScale).sp,
+                lineHeight = (20 * fontScale).sp,
+                fontFamily = fontFamily,
+                color = solidInk ?: colors.primary,
+            )
         }
         if (translation && !line.translation.isNullOrBlank()) {
-            Text(line.translation, fontSize = (15 * fontScale).sp, lineHeight = (21 * fontScale).sp, color = solidInk ?: colors.onSurfaceVariantSummary)
+            Text(
+                line.translation,
+                fontSize = (15 * fontScale).sp,
+                lineHeight = (21 * fontScale).sp,
+                fontFamily = fontFamily,
+                color = solidInk ?: colors.onSurfaceVariantSummary,
+            )
         }
     }
 }

@@ -33,11 +33,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -49,26 +52,36 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import btm.m.auraplayer.ui.navigation.MAX_NAVIGATION_MATERIAL_BLUR
 import btm.m.auraplayer.ui.navigation.MAX_NAVIGATION_MATERIAL_OPACITY
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.effects.vibrancy
-import kotlin.math.roundToInt
+import kotlin.math.ceil
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.layout.DialogDefaults
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -88,6 +101,7 @@ import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.anim.MochiMotionTokens
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.effect.glass.GlassMotion
 import ui.feice.mochi.effect.glass.overlayBackdropSource
 import ui.feice.mochi.list.MochiListCard
 import ui.feice.mochi.list.MochiListDefaults
@@ -109,7 +123,8 @@ import ui.feice.mochi.theme.MochiTheme
 
 internal val LocalAuraSheetBackground = staticCompositionLocalOf { Color.Unspecified }
 private val LocalAuraSheetSolidFraction = staticCompositionLocalOf<() -> Float> { { 1f } }
-internal val LocalAuraSheetBottomInset = staticCompositionLocalOf { 0.dp }
+internal val LocalAuraSheetBottomInset = compositionLocalOf { 0.dp }
+private const val SHEET_MOTION_BLUR_SCALE = 0.25f
 private const val AuraSheetRootRoute = "aura.sheet.root"
 private const val AuraSheetMenuRoute = "aura.sheet.menu"
 
@@ -148,23 +163,16 @@ internal fun AuraMochiSheetContent(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val bottomInset = LocalAuraSheetBottomInset.current
-    if (bottomInset <= 0.dp) {
-        MochiSheetContent(
-            modifier = modifier,
+    // Keep one stable composable tree so inset changes never dispose MochiSheetContent's scroll state.
+    MochiSheetContent(
+        modifier = modifier,
+        verticalArrangement = Arrangement.Top,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(bottom = bottomInset),
             verticalArrangement = verticalArrangement,
             content = content,
         )
-    } else {
-        MochiSheetContent(
-            modifier = modifier,
-            verticalArrangement = Arrangement.Top,
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(bottom = bottomInset),
-                verticalArrangement = verticalArrangement,
-                content = content,
-            )
-        }
     }
 }
 
@@ -184,15 +192,6 @@ internal fun AuraMochiSheetScaffold(
             modifier = modifier,
             scrollState = scrollState,
             contentPadding = contentPadding.withSheetBottomInset(),
-            verticalArrangement = verticalArrangement,
-            content = content,
-        )
-    } else if (bottomInset <= 0.dp) {
-        MochiSheetScaffold(
-            header = header,
-            modifier = modifier,
-            scrollState = scrollState,
-            contentPadding = null,
             verticalArrangement = verticalArrangement,
             content = content,
         )
@@ -354,9 +353,28 @@ internal fun AuraMochiSheet(
     val backdrop = if (!expandedOnly && LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()) {
         overlayBackdropSource()?.layer ?: LocalDialogBackdrop.current ?: LocalToolbarBackdrop.current
     } else null
-    val solidFraction: () -> Float = remember(sheet, backdrop, startsExpanded) {
+    val openingExpanded = remember(show, startsExpanded) { mutableStateOf(show && startsExpanded) }
+    LaunchedEffect(sheet, show, startsExpanded, openingExpanded) {
+        if (!show || !startsExpanded) {
+            openingExpanded.value = false
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            sheet.dragging || (!sheet.top.value.isNaN() && !sheet.top.isRunning && sheet.top.value < sheet.height - 1f)
+        }.collect { settled ->
+            if (settled) openingExpanded.value = false
+        }
+    }
+    val sheetInMotion = remember(sheet) {
+        derivedStateOf {
+            sheet.dragging || sheet.top.isRunning || sheet.back.isRunning || sheet.predictingBack ||
+                (sheet.isVisible && sheet.top.value.isNaN())
+        }
+    }
+    SheetGlassMotionEffect(sheetInMotion)
+    val solidFraction: () -> Float = remember(sheet, backdrop, startsExpanded, openingExpanded) {
         {
-            if (backdrop == null || (startsExpanded && sheet.top.value.isNaN())) 1f
+            if (backdrop == null || openingExpanded.value || (startsExpanded && sheet.top.value.isNaN())) 1f
             else sheet.largeness.coerceIn(0f, 1f)
         }
     }
@@ -378,16 +396,12 @@ internal fun AuraMochiSheet(
         } else {
             !colors.isDark
         }
-        val coversNavigationBar by remember(sheet, startsExpanded) {
+        val coversNavigationBar = remember(sheet, startsExpanded, openingExpanded) {
             derivedStateOf {
-                sheet.isVisible && (sheet.largeness > .5f || (startsExpanded && sheet.top.value.isNaN()))
+                sheet.isVisible && (sheet.largeness > .5f || openingExpanded.value || (startsExpanded && sheet.top.value.isNaN()))
             }
         }
-        DisposableEffect(coversNavigationBar, sheetHasLightSurface) {
-            if (!coversNavigationBar) return@DisposableEffect onDispose {}
-            val token = AuraSheetSystemBars.push(sheetHasLightSurface)
-            onDispose { AuraSheetSystemBars.remove(token) }
-        }
+        SheetSystemBarOverlayEffect(coversNavigationBar, sheetHasLightSurface)
         MochiSheet(
             state = sheet,
             color = if (backdrop == null) background else Color.Transparent,
@@ -409,18 +423,15 @@ internal fun AuraMochiSheet(
             val overlayDensity = LocalDensity.current
             val reclaimableNavPx = (navInsets.getBottom(overlayDensity) - imeInsets.getBottom(overlayDensity))
                 .coerceAtLeast(0)
-            val immersiveBottom by remember(sheet, startsExpanded) {
-                derivedStateOf {
-                    sheet.largeness > .5f || (startsExpanded && sheet.isVisible && sheet.top.value.isNaN())
-                }
-            }
-            val bottomInsetDp = if (extendContentBehindNavigationBar && immersiveBottom) {
+            // Keep reclaimed height and bottom inset steady across Medium <-> Large so half/full
+            // transitions never trigger per-frame content re-measure or mid-flight recomposition.
+            val bottomInsetDp = if (extendContentBehindNavigationBar) {
                 with(contentDensity) { reclaimableNavPx.toDp() }
             } else {
                 0.dp
             }
             // Mochi 0.3.0 applies bottom navigation bar padding to its inner Column even in Large detent;
-            // reclaim that bottom band when expanded so scrollable content extends behind the nav bar.
+            // reclaim that bottom band so scrollable content extends behind the nav bar when expanded.
             Box(
                 modifier = Modifier
                     .layout { measurable, constraints ->
@@ -430,13 +441,7 @@ internal fun AuraMochiSheet(
                         }
                         val navPx = navInsets.getBottom(this)
                         val imePx = imeInsets.getBottom(this)
-                        val reclaimable = (navPx - imePx).coerceAtLeast(0)
-                        val factor = if (startsExpanded && sheet.isVisible && sheet.top.value.isNaN()) {
-                            1f
-                        } else {
-                            sheet.largeness.coerceIn(0f, 1f)
-                        }
-                        val extraBottom = (reclaimable * factor).roundToInt()
+                        val extraBottom = (navPx - imePx).coerceAtLeast(0)
                         val childConstraints = if (constraints.hasBoundedHeight && extraBottom > 0) {
                             constraints.copy(maxHeight = constraints.maxHeight + extraBottom)
                         } else {
@@ -462,6 +467,7 @@ internal fun AuraMochiSheet(
                         surfaceHeight = surface.height,
                         corners = surface.corners,
                         solidFraction = solidFraction,
+                        inMotion = sheetInMotion,
                         modifier = Modifier.matchParentSize(),
                     )
                 }
@@ -480,19 +486,45 @@ internal fun AuraMochiSheet(
 }
 
 @Composable
+private fun SheetGlassMotionEffect(inMotion: State<Boolean>) {
+    val active = inMotion.value
+    DisposableEffect(active) {
+        if (!active) return@DisposableEffect onDispose {}
+        GlassMotion.begin()
+        onDispose { GlassMotion.end() }
+    }
+}
+
+@Composable
+private fun SheetSystemBarOverlayEffect(coversNavigationBar: State<Boolean>, lightSurface: Boolean) {
+    val active = coversNavigationBar.value
+    DisposableEffect(active, lightSurface) {
+        if (!active) return@DisposableEffect onDispose {}
+        val token = AuraSheetSystemBars.push(lightSurface)
+        onDispose { AuraSheetSystemBars.remove(token) }
+    }
+}
+
+@Composable
 private fun AuraSheetMaterial(
     backdrop: Backdrop,
     background: Color,
     surfaceHeight: () -> Int,
     corners: () -> MochiScreenCorners,
     solidFraction: () -> Float,
+    inMotion: State<Boolean>,
     modifier: Modifier,
 ) {
     val global = globalMaterialParameters()
-    val material = global.copy(
-        blur = (global.blur + 30).coerceAtMost(MAX_NAVIGATION_MATERIAL_BLUR),
-        opacity = (global.opacity + 25).coerceAtMost(MAX_NAVIGATION_MATERIAL_OPACITY),
-    )
+    val mochiGlass = usesMochiGlass()
+    val material = remember(global, mochiGlass) {
+        global.copy(
+            // Mochi Thick glass already owns its mipmap blur; avoid pushing blur > 100 which
+            // allocates a second full-sheet BlurEffect layer in MochiWrappedBackdrop.
+            blur = if (mochiGlass) global.blur else (global.blur + 30).coerceAtMost(MAX_NAVIGATION_MATERIAL_BLUR),
+            opacity = (global.opacity + 25).coerceAtMost(MAX_NAVIGATION_MATERIAL_OPACITY),
+        )
+    }
     val shape = remember(corners) {
         fun corner(radius: MochiScreenCorners.() -> Float): CornerSize = object : CornerSize {
             override fun toPx(shapeSize: Size, density: Density): Float = corners().radius()
@@ -501,44 +533,121 @@ private fun AuraSheetMaterial(
             corner { topLeft }, corner { topRight }, corner { bottomRight }, corner { bottomLeft },
         )
     }
-    val glass = if (usesHyperGlass()) {
-        Modifier.hyperGlassSurface(
-            backdrop, shape, material = GlassPopupDefaults.material(),
-            stroke = null, shadow = null, fill = background, parameters = material,
-        )
-    } else {
-        Modifier.drawLiquidGlassBackdrop(
-            backdrop = backdrop,
-            shape = { shape },
-            thick = true,
-            shadow = null,
-            effects = {
-                vibrancy()
-                materialBlur(14.dp.toPx(), it)
-                materialLens(12.dp.toPx(), 16.dp.toPx(), it, chromaticAberration = true)
-            },
-            parameters = material,
-        )
+    var fullGlassMounted by remember { mutableStateOf(false) }
+    if (!fullGlassMounted) {
+        LaunchedEffect(inMotion, solidFraction) {
+            snapshotFlow { !inMotion.value && solidFraction() < 0.995f }.collect { wanted ->
+                if (wanted) fullGlassMounted = true
+            }
+        }
     }
+
+    val motionBlurLayer = rememberGraphicsLayer()
+    val cachedMotionBlurPx = remember { floatArrayOf(-1f) }
+    val sheetCoordinates = remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
+    val settledSize = remember { IntArray(2) }
     val tint = background.copy(alpha = material.alpha(background.alpha * .38f))
+    val motionTint = background.copy(alpha = material.alpha(background.alpha * .52f).coerceIn(0f, .92f))
+    val motionBlurDp = remember(material.blur) { 16f * (material.blur / 100f) }
+
     Box(
         modifier
-            .layout { measurable, constraints ->
-                // Match the visible shell, including the portion beyond the content's safe insets.
-                val height = surfaceHeight()
-                val panel = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-                layout(constraints.maxWidth, constraints.maxHeight) { panel.place(0, 0) }
-            }
+            .onGloballyPositioned { sheetCoordinates.value = it }
             .drawWithContent {
-                val solid = solidFraction()
-                if (solid < 1f && size.minDimension > 0f) {
-                    drawContent()
-                    drawRect(tint)
+                val solid = solidFraction().coerceIn(0f, 1f)
+                val visibleHeight = surfaceHeight().toFloat().coerceAtLeast(size.height)
+                if (size.width < 1f || visibleHeight < 1f) return@drawWithContent
+                val visibleSize = Size(size.width, visibleHeight)
+                if (solid >= 0.995f) {
+                    drawRect(background, size = visibleSize)
+                    return@drawWithContent
                 }
-                if (solid > 0f) drawRect(background, alpha = solid)
+                if (inMotion.value || !fullGlassMounted) {
+                    val coords = sheetCoordinates.value
+                    if (coords != null && coords.isAttached) {
+                        val scaledBlurPx = motionBlurDp.dp.toPx() * SHEET_MOTION_BLUR_SCALE
+                        if (scaledBlurPx != cachedMotionBlurPx[0]) {
+                            cachedMotionBlurPx[0] = scaledBlurPx
+                            motionBlurLayer.renderEffect = if (scaledBlurPx > 0.5f) {
+                                BlurEffect(scaledBlurPx, scaledBlurPx, TileMode.Clamp)
+                            } else {
+                                null
+                            }
+                        }
+                        // Quantize downscaled buffer size to 32px buckets so motion never reallocates
+                        // GPU textures every frame while dragging or opening.
+                        val dw = ((ceil(size.width * SHEET_MOTION_BLUR_SCALE).toInt().coerceAtLeast(1) + 31) and 31.inv())
+                        val dh = ((ceil(visibleHeight * SHEET_MOTION_BLUR_SCALE).toInt().coerceAtLeast(1) + 31) and 31.inv())
+                        motionBlurLayer.record(this, layoutDirection, IntSize(dw, dh)) {
+                            drawRect(background)
+                            scale(SHEET_MOTION_BLUR_SCALE, pivot = Offset.Zero) {
+                                with(backdrop) { drawBackdrop(this@drawWithContent, coords, null) }
+                            }
+                        }
+                        clipRect(0f, 0f, size.width, visibleHeight) {
+                            scale(1f / SHEET_MOTION_BLUR_SCALE, pivot = Offset.Zero) {
+                                drawLayer(motionBlurLayer)
+                            }
+                            drawRect(motionTint, size = visibleSize)
+                        }
+                    } else {
+                        drawRect(background, size = visibleSize)
+                    }
+                } else {
+                    drawContent()
+                    drawRect(tint, size = visibleSize)
+                }
+                if (solid > 0f) drawRect(background, alpha = solid, size = visibleSize)
+            },
+    ) {
+        // Defer mounting the heavy full-res glass shader until the sheet first settles at Medium,
+        // and freeze its measured size during motion so it never re-allocates or redraws mid-flight.
+        if (fullGlassMounted) {
+            val glass = if (usesHyperGlass()) {
+                Modifier.hyperGlassSurface(
+                    backdrop, shape, material = GlassPopupDefaults.material(),
+                    stroke = null, shadow = null, fill = background, parameters = material,
+                )
+            } else {
+                Modifier.drawLiquidGlassBackdrop(
+                    backdrop = backdrop,
+                    shape = { shape },
+                    thick = true,
+                    shadow = null,
+                    recordForeground = false,
+                    clipContent = false,
+                    effects = {
+                        vibrancy()
+                        materialBlur(14.dp.toPx(), it)
+                        materialLens(12.dp.toPx(), 16.dp.toPx(), it, chromaticAberration = true)
+                    },
+                    parameters = material,
+                )
             }
-            .then(glass),
-    )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .layout { measurable, constraints ->
+                        val moving = inMotion.value || solidFraction() >= 0.995f
+                        val targetW = if (moving && settledSize[0] > 0) settledSize[0] else constraints.maxWidth
+                        val targetH = if (moving && settledSize[1] > 0) {
+                            settledSize[1]
+                        } else {
+                            surfaceHeight().coerceAtLeast(constraints.maxHeight)
+                        }
+                        if (!moving && targetW > 0 && targetH > 0) {
+                            settledSize[0] = targetW
+                            settledSize[1] = targetH
+                        }
+                        val panel = measurable.measure(
+                            Constraints.fixed(targetW.coerceAtLeast(0), targetH.coerceAtLeast(0)),
+                        )
+                        layout(constraints.maxWidth, constraints.maxHeight) { panel.place(0, 0) }
+                    }
+                    .then(glass),
+            )
+        }
+    }
 }
 
 @Composable

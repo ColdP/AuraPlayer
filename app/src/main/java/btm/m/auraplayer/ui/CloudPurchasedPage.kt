@@ -298,10 +298,12 @@ private fun PurchasedAlbumRow(
     val subtitle = remember(album.artist, dateLabel) {
         listOf(album.artist, dateLabel).filter { it.isNotBlank() }.joinToString(" · ")
     }
+    val (sourceModifier, seamlessClick) = rememberSeamlessClick(useAmbientCard = true, onClick = onClick)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .then(sourceModifier)
+            .clickable(onClick = seamlessClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

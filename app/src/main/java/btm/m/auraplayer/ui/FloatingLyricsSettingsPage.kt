@@ -43,6 +43,8 @@ fun FloatingLyricsSettingsPage(padding: PaddingValues, open: (String) -> Unit = 
     val store = app.floatingLyrics
     val controller = app.floatingLyricsController
     val config by store.state.collectAsState()
+    val fontConfig by app.lyricFonts.configState.collectAsState()
+    val fontEntries by app.lyricFonts.entriesState.collectAsState()
     val previewColor by store.previewColor.collectAsState()
     val backdrop = LocalToolbarBackdrop.current
 
@@ -267,6 +269,15 @@ fun FloatingLyricsSettingsPage(padding: PaddingValues, open: (String) -> Unit = 
                                 },
                             )
                         }
+
+                        Preference(
+                            title = tr("lyric_font_library", "歌词字体库"),
+                            summary = if (fontConfig.applyToFloatingLyrics) {
+                                activeLyricFontSummary(fontConfig, fontEntries)
+                            } else {
+                                tr("lyric_font_floating_disabled_summary", "未应用于悬浮歌词 · 点击前往字体库开启")
+                            },
+                        ) { open("lyric_font_library") }
 
                         SliderPreference(
                             title = tr("floating_lyrics_font_size", "字体大小"),

@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,6 +23,8 @@ class MainActivity : ComponentActivity() {
     }
     var mediaPlayerRequest by mutableIntStateOf(0); private set
     var floatingLyricsSettingsRequest by mutableIntStateOf(0); private set
+    internal var launcherShortcutRequest by mutableStateOf<LauncherShortcut?>(null)
+        private set
     private val model by viewModels<AuraViewModel>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,7 +36,11 @@ class MainActivity : ComponentActivity() {
         }
         mediaPlayerRequest = savedInstanceState?.getInt("mediaPlayerRequest", 0) ?: 0
         floatingLyricsSettingsRequest = savedInstanceState?.getInt("floatingLyricsSettingsRequest", 0) ?: 0
-        if (savedInstanceState == null) acceptMediaIntent(intent)
+        if (savedInstanceState == null) {
+            acceptIntent(intent)
+        } else {
+            launcherShortcutRequest = LauncherShortcut.fromId(savedInstanceState.getString("launcherShortcutRequest"))
+        }
         setContent {
             val settings = model.settings.value
             ProvideHdrHighlights(
@@ -49,11 +56,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        acceptMediaIntent(intent)
+        acceptIntent(intent)
+    }
+    override fun onResume() {
+        super.onResume()
+        model.app.launcherShortcuts.refresh()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("mediaPlayerRequest", mediaPlayerRequest)
         outState.putInt("floatingLyricsSettingsRequest", floatingLyricsSettingsRequest)
+        outState.putString("launcherShortcutRequest", launcherShortcutRequest?.id)
         super.onSaveInstanceState(outState)
     }
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -81,10 +93,15 @@ class MainActivity : ComponentActivity() {
         }
         return super.onKeyUp(keyCode, event)
     }
-    private fun acceptMediaIntent(intent: Intent?) {
+    internal fun consumeLauncherShortcut() {
+        launcherShortcutRequest = null
+    }
+
+    private fun acceptIntent(intent: Intent?) {
         when (intent?.action) {
             ACTION_MEDIA_PLAYER -> mediaPlayerRequest++
             ACTION_FLOATING_LYRICS_SETTINGS -> floatingLyricsSettingsRequest++
         }
+        LauncherShortcut.fromIntent(intent)?.let { launcherShortcutRequest = it }
     }
 }

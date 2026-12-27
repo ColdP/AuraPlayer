@@ -66,7 +66,7 @@ internal object WorkshopClient {
     private fun sourceBaseUrl(source: WorkshopSourcePayload, creds: WorkshopSourceCredentials): String =
         creds.baseUrl.trim().ifBlank { source.defaultBaseUrl }.trimEnd('/')
 
-    private fun sourceHeaders(
+    internal fun sourceHeaders(
         source: WorkshopSourcePayload,
         creds: WorkshopSourceCredentials,
         target: HttpUrl,
@@ -103,10 +103,10 @@ internal object WorkshopClient {
         throw lastError ?: IllegalStateException("Unable to fetch workshop registry")
     }
 
-    suspend fun fetchPluginManifest(repo: WorkshopRepoSource, activeRegistryUrl: String, manifestPath: String): String =
+    suspend fun fetchPluginManifest(repo: WorkshopRepoSource, activeRegistryUrl: String, manifestPath: String): ByteArray =
         withContext(Dispatchers.IO) {
             if (manifestPath.startsWith("https://", ignoreCase = true) || manifestPath.startsWith("http://", ignoreCase = true)) {
-                return@withContext httpGet(manifestPath)
+                return@withContext fetchPackage(manifestPath)
             }
             val baseUrls = listOf(activeRegistryUrl, repo.url, repo.fallbackUrl)
                 .map { it.trim() }
@@ -115,12 +115,20 @@ internal object WorkshopClient {
                 .map { resolveRelativeUrl(it, manifestPath) }
             var lastError: Throwable? = null
             for (url in baseUrls) {
-                val attempt = runCatching { httpGet(url) }
+                val attempt = runCatching { fetchPackage(url) }
                 if (attempt.isSuccess) return@withContext attempt.getOrThrow()
                 lastError = attempt.exceptionOrNull()
             }
             throw lastError ?: IllegalStateException("Unable to download plugin manifest")
         }
+
+    private fun fetchPackage(url: String): ByteArray {
+        val request = Request.Builder().url(url).header("User-Agent", "AuraPlayer-Workshop/1.0").build()
+        return http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw HttpStatusException(response.code)
+            requireNotNull(response.body).byteStream().use { it.readLimited(MAX_PACK) }
+        }
+    }
 
     suspend fun fetchSourceHomeContent(
         source: WorkshopSourcePayload,
@@ -185,6 +193,7 @@ internal object WorkshopClient {
                     charts = charts,
                 )
             }
+            WorkshopSourceProtocol.KUGOU_BUILTIN -> KugouSource.home()
             WorkshopSourceProtocol.HTTP_JSON -> fetchBridgeHomeContent(source, baseUrl, creds)
             else -> {
                 val sections = fetchSourceHomeFeed(source, creds)
@@ -296,6 +305,7 @@ internal object WorkshopClient {
                 val tracks = fetchHttpJsonPath(source, baseUrl, creds, path)
                 if (tracks.isEmpty()) emptyList() else listOf(WorkshopFeedSection("home", "推荐曲目", tracks))
             }
+            WorkshopSourceProtocol.KUGOU_BUILTIN -> KugouSource.home().charts
             WorkshopSourceProtocol.ALIYUN_NAS -> {
                 val songs = syncLocalLibrarySongs(source.providerId, source, creds, maxFiles = 40)
                 val tracks = songs.map { s ->
@@ -398,10 +408,12 @@ internal object WorkshopClient {
         creds: WorkshopSourceCredentials,
         query: String,
         offset: Int = 0,
+        kind: WorkshopSearchKind = WorkshopSearchKind.SONG,
     ): WorkshopSearchPage = withContext(Dispatchers.IO) {
         val baseUrl = creds.baseUrl.trim().ifBlank { source.defaultBaseUrl }.trimEnd('/')
         val hasServer = baseUrl.toHttpUrlOrNull() != null
-        if (source.protocol != WorkshopSourceProtocol.ALIYUN_NAS &&
+        if (source.protocol != WorkshopSourceProtocol.KUGOU_BUILTIN &&
+            source.protocol != WorkshopSourceProtocol.ALIYUN_NAS &&
             (source.protocol != WorkshopSourceProtocol.QISHUI_BUILTIN || baseUrl.isNotBlank())
         ) {
             require(hasServer) { "SOURCE_URL_REQUIRED" }
@@ -412,6 +424,7 @@ internal object WorkshopClient {
                 WorkshopSearchPage(page, (offset + searchPageSize).takeIf { page.size >= searchPageSize })
             }
             WorkshopSourceProtocol.WEBDAV -> WorkshopSearchPage(browseWebDav(source, baseUrl, creds, query))
+            WorkshopSourceProtocol.KUGOU_BUILTIN -> KugouSource.search(query, offset, kind)
             WorkshopSourceProtocol.HTTP_JSON -> searchBridge(source, baseUrl, creds, query, offset)
             WorkshopSourceProtocol.QISHUI_BUILTIN -> if (hasServer) searchBridge(source, baseUrl, creds, query, offset)
                 else WorkshopSearchPage(searchQishuiBuiltin(query, creds.cookie))
@@ -704,6 +717,13 @@ internal object WorkshopClient {
     }
 
     fun sourceLyricsBlocking(source: WorkshopSourcePayload, creds: WorkshopSourceCredentials, song: Song): String? {
+        if (source.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN) {
+            val uri = Uri.parse(song.uri)
+            if (uri.getQueryParameter("mode") != "kugou") return null
+            return btm.m.auraplayer.lyrics.WebLyrics.kugouByHash(
+                KugouSource.hash(uri), song.title, song.artist, song.album, song.duration,
+            )
+        }
         val base = sourceBaseUrl(source, creds).toHttpUrlOrNull() ?: return null
         return when (source.protocol) {
             WorkshopSourceProtocol.SUBSONIC -> {
@@ -847,7 +867,7 @@ internal object WorkshopClient {
         return if (pathStart < 0) url else url.substring(0, pathStart)
     }
 
-    private fun httpGet(url: String, extraHeaders: Map<String, String> = emptyMap()): String {
+    internal fun httpGet(url: String, extraHeaders: Map<String, String> = emptyMap()): String {
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json, text/plain, */*")
@@ -893,14 +913,22 @@ internal object WorkshopClient {
     fun mediaUri(pluginId: String, uri: String): String =
         if (uri.toHttpUrlOrNull() != null) buildWorkshopStreamUri(pluginId, "http", mapOf("url" to uri)) else uri
 
-    fun resolveWorkshopStreamBlocking(
+    internal fun resolveWorkshopStreamBlocking(
         pluginId: String,
         uri: Uri,
         source: WorkshopSourcePayload?,
         creds: WorkshopSourceCredentials,
+        kugouSession: KugouSession? = null,
+        kugouApi: KugouAccountApi? = null,
     ): Pair<String, Map<String, String>> {
         val mode = uri.getQueryParameter("mode").orEmpty()
         return when (mode) {
+            "kugou" -> {
+                if (source == null || source.protocol != WorkshopSourceProtocol.KUGOU_BUILTIN) {
+                    throw java.io.IOException("KUGOU_SOURCE_REQUIRED")
+                }
+                KugouSource.resolve(uri, source, creds, kugouSession, kugouApi) to emptyMap()
+            }
             "aliyun" -> {
                 val driveId = uri.getQueryParameter("driveId").orEmpty()
                 val fileId = uri.getQueryParameter("fileId").orEmpty()

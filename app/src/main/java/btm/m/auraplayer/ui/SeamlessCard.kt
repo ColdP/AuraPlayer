@@ -63,6 +63,23 @@ internal fun SeamlessCard(
     geometry.bottomPaddingPx = with(LocalDensity.current) { insideMargin.calculateBottomPadding().toPx() }
     geometry.color = colors.color
     geometry.squircle = smoothShape != null
+    val navigation = LocalSeamlessNavigation.current
+    val currentOnClick by rememberUpdatedState(onClick)
+    val cardSource = remember(geometry) {
+        SeamlessSource(
+            bounds = { geometry.bounds()?.takeIf { it.width > 0f && it.height > 0f } },
+            card = geometry,
+            cornerRadiusPx = { geometry.radius },
+            squircle = { geometry.squircle },
+            containerColor = { geometry.color },
+        )
+    }
+    val wrappedOnClick: (() -> Unit)? = if (onClick == null) null else remember(navigation, cardSource) {
+        {
+            navigation?.arm(cardSource)
+            currentOnClick?.invoke()
+        }
+    }
     CompositionLocalProvider(LocalSeamlessCard provides geometry) {
         val tracked = modifier.onGloballyPositioned { geometry.coordinates = it }
             .then(if (smoothShape != null) Modifier.clip(smoothShape) else Modifier)
@@ -88,7 +105,7 @@ internal fun SeamlessCard(
             MiuixCard(tracked, nativeRadius, insideMargin, colors, content)
         } else {
             MiuixCard(tracked, nativeRadius, insideMargin, colors, pressFeedbackType, showIndication,
-                holdDownState, onClick, onLongPress, content)
+                holdDownState, wrappedOnClick, onLongPress, content)
         }
     }
 }

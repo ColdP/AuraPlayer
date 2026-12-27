@@ -28,5 +28,8 @@ class CloudSearchSettingsTest {
         assertEquals("netease", AuraSettings.normalizeCloudSearchSource("netease", "qq"))
         assertEquals("qq", AuraSettings.normalizeCloudSearchSource("qq", "netease"))
         assertEquals("netease", AuraSettings.normalizeCloudSearchSource("unsupported", "qq"))
+        assertEquals("netease", AuraSettings.normalizeCloudSearchSource("workshop:"))
+        val source = "workshop:aura.source.kugou-music"
+        assertEquals(source, AuraSettings.normalizeCloudSearchSource(source, "qq"))
     }
 }

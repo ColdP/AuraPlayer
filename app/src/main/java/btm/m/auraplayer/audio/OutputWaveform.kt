@@ -172,6 +172,23 @@ class OutputWaveform {
         }
     }
 
+    fun offerNativeSnapshot(peaks: FloatArray, spectrum: FloatArray, rmsLevel: Float) {
+        if (!enabled && !spectrumEnabled && !levelEnabled) return
+        if (levelEnabled) {
+            val safeRms = if (rmsLevel.isFinite()) rmsLevel.coerceIn(0f, 1f) else 0f
+            level = (ln(1f + safeRms * 16f) / ln(17f)).coerceIn(0f, 1f)
+        }
+        if (enabled || spectrumEnabled) {
+            val orderedPeaks = if (peaks.size == ring.size) peaks.copyOf() else FloatArray(ring.size) { i ->
+                if (i < peaks.size) peaks[i] else 0f
+            }
+            val orderedSpectrum = if (spectrum.size == SPECTRUM_BANDS) spectrum.copyOf() else FloatArray(SPECTRUM_BANDS) { i ->
+                if (i < spectrum.size) spectrum[i] else 0f
+            }
+            snapshot = Snapshot(orderedPeaks, System.nanoTime(), orderedSpectrum)
+        }
+    }
+
     companion object {
         const val SPECTRUM_BANDS = 8
         // Cascaded descending low-pass cutoffs split audio into 8 logarithmic frequency bands.

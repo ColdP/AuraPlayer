@@ -25,9 +25,11 @@ import btm.m.auraplayer.lyrics.CUSTOM_LYRIC_SCALE_RANGE
 import btm.m.auraplayer.lyrics.LlmTranslationCacheEntry
 import btm.m.auraplayer.lyrics.LlmTranslationConfig
 import btm.m.auraplayer.lyrics.LlmTranslator
+import btm.m.auraplayer.playback.DownloadSource
 import btm.m.auraplayer.playback.PlaybackService
 import btm.m.auraplayer.playback.PLAYBACK_SPEED_RANGE
 import btm.m.auraplayer.playback.SleepTimerEnd
+import btm.m.auraplayer.playback.StreamQuality
 import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -37,6 +39,7 @@ import coil3.request.ImageRequest
 
 internal const val HEARTBEAT_PLAYBACK_MODE = 3
 internal const val ROAMING_PLAYBACK_MODE = 4
+internal const val PERSONAL_FM_PLAYBACK_MODE = 5
 
 internal enum class LlmRegenerationStatus { Started, Succeeded, Failed, SetupRequired }
 
@@ -49,8 +52,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         var originalHeartbeatQueue: HeartbeatQueue? = null
-        var roamingModeActive: Boolean = false
-        var lastExitedRoamingAtMs: Long = 0L
+        var activeRadioMode: Int? = null
+        var lastRadioMode: Int? = null
+        var lastExitedRadioAtMs: Long = 0L
     }
 
     val app = application as AuraApplication
@@ -60,10 +64,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val songSort = SongSortSettings(application)
     val playlistSort = PlaylistSortSettings(application)
     var sortedSongs by mutableStateOf<List<Song>>(emptyList()); private set
-    var roamingPreviewSong by mutableStateOf<Song?>(null); private set
-    private var roamingBatch: List<Song> = emptyList()
-    private var roamingRefreshJob: Job? = null
-    private var roamingLoadMoreJob: Job? = null
+    private class RadioPreview(val mode: Int) {
+        var batch by mutableStateOf<List<Song>>(emptyList())
+        var job: Job? = null
+    }
+    private val roaming = RadioPreview(ROAMING_PLAYBACK_MODE)
+    private val personalFm = RadioPreview(PERSONAL_FM_PLAYBACK_MODE)
+    val roamingPreviewSong get() = roaming.batch.firstOrNull() ?: current?.takeIf { playbackMode == ROAMING_PLAYBACK_MODE }
+    val personalFmPreviewSong get() = personalFm.batch.firstOrNull() ?: current?.takeIf { playbackMode == PERSONAL_FM_PLAYBACK_MODE }
+    private var radioStartJob: Job? = null
+    private var radioLoadMoreJob: Job? = null
+    private var fmDismissJob: Job? = null
+    private val dismissedFmIds = mutableSetOf<Long>()
     private var sortJob: Job? = null
     fun sortSongs(order: SongSort) { songSort.update(order); updateSortedSongs() }
     fun playlistSortOrder(collectionKey: String): SongSort = playlistSort.orderFor(collectionKey)
@@ -264,11 +276,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         cancelHeartbeat()
         originalHeartbeatQueue = null
-        roamingModeActive = false
-        lastExitedRoamingAtMs = 0L
-        roamingRefreshJob?.cancel()
-        roamingLoadMoreJob?.cancel()
-        if (playbackMode == HEARTBEAT_PLAYBACK_MODE || playbackMode == ROAMING_PLAYBACK_MODE) playbackMode = 0
+        resetRadioPlayback()
         cloudQueue = null
         val queueSongs = if (!song.cloud && sortedSongs.any { it.key == song.key }) sortedSongs else listOf(song)
         val startIndex = queueSongs.indexOfFirst { it.key == song.key }.coerceAtLeast(0)
@@ -311,8 +319,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var searchHistory by mutableStateOf<List<String>>(emptyList()); private set
     private val queries = MutableStateFlow(MusicSearchRequest())
     private var searchRevision = 0
-    var cloudLikedIds by mutableStateOf<Set<Long>>(emptySet()); private set
-    var cloudLikesReady by mutableStateOf(false); private set
+    val cloudLikedIds: Set<Long>
+        get() = if (account?.userId?.let { it > 0L && it == app.neteaseFavorites.userId } == true) {
+            app.neteaseFavorites.ids
+        } else {
+            emptySet()
+        }
+    val cloudLikesReady: Boolean
+        get() = account?.userId?.let(app.neteaseFavorites::isReadyFor) == true
     private var likesJob: Job? = null
     private val liking = mutableSetOf<Long>()
     var followedArtistStates by mutableStateOf<Map<Long, Boolean>>(emptyMap()); private set
@@ -675,9 +689,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
             queue = (0 until player.mediaItemCount).map { songFor(player.getMediaItemAt(it)) }
             queueIndex = player.currentMediaItemIndex
+            if (activeRadioMode != null && (queue.isEmpty() || player.shuffleModeEnabled || player.repeatMode == Player.REPEAT_MODE_ONE)) {
+                resetRadioPlayback()
+            }
+            val radioMode = activeRadioMode
             playbackMode = when {
                 originalHeartbeatQueue != null -> HEARTBEAT_PLAYBACK_MODE
-                roamingModeActive -> ROAMING_PLAYBACK_MODE
+                radioMode != null -> radioMode
                 player.repeatMode == Player.REPEAT_MODE_ONE -> 2
                 player.shuffleModeEnabled -> 1
                 else -> 0
@@ -692,17 +710,23 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             playbackRequested = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             buffering = player.playbackState == Player.STATE_BUFFERING
             playbackSpeed = player.playbackParameters.speed
-            cloudQueue?.takeIf { originalHeartbeatQueue == null && !roamingModeActive && !it.failed && player.currentMediaItemIndex >= player.mediaItemCount - 5 }
+            cloudQueue?.takeIf { originalHeartbeatQueue == null && activeRadioMode == null && !it.failed && player.currentMediaItemIndex >= player.mediaItemCount - 5 }
                 ?.let { loadCloudSongs(it) }
-            if (roamingModeActive && player.currentMediaItemIndex >= player.mediaItemCount - 2) {
-                loadMoreRoamingSongs(player)
+            if (activeRadioMode != null && player.currentMediaItemIndex >= player.mediaItemCount - 2) {
+                loadMoreRadioSongs(player)
             }
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             knownSongs[mediaItem?.mediaId]?.let(history::record)
         }
         override fun onPlayerError(e: PlaybackException) {
-            error = tr("playback_error", "播放失败，请检查文件、网络或歌曲播放权限")
+            val song = current
+            val pluginId = song?.workshopPluginId
+            error = if (song != null && pluginId != null && song.vip &&
+                app.workshop.getSourcePayload(pluginId)?.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN &&
+                app.workshop.getSourceCredentials(pluginId).baseUrl.isBlank()
+            ) tr("kugou_unavailable", "播放失败，这首歌可能需要酷狗付费权限")
+            else tr("playback_error", "播放失败，请检查文件、网络或歌曲播放权限")
         }
     }
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -785,11 +809,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             song.artwork
         }
+        val editedTrackNo = parseTrackNumberValue(tags[btm.m.auraplayer.tags.AudioTagField.TRACK])
+        val prevDisc = if (song.track >= 1000) song.track / 1000 else 0
+        val updatedTrack = if (editedTrackNo > 0 && prevDisc > 0 && editedTrackNo < 1000) {
+            prevDisc * 1000 + editedTrackNo
+        } else {
+            editedTrackNo
+        }
         val updated = song.copy(title = tags[btm.m.auraplayer.tags.AudioTagField.TITLE],
             artist = tags[btm.m.auraplayer.tags.AudioTagField.ARTIST], album = tags[btm.m.auraplayer.tags.AudioTagField.ALBUM],
             composer = tags[btm.m.auraplayer.tags.AudioTagField.COMPOSER], albumArtist = tags[btm.m.auraplayer.tags.AudioTagField.ALBUM_ARTIST],
             year = tags[btm.m.auraplayer.tags.AudioTagField.YEAR].take(4).toIntOrNull() ?: 0,
-            track = tags[btm.m.auraplayer.tags.AudioTagField.TRACK].toIntOrNull() ?: 0,
+            track = updatedTrack,
             artwork = updatedArtwork,
             modified = freshVersion / 1000L,
             artists = emptyList())
@@ -850,7 +881,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 searchQuery.isNotBlank()
             ) submitSearch()
         }
-        if (before.whitelist != after.whitelist || before.blacklist != after.blacklist || before.filenameBlockRules != after.filenameBlockRules ||
+        if (before.whitelist != after.whitelist || before.whitelistFolders != after.whitelistFolders ||
+            before.blacklist != after.blacklist || before.filenameBlockRules != after.filenameBlockRules ||
             before.durationFilter != after.durationFilter || before.minimumSeconds != after.minimumSeconds) refreshLibrary(debounce = true)
     }
     fun refreshLibrary(debounce: Boolean = false, onComplete: ((Int) -> Unit)? = null) {
@@ -1016,11 +1048,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val player = controller ?: run { error = tr("player_connecting", "播放服务正在连接，请稍后重试"); return }
         cancelHeartbeat()
         originalHeartbeatQueue = null
-        roamingModeActive = false
-        lastExitedRoamingAtMs = 0L
-        roamingRefreshJob?.cancel()
-        roamingLoadMoreJob?.cancel()
-        if (playbackMode == HEARTBEAT_PLAYBACK_MODE || playbackMode == ROAMING_PLAYBACK_MODE) playbackMode = 0
+        resetRadioPlayback()
         cloudQueue = null
         knownSongs.putAll(queue.associateBy { it.key })
         val items = queue.map { mediaItem(it, sourceId) }
@@ -1060,7 +1088,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 if (manualQuality) appendQueryParameter("manual", "1")
             }.build().toString()
         } else {
-            song.workshopPluginId?.let { WorkshopClient.mediaUri(it, song.uri) } ?: song.uri
+            val mediaUri = song.workshopPluginId?.let { WorkshopClient.mediaUri(it, song.uri) } ?: song.uri
+            val localUri = Uri.parse(mediaUri)
+            if (localUri.scheme == "aura" && localUri.host == "workshop" && localUri.getQueryParameter("mode") == "kugou") {
+                localUri.buildUpon().apply {
+                    if (song.albumId > 0) appendQueryParameter("albumId", song.albumId.toString())
+                    if (song.albumRemoteId.isNotBlank()) appendQueryParameter("audioId", song.albumRemoteId)
+                }.build().toString()
+            } else mediaUri
         }
         return MediaItem.Builder().setMediaId(song.key).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album)
@@ -1068,7 +1103,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 putLong("albumId", song.albumId); putLong("artistId", song.artistId)
                 putLong("sourceId", if (sourceId > 0L) sourceId else song.albumId)
                 putString("artists", encodeSongArtists(song.artists))
-                if (song.workshopPluginId != null) putString("provider", song.provider)
+                if (song.workshopPluginId != null) {
+                    putString("provider", song.provider)
+                    putBoolean("vip", song.vip)
+                }
                 if (song.albumRemoteId.isNotEmpty()) putString("albumRemoteId", song.albumRemoteId)
             })
             .setDurationMs(song.duration).setArtworkUri(song.artwork.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)).build()).build()
@@ -1109,6 +1147,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             artwork = md.artworkUri?.toString().orEmpty(), cloud = cloud,
             artists = decodeSongArtists(md.extras?.getString("artists")),
             provider = if (isQq) PROVIDER_QQ else md.extras?.getString("provider").orEmpty(),
+            vip = md.extras?.getBoolean("vip") == true,
             albumRemoteId = md.extras?.getString("albumRemoteId").orEmpty())
     }
     private fun loadLyrics(song: Song?) {
@@ -1242,29 +1281,33 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     } }
     fun cyclePlaybackMode() {
         val player = controller ?: return
+        radioStartJob?.cancel()
+        val previousRadio = lastRadioMode
         when {
             originalHeartbeatQueue != null -> leaveHeartbeat()
             heartbeatLoading -> cancelHeartbeat().also { setListRepeat(player) }
-            roamingModeActive -> {
-                roamingModeActive = false
-                lastExitedRoamingAtMs = android.os.SystemClock.elapsedRealtime()
-                playbackMode = 0
+            activeRadioMode != null -> {
+                val mode = activeRadioMode
+                resetRadioPlayback()
+                lastRadioMode = mode
+                lastExitedRadioAtMs = android.os.SystemClock.elapsedRealtime()
                 setListRepeat(player)
             }
             playbackMode == 0 -> { player.repeatMode = Player.REPEAT_MODE_ALL; player.shuffleModeEnabled = true }
             playbackMode == 1 -> { player.shuffleModeEnabled = false; player.repeatMode = Player.REPEAT_MODE_ONE }
-            lastExitedRoamingAtMs > 0L && android.os.SystemClock.elapsedRealtime() - lastExitedRoamingAtMs <= 10_000L -> {
-                lastExitedRoamingAtMs = 0L
-                roamingModeActive = true
-                playbackMode = ROAMING_PLAYBACK_MODE
+            previousRadio != null && android.os.SystemClock.elapsedRealtime() - lastExitedRadioAtMs <= 10_000L -> {
+                lastRadioMode = null
                 setListRepeat(player)
+                activeRadioMode = previousRadio
+                playbackMode = previousRadio
+                if (player.currentMediaItemIndex >= player.mediaItemCount - 2) loadMoreRadioSongs(player)
             }
             cloudEnabled && settings.value.heartbeatEnabled && account != null && current?.netease == true -> {
-                lastExitedRoamingAtMs = 0L
+                lastRadioMode = null
                 enterHeartbeat(player)
             }
             else -> {
-                lastExitedRoamingAtMs = 0L
+                lastRadioMode = null
                 setListRepeat(player)
             }
         }
@@ -1451,12 +1494,32 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         sleepTimerEnd = service.sleepTimerEnd
         sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     }
+    internal fun canDownloadKugou(song: Song): Boolean {
+        val pluginId = song.workshopPluginId ?: return false
+        val creds = app.workshop.getSourceCredentials(pluginId)
+        return creds.baseUrl.isNotBlank() && app.workshop.getKugouSession(pluginId, creds.baseUrl) != null
+    }
+
+    private suspend fun musicDownloadSource(song: Song, quality: StreamQuality): DownloadSource {
+        if (song.netease) return app.api.downloadSource(song.id, quality)
+        val pluginId = song.workshopPluginId ?: error("DOWNLOAD_UNAVAILABLE")
+        val creds = app.workshop.getSourceCredentials(pluginId)
+        val session = app.workshop.getKugouSession(pluginId, creds.baseUrl) ?: error("KUGOU_LOGIN_REQUIRED")
+        val api = app.workshop.kugouAccountApi(creds)
+        val source = api.download(session, song, quality)
+        check(app.workshop.getKugouSession(pluginId, creds.baseUrl) == session)
+        return source
+    }
+
     fun download(song: Song, quality: btm.m.auraplayer.playback.StreamQuality, complete: (Boolean) -> Unit) {
-        if (!song.netease || downloadBusy) { if (song.isQq) complete(false); return }
+        if ((!song.netease && !canDownloadKugou(song)) || downloadBusy) {
+            complete(false)
+            return
+        }
         downloadBusy = true
         viewModelScope.launch {
             try {
-                val source = app.api.downloadSource(song.id, quality)
+                val source = musicDownloadSource(song, quality)
                 withContext(Dispatchers.IO) { btm.m.auraplayer.download.MusicDownloads.enqueue(app, song, source) }
                 complete(true)
             } catch (e: CancellationException) { throw e }
@@ -1481,7 +1544,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 for (song in targets) {
                     try {
-                        val source = app.api.downloadSource(song.id, quality)
+                        val source = musicDownloadSource(song, quality)
                         withContext(Dispatchers.IO) { btm.m.auraplayer.download.MusicDownloads.enqueue(app, song, source) }
                         succeeded++
                     } catch (e: CancellationException) {
@@ -1556,6 +1619,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val source = if (artist) "artist" else "album"
         song.workshopPluginId?.let { pluginId ->
             if (title.isBlank()) return
+            if ((artist || id > 0) && app.workshop.getSourcePayload(pluginId)?.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN) {
+                openWorkshopCollection(pluginId, source, id, title, if (artist) "" else song.artist, if (artist) "" else song.artwork)
+                return
+            }
             val nextKey = "workshop:$pluginId:$source:$title"
             if (collection?.key == nextKey) return
             val tracks = (sequenceOf(song) + songs.asSequence() + knownSongs.values.asSequence())
@@ -1570,8 +1637,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val nextKey = "${if (song.cloud) "cloud:" else ""}$source:${if (song.isQq) "qq:" else ""}$id"
         if (collection?.key == nextKey || song.cloud && (!cloudEnabled || id <= 0)) return
         if (!song.cloud) {
-            val tracks = songs.filter { if (artist) if (id > 0) it.artistId == id else it.creditedArtists().any { credit -> credit.name.equals(title, true) }
+            val rawTracks = songs.filter { if (artist) if (id > 0) it.artistId == id else it.creditedArtists().any { credit -> credit.name.equals(title, true) }
                 else if (id > 0) it.albumId == id else it.album == title }
+            val tracks = if (artist) rawTracks else sortLocalAlbumTracks(rawTracks)
             pushCollection(MusicCollection(nextKey, title, song.artist, tracks, song.artwork), null)
         } else if (id > 0) {
             val artwork = when {
@@ -1605,6 +1673,37 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun openDirectory(value: MusicDirectory) { directory = value }
     fun closeDirectory() { directory = null }
     private fun contentKey(playlist: CloudPlaylist) = if (playlist.provider == PROVIDER_QQ) -playlist.id else playlist.id
+    internal fun openKugouAccountPlaylist(pluginId: String, list: KugouCloudPlaylist) {
+        if (!cloudEnabled || app.workshop.getKugouSession(pluginId) == null) return
+        val scope = app.workshop.sourceCacheScope(pluginId)
+        val key = "workshop:$pluginId:cloud:$scope:${list.type}:${list.id}:${list.globalId}"
+        if (collection?.key == key) return
+        val playlist = CloudPlaylist(list.id, list.title, 0, list.artwork, provider = "workshop:$pluginId")
+        val content = CloudPlaylistContent(playlist, "kugou_cloud", "${list.type}:$scope:${list.globalId}")
+        pushCollection(MusicCollection(key, list.title, "", emptyList(), list.artwork), content)
+        loadCloudSongs(content)
+    }
+
+    internal fun openWorkshopCollection(
+        pluginId: String, kind: String, id: Long, title: String, subtitle: String, artwork: String,
+        playNow: Boolean = false,
+    ) {
+        if (!cloudEnabled || (id <= 0 && kind != "artist") ||
+            app.workshop.getSourcePayload(pluginId)?.protocol != WorkshopSourceProtocol.KUGOU_BUILTIN
+        ) return
+        val key = "workshop:$pluginId:$kind:" + (id.takeIf { it > 0 } ?: title)
+        val playlist = CloudPlaylist(id, title, 0, artwork, provider = "workshop:$pluginId")
+        val content = CloudPlaylistContent(playlist, "workshop", kind)
+        if (playNow) {
+            cloudHomePlayJob?.cancel()
+            loadCloudSongs(content, onLoaded = { playCollection(it, 0, content) })
+            cloudHomePlayJob = content.job
+        } else if (collection?.key != key) {
+            pushCollection(MusicCollection(key, title, subtitle, emptyList(), artwork), content)
+            loadCloudSongs(content)
+        }
+    }
+
     fun openCloudPlaylist(playlist: CloudPlaylist) {
         if (!cloudEnabled) return
         val contentKey = contentKey(playlist)
@@ -1827,6 +1926,28 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     else -> null
                 }
                 val page = catalog?.page ?: when (content.source) {
+                    "kugou_cloud" -> {
+                        val pluginId = content.playlist.provider.removePrefix("workshop:")
+                        val creds = app.workshop.getSourceCredentials(pluginId)
+                        val session = app.workshop.getKugouSession(pluginId, creds.baseUrl)
+                            ?: throw java.io.IOException("KUGOU_LOGIN_REQUIRED")
+                        val scope = content.remoteId.substringAfter(':').substringBefore(':')
+                        val globalId = content.remoteId.substringAfter(':').substringAfter(':', "")
+                        check(scope == app.workshop.sourceCacheScope(pluginId))
+                        val type = content.remoteId.substringBefore(':').toInt()
+                        val api = app.workshop.kugouAccountApi(creds)
+                        val page = api.playlistTracks(session, pluginId, content.playlist.id, type, content.offset, globalId)
+                        check(scope == app.workshop.sourceCacheScope(pluginId))
+                        page
+                    }
+                    "workshop" -> {
+                        val pluginId = content.playlist.provider.removePrefix("workshop:")
+                        check(app.workshop.getSourcePayload(pluginId)?.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN)
+                        val id = if (content.remoteId == "artist" && content.playlist.id == 0L) {
+                            content.songs.firstOrNull()?.artistId ?: 0L
+                        } else content.playlist.id
+                        KugouSource.collectionPage(pluginId, content.remoteId, id, content.offset, content.playlist.name)
+                    }
                     "rank" -> app.api.listeningRank(content.playlist.id, rankType).let { CloudPage(it, it.size, false, it.size) }
                     "recent" -> app.api.recentSongs(limit = 100).let { CloudPage(it, it.size, false, it.size) }
                     NETEASE_CLOUD_DRIVE_SOURCE -> app.api.cloudDriveSongs(content.offset)
@@ -1851,7 +1972,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 content.songs = content.songs + newSongs
                 content.offset = page.nextOffset
                 content.loadedAt = System.currentTimeMillis()
-                content.hasMore = page.hasMore
+                content.hasMore = page.hasMore && (content.source !in setOf("workshop", "kugou_cloud") || newSongs.isNotEmpty())
                 page.total?.let { content.total = it }
                 if (page.total == null) content.total = maxOf(content.total, content.songs.size)
                 knownSongs.putAll(newSongs.associateBy { it.key })
@@ -1873,7 +1994,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             catch (e: Exception) {
                 if (generation == cloudGeneration && (!isQq || qqSessionGeneration == qqGeneration)) {
                     content.failed = true
-                    if (isQq) error = tr("qq_request_failed", "QQ音乐请求失败，请检查网络或服务地址") else cloudFailure(e)
+                    when {
+                        content.source in setOf("workshop", "kugou_cloud") -> error = tr("workshop_sync_error_short", "同步失败，点击重试")
+                        isQq -> error = tr("qq_request_failed", "QQ音乐请求失败，请检查网络或服务地址")
+                        else -> cloudFailure(e)
+                    }
                 }
             }
             finally { content.loading = false }
@@ -1902,6 +2027,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     /** Cloud search uses its own provider preference, independent of the Cloud tab's display. */
     private suspend fun cloudSearch(query: String, category: SearchCategory, offset: Int, source: String): CloudPage<MusicSearchHit> {
         if (!cloudEnabled) return CloudPage(emptyList(), 0, false)
+        // Enabled Workshop providers page through their own search UI.
+        if (source.startsWith("workshop:") && app.workshop.state.value.installed.any {
+                it.enabled && it.manifest.sourcePayload != null && it.manifest.id == source.removePrefix("workshop:")
+            }
+        ) return CloudPage(emptyList(), 0, false)
         val searchLyrics = settings.value.search.searchLyrics
         return if (source == PROVIDER_QQ) qqApiSnapshot().searchCategory(query, category, offset, searchLyrics)
         else app.api.searchCategory(query, category, offset, searchLyrics)
@@ -1918,6 +2048,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun search(query: String) { if (query != searchQuery) { searchQuery = query; submitSearch() } }
+    internal fun updateWorkshopQuery(query: String) {
+        searchQuery = query
+        searchJob?.cancel()
+        queries.value = MusicSearchRequest("", searchCloud, searchCategory, settings.value.cloudSearchSource, ++searchRevision)
+    }
     fun onSearchOpened() {
         val cfg = settings.value.search
         val queryCleared = !cfg.rememberQuery && searchQuery.isNotEmpty()
@@ -1974,7 +2109,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private fun availableSearchCategory(category: SearchCategory, cloud: Boolean): SearchCategory {
         val appearance = settings.value
         val scope = if (cloud) SearchContentScope.CLOUD else SearchContentScope.LOCAL
-        return category.takeIf { it in appearance.search.categories(scope, appearance.cloudSearchSource) } ?: SearchCategory.ALL
+        val source = appearance.cloudSearchSource
+        val configured = source.removePrefix("workshop:")
+        val provider = if (source.startsWith("workshop:") && app.workshop.state.value.installed.none {
+            it.enabled && it.manifest.id == configured && it.manifest.sourcePayload != null
+        }) "netease" else source
+        return category.takeIf { it in appearance.search.categories(scope, provider) } ?: SearchCategory.ALL
     }
     fun changeSearchCategory(category: SearchCategory) {
         searchCategory = availableSearchCategory(category, searchCloud)
@@ -2033,8 +2173,28 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             else -> Unit
         }
     }
-    fun isFavorite(song: Song): Boolean = if (song.netease) song.id in cloudLikedIds else song.key in history.favorites()
+    internal suspend fun refreshKugouFavorites(pluginId: String) {
+        app.workshop.refreshKugouFavorites(pluginId)
+    }
+
+    fun isFavorite(song: Song): Boolean {
+        if (song.netease) return song.id in cloudLikedIds
+        return app.workshop.kugouFavorite(song.uri) ?: (song.key in history.favorites())
+    }
+
     fun toggleFavorite(song: Song) {
+        if (app.workshop.supportsKugouFavorites(song)) {
+            viewModelScope.launch {
+                try {
+                    app.workshop.toggleKugouFavorite(song)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    error = tr("kugou_favorite_failed", "酷狗云端收藏更新失败，请刷新歌单后重试")
+                }
+            }
+            return
+        }
         if (!song.netease) {
             history.toggle(song)
             return
@@ -2046,12 +2206,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 likesJob?.join()
                 if (generation != cloudGeneration || account?.userId != user.userId) return@launch
-                if (!cloudLikesReady) { cloudLikedIds = app.api.likedSongIds(user.userId); cloudLikesReady = true }
+                if (!cloudLikesReady) { app.neteaseFavorites.update(user.userId, app.api.likedSongIds(user.userId)) }
                 if (generation != cloudGeneration || account?.userId != user.userId) return@launch
                 val like = song.id !in cloudLikedIds
                 app.api.likeSong(song.id, like)
                 if (generation != cloudGeneration || account?.userId != user.userId) return@launch
-                cloudLikedIds = if (like) cloudLikedIds + song.id else cloudLikedIds - song.id
+                app.neteaseFavorites.setLiked(user.userId, song.id, like)
                 val liked = cloudPlaylists.firstOrNull { it.specialType == 5 && it.creatorId == user.userId }
                 if (liked != null) {
                     cloudPlaylists = cloudPlaylists.map { if (it.id == liked.id) it.copy(count = (it.count + if (like) 1 else -1).coerceAtLeast(0)) else it }
@@ -2181,7 +2341,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     if (entry.id == playlist.id) entry.copy(count = (entry.count - songIds.size).coerceAtLeast(0)) else entry
                 }
                 if (playlist.specialType == 5) {
-                    cloudLikedIds = cloudLikedIds - idSet
+                    account?.userId?.let { app.neteaseFavorites.removeAll(it, idSet) }
                 }
                 complete(true)
             } catch (e: CancellationException) {
@@ -2498,65 +2658,120 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         player.setMediaItems(original.items + loadedWhileAway, original.index, original.positionMs)
         player.prepare()
     }
-    fun refreshRoamingPreview() {
+    private fun resetRadioPlayback() {
+        radioStartJob?.cancel()
+        radioLoadMoreJob?.cancel()
+        fmDismissJob?.cancel()
+        activeRadioMode = null
+        lastRadioMode = null
+        if (playbackMode == ROAMING_PLAYBACK_MODE || playbackMode == PERSONAL_FM_PLAYBACK_MODE) playbackMode = 0
+    }
+
+    fun refreshRadioPreviews() {
         if (!cloudEnabled || account == null) return
-        val generation = cloudGeneration
-        viewModelScope.launch {
-            val songs = cloudSection { app.api.personalFmSongs() }.orEmpty()
-            if (generation != cloudGeneration || songs.isEmpty()) return@launch
-            roamingBatch = songs
-            roamingPreviewSong = songs.firstOrNull()
+        for (preview in listOf(roaming, personalFm)) {
+            if (preview.batch.isEmpty() && preview.job?.isActive != true) refreshRadioPreview(preview)
         }
     }
-    fun startRoamingMode() {
+
+    private fun refreshRadioPreview(preview: RadioPreview) {
+        val generation = cloudGeneration
+        preview.job?.cancel()
+        preview.job = viewModelScope.launch {
+            val tracks = cloudSection { app.api.personalFmSongs() }.orEmpty()
+            if (generation != cloudGeneration) return@launch
+            val other = if (preview === roaming) personalFmPreviewSong else roamingPreviewSong
+            // Some servers return the same batch for simultaneous requests.
+            preview.batch = tracks.filterNot { it.id in dismissedFmIds }.sortedBy { it.key == other?.key }
+        }
+    }
+
+    fun startRoamingMode() = startRadio(roaming)
+    fun startPersonalFm() = startRadio(personalFm)
+
+    private fun startRadio(preview: RadioPreview) {
         val player = controller ?: run { error = tr("player_connecting", "播放服务正在连接，请稍后重试"); return }
         if (!cloudEnabled || account == null) return
         val generation = cloudGeneration
-        roamingRefreshJob?.cancel()
-        roamingLoadMoreJob?.cancel()
-        viewModelScope.launch {
-            val tracks = roamingBatch.ifEmpty { cloudSection { app.api.personalFmSongs() }.orEmpty() }
-            if (generation != cloudGeneration) return@launch
-            if (tracks.isEmpty()) {
-                error = tr("roaming_empty", "暂时没有漫游推荐")
-                return@launch
-            }
-            cancelHeartbeat()
-            originalHeartbeatQueue = null
-            cloudQueue = null
-            roamingModeActive = true
-            lastExitedRoamingAtMs = 0L
-            playbackMode = ROAMING_PLAYBACK_MODE
-            setListRepeat(player)
-            knownSongs.putAll(tracks.associateBy { it.key })
-            player.setMediaItems(tracks.map(::mediaItem), 0, 0L)
-            player.prepare()
-            player.play()
-            roamingBatch = emptyList()
-            roamingRefreshJob = viewModelScope.launch {
-                delay(30_000L)
-                if (generation == cloudGeneration) {
-                    refreshRoamingPreview()
+        cloudHomePlayJob?.cancel()
+        radioStartJob?.cancel()
+        radioStartJob = viewModelScope.launch {
+            try {
+                preview.job?.join()
+                if (generation != cloudGeneration) return@launch
+                val tracks = preview.batch.ifEmpty { app.api.personalFmSongs().filterNot { it.id in dismissedFmIds } }
+                ensureActive()
+                if (generation != cloudGeneration) return@launch
+                if (tracks.isEmpty()) {
+                    error = if (preview === personalFm) tr("personal_fm_empty", "暂时没有私人 FM 推荐")
+                        else tr("roaming_empty", "暂时没有漫游推荐")
+                    return@launch
+                }
+                cancelHeartbeat()
+                originalHeartbeatQueue = null
+                cloudQueue = null
+                radioLoadMoreJob?.cancel()
+                fmDismissJob?.cancel()
+                lastRadioMode = null
+                setListRepeat(player)
+                activeRadioMode = preview.mode
+                playbackMode = preview.mode
+                knownSongs.putAll(tracks.associateBy { it.key })
+                player.setMediaItems(tracks.map(::mediaItem), 0, 0L)
+                player.prepare()
+                player.play()
+                preview.batch = emptyList()
+                refreshRadioPreview(preview)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (generation == cloudGeneration) cloudFailure(e) }
+        }
+        cloudHomePlayJob = radioStartJob
+    }
+
+    private fun loadMoreRadioSongs(player: Player) {
+        val mode = activeRadioMode ?: return
+        if (radioLoadMoreJob?.isActive == true || !cloudEnabled || account == null) return
+        val generation = cloudGeneration
+        radioLoadMoreJob = viewModelScope.launch {
+            repeat(3) { attempt ->
+                if (attempt > 0) delay(2_000L * attempt)
+                if (generation != cloudGeneration || player.currentMediaItemIndex < player.mediaItemCount - 2) return@launch
+                val tracks = cloudSection { app.api.personalFmSongs() }.orEmpty()
+                if (generation != cloudGeneration || activeRadioMode != mode) return@launch
+                val queued = (0 until player.mediaItemCount).mapTo(hashSetOf()) { player.getMediaItemAt(it).mediaId }
+                val fresh = tracks.filter { it.key !in queued && it.id !in dismissedFmIds }
+                if (fresh.isNotEmpty()) {
+                    knownSongs.putAll(fresh.associateBy { it.key })
+                    player.addMediaItems(fresh.map(::mediaItem))
+                    return@launch
                 }
             }
         }
     }
-    private fun loadMoreRoamingSongs(player: Player) {
-        if (roamingLoadMoreJob?.isActive == true || !cloudEnabled || account == null) return
+
+    fun dismissPersonalFmSong(song: Song) {
+        val player = controller ?: return
+        if (activeRadioMode != PERSONAL_FM_PLAYBACK_MODE || !song.netease || player.currentMediaItem?.mediaId != song.key ||
+            fmDismissJob?.isActive == true || !cloudEnabled || account == null) return
         val generation = cloudGeneration
-        roamingLoadMoreJob = viewModelScope.launch {
+        val positionMs = player.currentPosition
+        fmDismissJob = viewModelScope.launch {
             try {
-                val tracks = cloudSection { app.api.personalFmSongs() }.orEmpty()
-                if (generation != cloudGeneration || !roamingModeActive || tracks.isEmpty()) return@launch
-                val existingIds = (0 until player.mediaItemCount).mapTo(hashSetOf()) { player.getMediaItemAt(it).mediaId }
-                val fresh = tracks.filter { it.key !in existingIds }
-                if (fresh.isNotEmpty()) {
-                    knownSongs.putAll(fresh.associateBy { it.key })
-                    player.addMediaItems(fresh.map(::mediaItem))
+                app.api.dismissPersonalFmSong(song.id, positionMs)
+                ensureActive()
+                if (generation != cloudGeneration || activeRadioMode != PERSONAL_FM_PLAYBACK_MODE) return@launch
+                dismissedFmIds.add(song.id)
+                for (preview in listOf(roaming, personalFm)) {
+                    preview.batch = preview.batch.filterNot { it.id == song.id }
                 }
-            } finally {
-                if (generation == cloudGeneration) roamingLoadMoreJob = null
-            }
+                if (player.currentMediaItem?.mediaId == song.key && player.currentMediaItemIndex == player.mediaItemCount - 1) {
+                    loadMoreRadioSongs(player)
+                    radioLoadMoreJob?.join()
+                }
+                val index = (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == song.key }
+                if (index != null) player.removeMediaItem(index)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (generation == cloudGeneration) cloudFailure(e) }
         }
     }
     fun openCatalogAlbum(album: CatalogAlbum, cloud: Boolean = true) = openSongAlbum(
@@ -2826,7 +3041,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         cloudDiscoverAlbumsRefreshing = false
         cloudHomeLoading = false
         cloudChartsLoading = false; cloudChartsFailed = false; cloudChartsHydrated = false
-        cloudLikedIds = emptySet(); cloudLikesReady = false; liking.clear()
+        app.neteaseFavorites.clear(); liking.clear()
         followedArtistStates = emptyMap(); followingArtists.clear()
         cloudHomeItems = emptyList(); cloudDiscoverAlbums = emptyList(); cloudHomeCharts = NeteaseChartCatalog.defaultHomeItems(); cloudChartsByGroup = NeteaseChartCatalog.defaultGroupedItems(); cloudRecommendedPlaylists = emptyList(); cloudFollowedAlbums = emptyList(); cloudRecentSongs = emptyList(); cloudRankPreviewSongs = emptyList(); cloudDailySongs = emptyList(); cloudPublicBanners = emptyList(); cloudHomeFailed = false
         cloudVipInfo = CloudVipInfo()
@@ -2835,7 +3050,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         cloudPurchasedAlbums = emptyList(); cloudPurchasedAlbumsOffset = 0; cloudPurchasedAlbumsLoading = false; cloudPurchasedAlbumsFailed = false; cloudPurchasedAlbumsHasMore = false; cloudPurchasedAlbumsTotal = 0
         cloudPurchasedSongs = emptyList(); cloudPurchasedSongsOffset = 0; cloudPurchasedSongsLoading = false; cloudPurchasedSongsFailed = false; cloudPurchasedSongsHasMore = false; cloudPurchasedSongsTotal = 0
         cloudFollowsPreview = emptyList(); cloudFollowsTotal = 0
-        roamingPreviewSong = null; roamingBatch = emptyList(); roamingRefreshJob?.cancel(); roamingLoadMoreJob?.cancel()
+        resetRadioPlayback()
+        for (preview in listOf(roaming, personalFm)) {
+            preview.job?.cancel()
+            preview.batch = emptyList()
+        }
+        dismissedFmIds.clear()
         subscribedAlbums = emptyList(); subscribedAlbumOffset = 0; subscribedAlbumsLoading = false
         subscribedAlbumsHasMore = false; subscribedAlbumsFailed = false
         collectionDestinations.values.forEach {
@@ -3355,7 +3575,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         likesJob?.cancel()
         likesJob = viewModelScope.launch {
             try { val ids = app.api.likedSongIds(user.userId)
-                if (generation == cloudGeneration && account?.userId == user.userId) { cloudLikedIds = ids; cloudLikesReady = true }
+                if (generation == cloudGeneration && account?.userId == user.userId) { app.neteaseFavorites.update(user.userId, ids) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { if (generation == cloudGeneration) cloudFailure(e) }
         }
         loadMoreSubscribedAlbums(reset = true)

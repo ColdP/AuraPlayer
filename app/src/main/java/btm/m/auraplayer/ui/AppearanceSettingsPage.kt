@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -114,7 +113,7 @@ fun AppearanceSettingsPage(
             "navigation_style", "navigation_material", "bottom_navigation_content",
             "navigation_labels", "nav_vertical_offset",
             -> 2
-            "predictive_back", "back_maximum", "adapt_irregular_covers", "hdr_highlights", "hdr_cover_art",
+            "predictive_back", "back_maximum", "seamless_transitions", "adapt_irregular_covers", "hdr_highlights", "hdr_cover_art",
             "hdr_cover_database", "hdr_control_peak_gain", "select_language", "ui_scale" -> 3
             else -> null
         }
@@ -209,6 +208,7 @@ fun AppearanceSettingsPage(
             Group(tr("appearance_gestures_and_display", "手势与显示")) {
                 InlineSettingControl(InlineSettingKey.PREDICTIVE_BACK, model)
                 InlineSettingControl(InlineSettingKey.BACK_MAXIMUM, model)
+                InlineSettingControl(InlineSettingKey.SEAMLESS_TRANSITIONS, model)
                 InlineSettingControl(InlineSettingKey.ADAPT_IRREGULAR_COVERS, model)
                 SettingsHighlightItem("hdr_highlights") {
                     SwitchPreference(
@@ -627,8 +627,8 @@ private fun AppearancePreviewTile(
         animationSpec = tween(180),
         label = "appearance-preview-label",
     )
-    val outerShape = RoundedCornerShape(28.dp)
-    val innerShape = RoundedCornerShape(23.dp)
+    val outerShape = SmoothRoundedCornerShape(28.dp, smoothing = 0.6f)
+    val innerShape = SmoothRoundedCornerShape(23.dp, smoothing = 0.6f)
 
     Column(
         modifier = modifier

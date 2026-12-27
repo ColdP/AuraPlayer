@@ -194,6 +194,21 @@ internal class FloatingLyricsOverlayView(
         clipToOutline = true
     }
 
+    private var customTypeface: Typeface? = null
+
+    fun updateTypeface(base: Typeface?) {
+        if (customTypeface === base) return
+        customTypeface = base
+        val resolved = base ?: Typeface.DEFAULT
+        val bold = Typeface.create(resolved, 700, false)
+        val medium = Typeface.create(resolved, 500, false)
+        primaryPaint.typeface = bold
+        primaryStrokePaint.typeface = bold
+        secondaryPaint.typeface = medium
+        secondaryStrokePaint.typeface = medium
+        invalidate()
+    }
+
     fun computeDesiredWindowHeightPx(cfg: FloatingLyricsConfig, includeToolbarSlot: Boolean): Int {
         val primaryPx = sp(cfg.fontSizeSp)
         primaryPaint.textSize = primaryPx

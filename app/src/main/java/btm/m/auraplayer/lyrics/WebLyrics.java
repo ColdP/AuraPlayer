@@ -220,6 +220,14 @@ public final class WebLyrics {
 
     // ---------------------------------------------------------------- KuGou
 
+    public static String kugouByHash(String hash, String title, String artist, String album, long durationMs) {
+        Ask ask = new Ask();
+        Http.Reply reply = ask.get(String.format(KG_BY_HASH, hash));
+        if (!reply.ok()) return null;
+        Found found = download(reply.body, new NcmLyrics.Query(title, artist, album, durationMs), true, ask);
+        return found == null ? null : found.body;
+    }
+
     /**
      * KuGou, by way of the recording's hash.
      *

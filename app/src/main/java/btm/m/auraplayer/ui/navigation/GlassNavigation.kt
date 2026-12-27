@@ -591,8 +591,8 @@ private fun TrailingActionButton(
     }
     val actionInteractionSource = remember { MutableInteractionSource() }
     val actionPressed by actionInteractionSource.collectIsPressedAsState()
-    val actionPressProgress by animateFloatAsState(
-        targetValue = if (actionPressed) 1f else 0f,
+    val actionPressProgressState = animateFloatAsState(
+        targetValue = if (softBackdropShadow && actionPressed) 1f else 0f,
         animationSpec = spring(stiffness = 700f, dampingRatio = 0.82f),
         label = "trailingActionPressProgress",
     )
@@ -637,9 +637,10 @@ private fun TrailingActionButton(
             },
             shadow = { floatingShadow },
             innerShadow = if (softBackdropShadow) ({
+                val progress = actionPressProgressState.value
                 InnerShadow(
-                    radius = 8.dp * actionPressProgress,
-                    alpha = actionPressProgress,
+                    radius = 8.dp * progress,
+                    alpha = progress,
                 )
             }) else null,
             onDrawSurface = { drawRect(surfaceColor.copy(alpha = if (action.actionBackgroundColor == null) material.alpha(surfaceColor.alpha) else surfaceColor.alpha)) }
@@ -1594,9 +1595,13 @@ private fun MochiLiquidBottomTabs(
 ) {
     val material = LocalNavigationMaterial.current
     val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
-    val baseTint = liquidNavigationSurfaceTint(dark)
-    val glass = MochiGlassDefaults.Regular.copy(adaptive = false, tint = baseTint.copy(alpha = material.alpha(baseTint.alpha)))
-    val selectedPill = Color.Black.copy(alpha = ((if (dark) .30f else .10f) * material.selectionOpacity / 100f).coerceIn(0f, 1f))
+    val glass = remember(dark, material.opacity) {
+        val baseTint = liquidNavigationSurfaceTint(dark)
+        MochiGlassDefaults.Regular.copy(adaptive = false, tint = baseTint.copy(alpha = material.alpha(baseTint.alpha)))
+    }
+    val selectedPill = remember(dark, material.selectionOpacity) {
+        Color.Black.copy(alpha = ((if (dark) .30f else .10f) * material.selectionOpacity / 100f).coerceIn(0f, 1f))
+    }
     BoxWithConstraints(modifier) {
         val mochiBackdrop = rememberMochiNavigationBackdrop(
             backdrop, material.blur, maxWidth, height, Modifier.matchParentSize(),
@@ -1604,7 +1609,10 @@ private fun MochiLiquidBottomTabs(
         val itemWidth = maxWidth / tabs.size
         val labelWidth = (maxWidth - 8.dp).coerceAtLeast(0.dp) / tabs.size
         // Mochi places cells in physical left-to-right order.
-        val tabOrder = if (LocalLayoutDirection.current == LayoutDirection.Rtl) tabs.indices.reversed() else tabs.indices
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val tabOrder = remember(tabs.size, isRtl) {
+            if (isRtl) tabs.indices.reversed().toList() else tabs.indices.toList()
+        }
         val items = remember(tabs, tabOrder, labelMode, labelWidth, tabImageVector, tabIconContent) {
             tabOrder.map { index ->
                 val tab = tabs[index]
@@ -1640,7 +1648,9 @@ private fun MochiLiquidBottomTabs(
             }.toImmutableList()
         }
         AuraMochiTheme {
-            val selectTab: (Int) -> Unit = { tabs[tabOrder.elementAt(it)].onClick() }
+            val selectTab: (Int) -> Unit = remember(tabs, tabOrder) {
+                { tabs[tabOrder[it]].onClick() }
+            }
             MochiTabBar(
                 selectedIndex = tabOrder.indexOf(selectedIndex),
                 onSelect = selectTab,

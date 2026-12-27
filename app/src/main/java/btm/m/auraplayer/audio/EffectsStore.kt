@@ -18,6 +18,47 @@ enum class AudioDecoderMode {
     SYSTEM_ONLY,
 }
 
+enum class AudioEngineMode {
+    MEDIA3,
+    AURA_NATIVE,
+}
+
+enum class NativeOutputMode {
+    AAUDIO_HIFI_MUSIC,
+    AAUDIO_LOW_LATENCY,
+    AAUDIO_POWER_SAVING,
+    AUDIOTRACK_COMPAT,
+}
+
+enum class NativeResamplerQuality {
+    FAST_LINEAR,
+    SINC_BALANCED,
+    SINC_HIGH,
+}
+
+enum class NativeReplayGainMode {
+    OFF,
+    TRACK,
+    ALBUM,
+}
+
+data class NativeEngineTelemetry(
+    val active: Boolean = false,
+    val outputBackend: String = "",
+    val sharingMode: String = "",
+    val performanceMode: String = "",
+    val isMMap: Boolean = false,
+    val sourceSampleRate: Int = 0,
+    val outputSampleRate: Int = 0,
+    val channels: Int = 0,
+    val bitsPerSample: Int = 0,
+    val framesPerBurst: Int = 0,
+    val bufferCapacityFrames: Int = 0,
+    val latencyMs: Float = 0f,
+    val xrunCount: Int = 0,
+    val replayGainDb: Float = 0f,
+)
+
 data class EffectsState(
     val selected: String = "reference",
     val style: SoundStyle = SoundStyle.ORIGINAL,
@@ -30,6 +71,15 @@ data class EffectsState(
     val alwaysPlay: Boolean = false,
     val antiClipping: Boolean = true,
     val decoderMode: AudioDecoderMode = AudioDecoderMode.FFMPEG_FIRST,
+    val audioEngineMode: AudioEngineMode = AudioEngineMode.MEDIA3,
+    val nativeOutputMode: NativeOutputMode = NativeOutputMode.AAUDIO_HIFI_MUSIC,
+    val nativeResamplerQuality: NativeResamplerQuality = NativeResamplerQuality.SINC_HIGH,
+    val nativeTargetSampleRate: Int = 0,
+    val nativeReplayGainMode: NativeReplayGainMode = NativeReplayGainMode.OFF,
+    val nativeStereoBalance: Float = 0f,
+    val nativeMonoDownmix: Boolean = false,
+    val nativeDitherEnabled: Boolean = true,
+    val nativeOutputGainDb: Float = 0f,
     val nativePreviousBehavior: Boolean = true,
     val usbExclusive: Boolean = false,
     val usbBufferMs: Int = 100,
@@ -98,9 +148,20 @@ class EffectsStore(context: Context) {
     val usbStatus = usbStatusMutable.asStateFlow()
     private val usbVolumeHudEventMutable = MutableStateFlow(UsbVolumeHudEvent())
     val usbVolumeHudEvent = usbVolumeHudEventMutable.asStateFlow()
+    private val nativeTelemetryMutable = MutableStateFlow(NativeEngineTelemetry())
+    val nativeTelemetry = nativeTelemetryMutable.asStateFlow()
     private var hudEventSeq = 0L
     @Volatile var realtimeConfig: DspConfig = mutable.value.config; private set
     @Volatile var antiClippingEnabled: Boolean = mutable.value.antiClipping; private set
+    @Volatile var audioEngineMode: AudioEngineMode = mutable.value.audioEngineMode; private set
+    @Volatile var nativeOutputMode: NativeOutputMode = mutable.value.nativeOutputMode; private set
+    @Volatile var nativeResamplerQuality: NativeResamplerQuality = mutable.value.nativeResamplerQuality; private set
+    @Volatile var nativeTargetSampleRate: Int = normalizeNativeTargetSampleRate(mutable.value.nativeTargetSampleRate); private set
+    @Volatile var nativeReplayGainMode: NativeReplayGainMode = mutable.value.nativeReplayGainMode; private set
+    @Volatile var nativeStereoBalance: Float = mutable.value.nativeStereoBalance.coerceIn(-1f, 1f); private set
+    @Volatile var nativeMonoDownmix: Boolean = mutable.value.nativeMonoDownmix; private set
+    @Volatile var nativeDitherEnabled: Boolean = mutable.value.nativeDitherEnabled; private set
+    @Volatile var nativeOutputGainDb: Float = mutable.value.nativeOutputGainDb.coerceIn(0f, 12f); private set
     @Volatile var usbExclusiveEnabled: Boolean = mutable.value.usbExclusive; private set
     @Volatile var usbBufferDurationMs: Int = normalizeUsbBufferMs(mutable.value.usbBufferMs); private set
     @Volatile var usbLockFixedFormatEnabled: Boolean = mutable.value.usbLockFixedFormat; private set
@@ -144,6 +205,15 @@ class EffectsStore(context: Context) {
         always: Boolean = state.value.alwaysPlay,
         antiClipping: Boolean = state.value.antiClipping,
         decoderMode: AudioDecoderMode = state.value.decoderMode,
+        audioEngineMode: AudioEngineMode = state.value.audioEngineMode,
+        nativeOutputMode: NativeOutputMode = state.value.nativeOutputMode,
+        nativeResamplerQuality: NativeResamplerQuality = state.value.nativeResamplerQuality,
+        nativeTargetSampleRate: Int = state.value.nativeTargetSampleRate,
+        nativeReplayGainMode: NativeReplayGainMode = state.value.nativeReplayGainMode,
+        nativeStereoBalance: Float = state.value.nativeStereoBalance,
+        nativeMonoDownmix: Boolean = state.value.nativeMonoDownmix,
+        nativeDitherEnabled: Boolean = state.value.nativeDitherEnabled,
+        nativeOutputGainDb: Float = state.value.nativeOutputGainDb,
         nativePrevious: Boolean = state.value.nativePreviousBehavior,
         usbExclusive: Boolean = state.value.usbExclusive,
         usbBufferMs: Int = state.value.usbBufferMs,
@@ -161,6 +231,15 @@ class EffectsStore(context: Context) {
             alwaysPlay = always,
             antiClipping = antiClipping,
             decoderMode = decoderMode,
+            audioEngineMode = audioEngineMode,
+            nativeOutputMode = nativeOutputMode,
+            nativeResamplerQuality = nativeResamplerQuality,
+            nativeTargetSampleRate = normalizeNativeTargetSampleRate(nativeTargetSampleRate),
+            nativeReplayGainMode = nativeReplayGainMode,
+            nativeStereoBalance = nativeStereoBalance.takeIf { v -> v.isFinite() }?.coerceIn(-1f, 1f) ?: 0f,
+            nativeMonoDownmix = nativeMonoDownmix,
+            nativeDitherEnabled = nativeDitherEnabled,
+            nativeOutputGainDb = nativeOutputGainDb.takeIf { v -> v.isFinite() }?.coerceIn(0f, 12f) ?: 0f,
             nativePreviousBehavior = nativePrevious,
             usbExclusive = usbExclusive,
             usbBufferMs = normalizeUsbBufferMs(usbBufferMs),
@@ -172,6 +251,10 @@ class EffectsStore(context: Context) {
             usbVolumeHeightScale = usbVolumeHeightScale.coerceIn(-100, 100),
             usbVolumeWidthScale = usbVolumeWidthScale.coerceIn(-100, 100),
         )
+    }
+
+    fun updateNativeTelemetry(telemetry: NativeEngineTelemetry) {
+        nativeTelemetryMutable.value = telemetry
     }
 
     fun setUsbVolume(volume: Float, showHud: Boolean = false) {
@@ -275,6 +358,15 @@ class EffectsStore(context: Context) {
         val next = block(previous)
         realtimeConfig = next.config
         antiClippingEnabled = next.antiClipping
+        audioEngineMode = next.audioEngineMode
+        nativeOutputMode = next.nativeOutputMode
+        nativeResamplerQuality = next.nativeResamplerQuality
+        nativeTargetSampleRate = normalizeNativeTargetSampleRate(next.nativeTargetSampleRate)
+        nativeReplayGainMode = next.nativeReplayGainMode
+        nativeStereoBalance = next.nativeStereoBalance.coerceIn(-1f, 1f)
+        nativeMonoDownmix = next.nativeMonoDownmix
+        nativeDitherEnabled = next.nativeDitherEnabled
+        nativeOutputGainDb = next.nativeOutputGainDb.coerceIn(0f, 12f)
         usbExclusiveEnabled = next.usbExclusive
         usbBufferDurationMs = normalizeUsbBufferMs(next.usbBufferMs)
         usbLockFixedFormatEnabled = next.usbLockFixedFormat
@@ -302,5 +394,10 @@ class EffectsStore(context: Context) {
 
         fun normalizeUsbVolumePosition(raw: String?): String =
             if (raw == "left") "left" else "right"
+
+        fun normalizeNativeTargetSampleRate(raw: Int): Int = when (raw) {
+            48000, 96000, 192000 -> raw
+            else -> 0
+        }
     }
 }

@@ -8,6 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +26,12 @@ import btm.m.auraplayer.R
 import btm.m.auraplayer.data.Appearance
 import btm.m.auraplayer.data.DesktopWidgetConfig
 import btm.m.auraplayer.data.DesktopWidgetSettings
+import btm.m.auraplayer.data.InstalledWorkshopPlugin
+import btm.m.auraplayer.data.WORKSHOP_WIDGET_BACKGROUND
+import btm.m.auraplayer.data.WorkshopPack
+import btm.m.auraplayer.data.WorkshopWidgetAction
+import btm.m.auraplayer.data.WorkshopWidgetSubtitle
+import btm.m.auraplayer.ui.tr
 import btm.m.auraplayer.data.WidgetSeedMode
 import btm.m.auraplayer.data.WidgetStyle
 import btm.m.auraplayer.data.WidgetTapAction
@@ -46,6 +55,7 @@ internal object WidgetUpdateCoordinator {
 
     private val artworkBitmapCache = object : LruCache<String, Bitmap>(6) {}
     private val artworkSeedCache = object : LruCache<String, Int>(24) {}
+    private val workshopTextureCache = LruCache<WorkshopPack, Bitmap>(4)
 
     private data class PlayerProviderSpec(
         val cls: Class<*>,
@@ -72,6 +82,7 @@ internal object WidgetUpdateCoordinator {
     fun activeWidgetCount(context: Context): Int {
         val manager = AppWidgetManager.getInstance(context) ?: return 0
         var total = manager.getAppWidgetIds(ComponentName(context, AuraCoverWidgetProvider::class.java)).size
+        total += manager.getAppWidgetIds(WorkshopWidgetBindings.component(context)).size
         for (spec in playerProviderSpecs) {
             total += manager.getAppWidgetIds(ComponentName(context, spec.cls)).size
         }
@@ -112,7 +123,8 @@ internal object WidgetUpdateCoordinator {
             if (ids.isEmpty()) null else spec to ids
         }
         val coverIds = manager.getAppWidgetIds(ComponentName(context, AuraCoverWidgetProvider::class.java))
-        if (activePlayerGroups.isEmpty() && coverIds.isEmpty()) return
+        val workshopIds = manager.getAppWidgetIds(WorkshopWidgetBindings.component(context))
+        if (activePlayerGroups.isEmpty() && coverIds.isEmpty() && workshopIds.isEmpty()) return
 
         val snapshot = WidgetPlaybackState.readSnapshot(context)
         val nowPlayingConfig = readNowPlayingConfig(context)
@@ -131,7 +143,38 @@ internal object WidgetUpdateCoordinator {
         val paletteIndex = appearance.palette
 
         val currentUri = snapshot.current?.artworkUri.orEmpty()
-        val currentArtwork = loadArtworkBitmap(context, currentUri, targetSizePx = 400)
+        val builtInActive = activePlayerGroups.isNotEmpty() || coverIds.isNotEmpty()
+        val currentArtwork = if (builtInActive) loadArtworkBitmap(context, currentUri, targetSizePx = 400) else null
+        if (workshopIds.isNotEmpty()) {
+            val plugins = WorkshopWidgetBindings.enabledPlugins(context).associateBy { it.manifest.id }
+            val artwork = if (plugins.values.any { it.manifest.widgetPayload?.showArtwork == true }) {
+                loadArtworkBitmap(context, currentUri, targetSizePx = 128)
+            } else null
+            val rendered = HashMap<String, RemoteViews>()
+            for (id in workshopIds) {
+                val plugin = plugins[WorkshopWidgetBindings.pluginId(context, id)]
+                val views = if (plugin == null) {
+                    RemoteViews(context.packageName, R.layout.widget_workshop).apply {
+                        val configure = WorkshopWidgetBindings.configure(context, id)
+                        setInt(R.id.workshop_widget_background, "setBackgroundColor", 0xFF171D2A.toInt())
+                        setImageViewBitmap(R.id.workshop_widget_background, null)
+                        setTextColor(R.id.workshop_widget_title, 0xFFF4F7FF.toInt())
+                        setTextColor(R.id.workshop_widget_subtitle, 0xFFB1BDCF.toInt())
+                        setTextViewText(R.id.workshop_widget_title, tr("workshop_widget_choose", "选择工坊小部件"))
+                        setTextViewText(R.id.workshop_widget_subtitle, tr("workshop_widget_unavailable", "点击选择已启用的插件"))
+                        setViewVisibility(R.id.workshop_widget_cover, View.GONE)
+                        setViewVisibility(R.id.workshop_widget_progress, View.GONE)
+                        setViewVisibility(R.id.workshop_widget_controls, View.GONE)
+                        setOnClickPendingIntent(android.R.id.background, configure)
+                        setOnClickPendingIntent(R.id.workshop_widget_track, configure)
+                    }
+                } else rendered.getOrPut(plugin.manifest.id) {
+                    buildWorkshopWidget(context, plugin, snapshot, artwork, lang)
+                }
+                manager.updateAppWidget(id, views)
+            }
+        }
+        if (!builtInActive) return
         val seed = resolveSeedForConfig(widgetConfig, appearance, currentUri, currentArtwork, useOklab)
         val palette = WidgetThemeEngine.resolveStylePalette(
             widgetConfig = widgetConfig,
@@ -225,6 +268,106 @@ internal object WidgetUpdateCoordinator {
                 manager.updateAppWidget(appWidgetId, coverViews)
             }
         }
+    }
+
+    private val workshopActionViews = intArrayOf(
+        R.id.workshop_widget_action_1, R.id.workshop_widget_action_2, R.id.workshop_widget_action_3,
+    )
+
+    private data class WorkshopActionIcon(val icon: Int, val label: String, val action: String)
+
+    private fun buildWorkshopWidget(
+        context: Context,
+        plugin: InstalledWorkshopPlugin,
+        snapshot: WidgetPlaybackSnapshot,
+        artwork: Bitmap?,
+        lang: String,
+    ): RemoteViews {
+        val spec = requireNotNull(plugin.manifest.widgetPayload)
+        val current = snapshot.current
+        val open = openPlayerPendingIntent(context)
+        val views = RemoteViews(context.packageName, R.layout.widget_workshop)
+        val texture = plugin.pack?.let(::workshopTexture)
+        views.setInt(R.id.workshop_widget_background, "setBackgroundColor", spec.background)
+        views.setImageViewBitmap(R.id.workshop_widget_background, texture)
+        views.setTextViewText(R.id.workshop_widget_title, current?.title?.ifBlank {
+            plugin.manifest.localizedName(lang)
+        } ?: plugin.manifest.localizedName(lang))
+        val subtitle = if (current == null) {
+            widgetText(lang, "轻触打开 Aura Player", "Tap to open Aura Player", "タップして Aura Player を開く")
+        } else when (spec.subtitle) {
+            WorkshopWidgetSubtitle.ARTIST -> current.artist
+            WorkshopWidgetSubtitle.UP_NEXT -> snapshot.upcoming.firstOrNull()?.title?.takeIf(String::isNotBlank)?.let {
+                tr("workshop_widget_up_next", "下一首 · %s").format(it)
+            } ?: current.artist
+            WorkshopWidgetSubtitle.QUALITY -> snapshot.qualityLabel.ifBlank { current.artist }
+        }
+        views.setTextViewText(R.id.workshop_widget_subtitle, subtitle)
+        views.setTextColor(R.id.workshop_widget_title, spec.foreground)
+        views.setTextColor(R.id.workshop_widget_subtitle, spec.foreground)
+        views.setOnClickPendingIntent(android.R.id.background, open)
+        views.setOnClickPendingIntent(R.id.workshop_widget_track, open)
+        views.setViewVisibility(R.id.workshop_widget_controls, View.VISIBLE)
+        views.setViewVisibility(R.id.workshop_widget_cover, if (spec.showArtwork) View.VISIBLE else View.GONE)
+        if (spec.showArtwork && artwork != null) {
+            views.setImageViewBitmap(R.id.workshop_widget_cover, artwork)
+        } else {
+            views.setImageViewResource(R.id.workshop_widget_cover, R.drawable.widget_cover_placeholder)
+        }
+        val showProgress = spec.showProgress && snapshot.durationMs > 0
+        views.setViewVisibility(R.id.workshop_widget_progress, if (showProgress) View.VISIBLE else View.GONE)
+        if (showProgress) {
+            val bitmap = Bitmap.createBitmap(280, 6, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            paint.color = (spec.foreground and 0x00FFFFFF) or 0x44000000
+            canvas.drawRoundRect(0f, 0f, 280f, 6f, 3f, 3f, paint)
+            paint.color = spec.accent
+            canvas.drawRoundRect(0f, 0f, 280f * snapshot.progressFraction, 6f, 3f, 3f, paint)
+            views.setImageViewBitmap(R.id.workshop_widget_progress, bitmap)
+        }
+        for ((index, id) in workshopActionViews.withIndex()) {
+            val action = spec.actions.getOrNull(index)
+            views.setViewVisibility(id, if (action == null) View.GONE else View.VISIBLE)
+            if (action == null) continue
+            val control = when (action) {
+                WorkshopWidgetAction.PREVIOUS -> WorkshopActionIcon(R.drawable.ic_player_previous,
+                    widgetText(lang, "上一首", "Previous track", "前の曲"), WidgetActionReceiver.ACTION_PREV)
+                WorkshopWidgetAction.PLAY_PAUSE -> if (snapshot.isPlaying) WorkshopActionIcon(R.drawable.ic_player_pause,
+                    widgetText(lang, "暂停", "Pause", "一時停止"), WidgetActionReceiver.ACTION_PLAY_PAUSE)
+                else WorkshopActionIcon(R.drawable.ic_player_play,
+                    widgetText(lang, "播放", "Play", "再生"), WidgetActionReceiver.ACTION_PLAY_PAUSE)
+                WorkshopWidgetAction.NEXT -> WorkshopActionIcon(R.drawable.ic_player_next,
+                    widgetText(lang, "下一首", "Next track", "次の曲"), WidgetActionReceiver.ACTION_NEXT)
+                WorkshopWidgetAction.FAVORITE -> WorkshopActionIcon(
+                    if (snapshot.isFavorite) R.drawable.ic_player_favorite_on else R.drawable.ic_player_favorite,
+                    if (snapshot.isFavorite) tr("unfavorite", "取消收藏") else tr("favorite", "收藏"),
+                    WidgetActionReceiver.ACTION_TOGGLE_FAVORITE,
+                )
+            }
+            val highlighted = action == WorkshopWidgetAction.PLAY_PAUSE || action == WorkshopWidgetAction.FAVORITE && snapshot.isFavorite
+            views.setImageViewBitmap(id, WidgetThemeEngine.renderTintedIconBitmap(
+                ContextCompat.getDrawable(context, control.icon), sizePx = 56,
+                tintColor = if (highlighted) spec.accent else spec.foreground,
+            ))
+            views.setContentDescription(id, control.label)
+            views.setOnClickPendingIntent(id, if (current == null) open else actionPendingIntent(context, control.action, 120 + action.ordinal))
+        }
+        return views
+    }
+
+    private fun workshopTexture(pack: WorkshopPack): Bitmap? {
+        workshopTextureCache.get(pack)?.let { return it }
+        return runCatching {
+            val bytes = pack.read(WORKSHOP_WIDGET_BACKGROUND) ?: return null
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val scale = minOf(1f, 480f / bitmap.width, 240f / bitmap.height)
+            val texture = if (scale == 1f) bitmap else Bitmap.createScaledBitmap(
+                bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true,
+            )
+            workshopTextureCache.put(pack, texture)
+            texture
+        }.getOrNull()
     }
 
     private fun resolveTierFromOptions(options: Bundle, fallbackTier: WidgetLayoutTier): WidgetLayoutTier {

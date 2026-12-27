@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="widget_workshop_label">工坊小部件</string>
+    <string name="widget_workshop_description">使用 Aura 工坊插件显示播放状态与控制按钮</string>
     <string name="widget_player_label">播放控制</string>
     <string name="widget_player_description">多尺寸音乐控制，同步正在播放主题</string>
     <string name="widget_cover_label">大封面播放</string>

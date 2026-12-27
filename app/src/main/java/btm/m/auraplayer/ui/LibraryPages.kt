@@ -193,7 +193,12 @@ fun Artwork(
 private fun durationText(ms: Long): String = "${ms / 60000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
 
 internal fun Song.shouldShowVipBadge(settings: btm.m.auraplayer.data.Appearance): Boolean =
-    cloud && vip && if (provider == btm.m.auraplayer.data.PROVIDER_QQ) settings.qqShowVipBadge else settings.neteaseShowVipBadge
+    vip && when {
+        workshopPluginId != null -> true
+        !cloud -> false
+        provider == btm.m.auraplayer.data.PROVIDER_QQ -> settings.qqShowVipBadge
+        else -> settings.neteaseShowVipBadge
+    }
 
 @Composable
 internal fun SongVipBadge(
@@ -658,12 +663,18 @@ fun SongsPage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             rowItems.forEach { (label, target) ->
+                                val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+                                    cornerRadius = 22.dp,
+                                    squircle = false,
+                                    containerColor = Color(palette.card),
+                                ) { onOpenSecondary(target) }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .then(sourceModifier)
                                         .clip(RoundedCornerShape(22.dp))
                                         .background(Color(palette.card))
-                                        .clickable { onOpenSecondary(target) }
+                                        .clickable(onClick = seamlessClick)
                                         .padding(horizontal = 10.dp, vertical = 14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -692,12 +703,18 @@ fun SongsPage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             rowItems.forEach { (label, target) ->
+                                val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+                                    cornerRadius = 18.dp,
+                                    squircle = false,
+                                    containerColor = scheme.secondaryContainer,
+                                ) { onOpenSecondary(target) }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .then(sourceModifier)
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(scheme.secondaryContainer)
-                                        .clickable { onOpenSecondary(target) }
+                                        .clickable(onClick = seamlessClick)
                                         .padding(horizontal = 10.dp, vertical = 14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -770,7 +787,8 @@ internal fun DownloadedMusicPage(model: AuraViewModel, padding: PaddingValues) {
 
 @Composable
 fun CollectionTile(title: String, subtitle: String, art: String, modifier: Modifier = Modifier, circular: Boolean = false, foreground: Color = MiuixTheme.colorScheme.onSurface, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(2.dp)) {
+    val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 18.dp, onClick = onClick)
+    Column(modifier.then(sourceModifier).clip(RoundedCornerShape(18.dp)).clickable(onClick = seamlessClick).padding(2.dp)) {
         Artwork(art, Modifier.fillMaxWidth().aspectRatio(1f), circular)
         Text(title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
         Text(subtitle, style = MiuixTheme.textStyles.body2, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -782,7 +800,7 @@ fun CollectionTile(title: String, subtitle: String, art: String, modifier: Modif
 fun AlbumsArtistsPage(model: AuraViewModel, padding: PaddingValues, tab: Int) {
     val collections = remember(model.songs, tab) {
         if (tab == 0) model.songs.groupBy { "${it.volume}:${it.albumId}:${it.album}" }.map { (key, tracks) ->
-            MusicCollection("album:$key", tracks.first().album, tracks.first().artist, tracks.sortedBy { it.track }, tracks.first().artwork)
+            MusicCollection("album:$key", tracks.first().album, tracks.first().artist, sortLocalAlbumTracks(tracks), tracks.first().artwork)
         }.sortedBy { it.title }
         else model.songs.groupBy { "${it.volume}:${it.artistId}:${it.artist}" }.map { (key, tracks) ->
             MusicCollection("artist:$key", tracks.first().artist, "${tracks.size} ${tr("song_count", "首歌曲")}", tracks, tracks.first().artwork)
@@ -793,7 +811,7 @@ fun AlbumsArtistsPage(model: AuraViewModel, padding: PaddingValues, tab: Int) {
         if (collections.isEmpty()) item { EmptyState(tr("no_collections", "暂无内容"), tr("library_content_hint", "本地音乐会自动归类到这里")) }
         items(collections.chunked(layout.gridColumns)) { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(if (layout.tablet) 12.dp else 14.dp)) {
-                pair.forEach { collection -> CollectionTile(collection.title, collection.subtitle, collection.artwork, Modifier.weight(1f), tab == 1) { model.openCollection(collection) } }
+                pair.forEach { collection -> CollectionTile(collection.title, collection.subtitle, collection.artwork, Modifier.weight(1f), circular = false) { model.openCollection(collection) } }
                 repeat(layout.gridColumns - pair.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -2141,7 +2159,11 @@ fun LocalPlaylistsPage(model: AuraViewModel, padding: PaddingValues) {
             items(playlists, key = { it.id }) { playlist ->
                 val tracks = remember(playlist, model.songs, workshopState.installed) { model.localPlaylistTracks(playlist) }
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
-                    Row(Modifier.fillMaxWidth().clickable { model.openCollection(MusicCollection("playlist:${playlist.id}", playlist.name, "", tracks)) }
+                    val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+                        cornerRadius = 26.dp,
+                        useAmbientCard = true,
+                    ) { model.openCollection(MusicCollection("playlist:${playlist.id}", playlist.name, "", tracks)) }
+                    Row(Modifier.fillMaxWidth().then(sourceModifier).clickable(onClick = seamlessClick)
                         .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Artwork(tracks.firstOrNull()?.artwork.orEmpty(), Modifier.size(50.dp), cornerRadius = ListArtworkCornerRadius)
                         Column(Modifier.weight(1f).padding(start = 14.dp)) {

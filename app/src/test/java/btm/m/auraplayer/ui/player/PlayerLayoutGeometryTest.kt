@@ -184,6 +184,13 @@ class PlayerLayoutGeometryTest {
         assertEquals(0f, computeMotionCoverOverlayAlpha(expansion = 1f, lyricsProgress = 0f, mixActive = true, spatialActive = false), 0.0001f)
         assertEquals(0f, computeMotionCoverOverlayAlpha(expansion = 1f, lyricsProgress = 0f, mixActive = false, spatialActive = true), 0.0001f)
 
+        assertFalse(shouldMountMotionCoverVideo("/cache/am/cover.mp4", motionPlaying = false, motionOverlayAlpha = 0f, motionMountReady = false, spatialOverlayActive = false, wasMounted = false))
+        assertFalse(shouldMountMotionCoverVideo("/cache/am/cover.mp4", motionPlaying = true, motionOverlayAlpha = 0.5f, motionMountReady = false, spatialOverlayActive = false, wasMounted = false))
+        assertTrue(shouldMountMotionCoverVideo("/cache/am/cover.mp4", motionPlaying = true, motionOverlayAlpha = 1f, motionMountReady = true, spatialOverlayActive = false, wasMounted = false))
+        assertTrue(shouldMountMotionCoverVideo("/cache/am/cover.mp4", motionPlaying = false, motionOverlayAlpha = 0.3f, motionMountReady = false, spatialOverlayActive = false, wasMounted = true))
+        assertFalse(shouldMountMotionCoverVideo("/cache/am/cover.mp4", motionPlaying = false, motionOverlayAlpha = 0f, motionMountReady = false, spatialOverlayActive = false, wasMounted = true))
+        assertFalse(shouldMountMotionCoverVideo("/cache/am/cover.mp4", motionPlaying = true, motionOverlayAlpha = 1f, motionMountReady = true, spatialOverlayActive = true, wasMounted = true))
+
         assertTrue(shouldShowSpatialCoverButton(spatialCoverEnabled = true, appleMusicAnimatedCoverEnabled = false, motionVideoPath = null))
         assertTrue(shouldShowSpatialCoverButton(spatialCoverEnabled = true, appleMusicAnimatedCoverEnabled = true, motionVideoPath = null))
         assertFalse(shouldShowSpatialCoverButton(spatialCoverEnabled = true, appleMusicAnimatedCoverEnabled = true, motionVideoPath = "/cache/am/cover.mp4"))

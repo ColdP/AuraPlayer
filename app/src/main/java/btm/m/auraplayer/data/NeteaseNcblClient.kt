@@ -1,34 +1,103 @@
 // NCBL v3 telemetry encryption and upload following NeteaseCloudMusicApiEnhanced/api-enhanced.
 package btm.m.auraplayer.data
 
+import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
-import java.util.zip.GZIPOutputStream
 
 internal object NeteaseNcblClient {
     private const val UPLOAD_URL = "https://clientlog3.music.163.com/api/clientlog/encrypt/upload?multiupload=true"
+    private const val DEVICE_NAME_PATH = "/api/deviceinfo/center/upload"
+    private const val DEFAULT_EAPI_ORIGIN = "https://interfacepc.music.163.com"
+    internal const val DEFAULT_DEVICE_NAME = "AuraPlayer"
+
+    private const val DESKTOP_APP_VERSION = "3.1.35"
+    private const val DESKTOP_VERSION_CODE = "205293"
+    private const val DESKTOP_OS_VERSION = "Microsoft-Windows-10-Professional-build-19045-64bit"
+    private const val DESKTOP_CHANNEL = "netease"
+    private const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/$DESKTOP_APP_VERSION"
+
+    private const val DEVICE_NAME_MAX_LENGTH = 32
+    private const val DEVICE_ID_SALT = "auraplayer-scrobble-device:"
+    private const val DEVICE_NAME_RETRY_MS = 60L * 60L * 1000L
+
     private const val NCBL_VERSION = 3
     private const val HEADER_FIXED_LEN = 70
     private const val META_BLOCK_TYPE = 0x4343
     private const val DEFAULT_MAX_FRAME = 0x8000
+    private const val ZSTD_BLOCK_MAX = 128 * 1024
+    private const val MAX_BODY_SIZE = 512 * 1024
     private const val FIELD_SEP = "\u0001"
+    private const val COOKIE_HEX_DIGITS = "0123456789ABCDEF"
+    private const val COOKIE_UNRESERVED = "-_.!~*'()"
+    private const val UPPER_HEX_DIGITS = "0123456789ABCDEF"
 
     private val SIGMA = intArrayOf(0x61707865, 0x3320646e, 0x79622d32, 0x6b206574)
     private val RSA_N = BigInteger("fd90bd466ff9bc8a3fec2fbcf263b90d5c564879fa5d7aab89b31c1d5cb4139d", 16)
     private val RSA_E = BigInteger.valueOf(65537L)
     private val random = SecureRandom()
+    private val deviceNaming = DeviceNamingCache()
+
+    internal class DeviceNamingCache(private val retryAfterMs: Long = DEVICE_NAME_RETRY_MS) {
+        private var namedDeviceId: String? = null
+        private var failedDeviceId: String? = null
+        private var failedAtMs = 0L
+
+        @Synchronized
+        fun shouldName(deviceId: String, nowMs: Long): Boolean {
+            if (namedDeviceId == deviceId) return false
+            val sinceFailure = nowMs - failedAtMs
+            return failedDeviceId != deviceId || sinceFailure < 0L || sinceFailure >= retryAfterMs
+        }
+
+        @Synchronized
+        fun record(deviceId: String, named: Boolean, nowMs: Long) {
+            if (named) {
+                namedDeviceId = deviceId
+                failedDeviceId = null
+            } else {
+                failedDeviceId = deviceId
+                failedAtMs = nowMs
+            }
+        }
+    }
+
+    internal fun sanitizeDeviceName(raw: String): String {
+        val printable = raw.filterNot { it.isISOControl() }.trim()
+        if (printable.isEmpty()) return DEFAULT_DEVICE_NAME
+        if (printable.length <= DEVICE_NAME_MAX_LENGTH) return printable
+        val end = if (printable[DEVICE_NAME_MAX_LENGTH - 1].isHighSurrogate()) {
+            DEVICE_NAME_MAX_LENGTH - 1
+        } else {
+            DEVICE_NAME_MAX_LENGTH
+        }
+        return printable.substring(0, end).trimEnd().ifEmpty { DEFAULT_DEVICE_NAME }
+    }
+
+    internal fun deriveDeviceId(musicU: String, deviceName: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((DEVICE_ID_SALT + deviceName + '\u0000' + musicU).toByteArray(Charsets.UTF_8))
+        return buildString(32) {
+            for (index in 0 until 16) {
+                val value = digest[index].toInt() and 0xff
+                append(UPPER_HEX_DIGITS[value ushr 4]).append(UPPER_HEX_DIGITS[value and 0x0f])
+            }
+        }
+    }
 
     fun scrobbleV1(
         client: OkHttpClient,
@@ -38,10 +107,14 @@ internal object NeteaseNcblClient {
         totalSec: Int,
         sourceId: String,
         sourceName: String = "list",
-        bitrateKbps: Int = 320,
-        level: String = "exhigh",
+        @Suppress("UNUSED_PARAMETER") bitrateKbps: Int = 320,
+        @Suppress("UNUSED_PARAMETER") level: String = "exhigh",
         endReason: String = "playend",
         uploadOrigin: String = "https://clientlog3.music.163.com",
+        deviceName: String = DEFAULT_DEVICE_NAME,
+        eapiOrigin: String = DEFAULT_EAPI_ORIGIN,
+        nowMs: Long = System.currentTimeMillis(),
+        namingCache: DeviceNamingCache = deviceNaming,
     ): JSONObject {
         val cookies = parseCookies(rawCookie)
         val musicU = cookies["MUSIC_U"].orEmpty()
@@ -50,55 +123,56 @@ internal object NeteaseNcblClient {
         val safePlayed = playedSec.coerceAtLeast(1)
         val safeTotal = totalSec.coerceAtLeast(safePlayed)
         val resolvedSourceId = sourceId.ifBlank { songId.toString() }
-        val appVersion = cookies["appver"].orEmpty().ifBlank { "3.1.35" }
-        val appVersionCode = cookies["versioncode"].orEmpty().ifBlank { "205293" }
-        val channel = cookies["channel"].orEmpty().ifBlank { "netease" }
-        val vipType = cookies["vipType"].orEmpty()
-        val cid = cookies["WNMCID"].orEmpty().ifBlank {
-            val hex = ByteArray(3).also(random::nextBytes).joinToString("") { "%02x".format(it) }
-            "$hex.${System.currentTimeMillis()}.01.0"
-        }
-        val osver = cookies["osver"].orEmpty().ifBlank { "Microsoft-Windows-10-Professional-build-19045-64bit" }
-        val metaJson = buildMetaJson(cookies, musicU, cid, appVersion, appVersionCode, channel, osver)
-        val cookieHeader = buildCookieHeader(cookies, musicU, cid, appVersion, appVersionCode, channel, osver)
+        val resolvedSourceName = sourceName.ifBlank { "list" }
+        val resolvedDeviceName = sanitizeDeviceName(deviceName)
+        val deviceId = deriveDeviceId(musicU, resolvedDeviceName)
+        val csrf = cookies["__csrf"].orEmpty()
 
-        val nowSec = System.currentTimeMillis() / 1000L
+        nameDeviceIfNeeded(
+            client = client,
+            eapiOrigin = eapiOrigin,
+            musicU = musicU,
+            csrf = csrf,
+            deviceId = deviceId,
+            deviceName = resolvedDeviceName,
+            nowMs = nowMs,
+            namingCache = namingCache,
+        )
+
+        val profile = buildProfile(cookies, musicU, deviceId, resolvedDeviceName, nowMs)
+        val metaJson = JSONObject().apply {
+            profile.forEach { (key, value) -> put(key, value) }
+        }.toString()
+        val cookieHeader = buildCookieHeader(profile)
+
+        val nowSec = nowMs / 1000L
         val plvJson = buildPlv(
             songId = songId,
             sourceId = resolvedSourceId,
-            sourceName = sourceName,
+            sourceName = resolvedSourceName,
             totalSec = safeTotal,
-            bitrateKbps = bitrateKbps.coerceAtLeast(128),
-            level = level.ifBlank { "exhigh" },
-            appVersion = appVersion,
-            appVersionCode = appVersionCode,
-            channel = channel,
-            vipType = vipType,
         )
         val pldJson = buildPld(
             songId = songId,
             sourceId = resolvedSourceId,
-            sourceName = sourceName,
+            sourceName = resolvedSourceName,
             playedSec = safePlayed.coerceAtMost(safeTotal),
             totalSec = safeTotal,
-            bitrateKbps = bitrateKbps.coerceAtLeast(128),
-            level = level.ifBlank { "exhigh" },
             endReason = endReason.ifBlank { "playend" },
-            appVersion = appVersion,
-            appVersionCode = appVersionCode,
-            channel = channel,
-            vipType = vipType,
         )
 
         val plvBody = "${nowSec}${FIELD_SEP}_plv${FIELD_SEP}$plvJson"
         val pldBody = "${nowSec}${FIELD_SEP}_pld${FIELD_SEP}$pldJson"
-        val uploadUrl = if (uploadOrigin == "https://clientlog3.music.163.com") UPLOAD_URL
-        else uploadOrigin.trimEnd('/') + "/api/clientlog/encrypt/upload?multiupload=true"
+        val uploadUrl = if (uploadOrigin == "https://clientlog3.music.163.com") {
+            UPLOAD_URL
+        } else {
+            uploadOrigin.trimEnd('/') + "/api/clientlog/encrypt/upload?multiupload=true"
+        }
 
-        val plvResult = upload(client, uploadUrl, metaJson, plvBody, cookieHeader, appVersion)
+        val plvResult = upload(client, uploadUrl, metaJson, plvBody, cookieHeader)
         if (!plvResult.first) throw CloudApiException(plvResult.second.optInt("code", 500), "NCBL_PLV_FAILED")
 
-        val pldResult = upload(client, uploadUrl, metaJson, pldBody, cookieHeader, appVersion)
+        val pldResult = upload(client, uploadUrl, metaJson, pldBody, cookieHeader)
         if (!pldResult.first) throw CloudApiException(pldResult.second.optInt("code", 500), "NCBL_PLD_FAILED")
 
         return JSONObject()
@@ -106,21 +180,33 @@ internal object NeteaseNcblClient {
             .put("data", "ok")
     }
 
-    internal fun encryptNcbl(meta: String, body: String): ByteArray {
+    internal fun encryptNcbl(
+        meta: String,
+        body: String,
+        keyAOverride: ByteArray? = null,
+        uuidOverride: ByteArray? = null,
+        baseSeqOverride: Int? = null,
+    ): ByteArray {
         val metaBytes = meta.toByteArray(Charsets.UTF_8)
         val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        require(bodyBytes.size <= MAX_BODY_SIZE) { "NCBL body too large" }
 
-        val keyA = ByteArray(32).also(random::nextBytes)
+        val keyA = keyAOverride?.copyOf() ?: ByteArray(32).also(random::nextBytes)
+        require(keyA.size == 32) { "invalid NCBL keyA" }
         if ((keyA[0].toInt() and 0xff) >= 0xa3) keyA[0] = 0xa2.toByte()
         val keyB = rsaWrap(keyA)
 
-        val uuid = ByteArray(16).also(random::nextBytes)
-        uuid[6] = ((uuid[6].toInt() and 0x0f) or 0x40).toByte()
-        uuid[8] = ((uuid[8].toInt() and 0x3f) or 0x80).toByte()
+        val uuid = uuidOverride?.copyOf() ?: ByteArray(16).also {
+            random.nextBytes(it)
+            it[6] = ((it[6].toInt() and 0x0f) or 0x40).toByte()
+            it[8] = ((it[8].toInt() and 0x3f) or 0x80).toByte()
+        }
+        require(uuid.size == 16) { "invalid NCBL uuid" }
 
         val nonce = uuid.copyOfRange(0, 12)
-        val counter = (readIntLE(uuid, 12) ushr 2)
-        val baseSeq = (random.nextInt(0x10000) and 0xffff)
+        val counter = readIntLE(uuid, 12) ushr 2
+        val baseSeq = baseSeqOverride ?: (random.nextInt(0x10000) and 0xffff)
+        require(baseSeq in 0..0xffff) { "NCBL sequence must fit in 16 bits" }
 
         val metaCipher = chacha20(keyB, counter, nonce, metaBytes)
         val metaBlock = ByteBuffer.allocate(4 + metaCipher.size).order(ByteOrder.LITTLE_ENDIAN).apply {
@@ -129,8 +215,9 @@ internal object NeteaseNcblClient {
             put(metaCipher)
         }.array()
         val headerLen = HEADER_FIXED_LEN + metaBlock.size
+        require(headerLen <= 0xffff) { "NCBL meta too large" }
 
-        val compressed = gzip(bodyBytes)
+        val compressed = zstdRawFrame(bodyBytes)
         val trailingOut = ByteArrayOutputStream()
         var seq = baseSeq
         var offset = 0
@@ -167,6 +254,42 @@ internal object NeteaseNcblClient {
             System.arraycopy(metaBlock, 0, this, header.size, metaBlock.size)
             System.arraycopy(trailing, 0, this, header.size + metaBlock.size, trailing.size)
         }
+    }
+
+    /**
+     * Wraps [input] in a valid RFC 8878 Zstandard frame using raw blocks only.
+     * NetEase clientlog3 acknowledges gzip bodies with HTTP 200 but silently drops them;
+     * Zstd frames are required for plays to be counted in official listening reports.
+     */
+    internal fun zstdRawFrame(input: ByteArray): ByteArray {
+        val chunks = if (input.isEmpty()) {
+            listOf(ByteArray(0))
+        } else {
+            ArrayList<ByteArray>((input.size + ZSTD_BLOCK_MAX - 1) / ZSTD_BLOCK_MAX).apply {
+                var start = 0
+                while (start < input.size) {
+                    val end = minOf(start + ZSTD_BLOCK_MAX, input.size)
+                    add(input.copyOfRange(start, end))
+                    start = end
+                }
+            }
+        }
+        val totalSize = 4 + 1 + 4 + chunks.sumOf { 3 + it.size }
+        val buffer = ByteBuffer.allocate(totalSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putInt(0xFD2FB528.toInt())
+            // Single_Segment_flag = 1, Frame_Content_Size_flag = 2 (4-byte FCS, no window descriptor)
+            put(0xA0.toByte())
+            putInt(input.size)
+            chunks.forEachIndexed { index, chunk ->
+                val last = if (index == chunks.lastIndex) 1 else 0
+                val blockHeader = last or (chunk.size shl 3)
+                put((blockHeader and 0xff).toByte())
+                put(((blockHeader ushr 8) and 0xff).toByte())
+                put(((blockHeader ushr 16) and 0xff).toByte())
+                put(chunk)
+            }
+        }
+        return buffer.array()
     }
 
     internal fun rsaWrap(keyA: ByteArray): ByteArray {
@@ -233,10 +356,62 @@ internal object NeteaseNcblClient {
             ((bytes[offset + 2].toInt() and 0xff) shl 16) or
             ((bytes[offset + 3].toInt() and 0xff) shl 24)
 
-    private fun gzip(bytes: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream()
-        GZIPOutputStream(out).use { it.write(bytes) }
-        return out.toByteArray()
+    private fun nameDeviceIfNeeded(
+        client: OkHttpClient,
+        eapiOrigin: String,
+        musicU: String,
+        csrf: String,
+        deviceId: String,
+        deviceName: String,
+        nowMs: Long,
+        namingCache: DeviceNamingCache,
+    ) {
+        if (!namingCache.shouldName(deviceId, nowMs)) return
+        val named = try {
+            val requestId = "${nowMs}_${random.nextInt(10_000).toString().padStart(4, '0')}"
+            val headerMap = linkedMapOf(
+                "osver" to DESKTOP_OS_VERSION,
+                "deviceId" to deviceId,
+                "os" to "pc",
+                "appver" to "$DESKTOP_APP_VERSION.$DESKTOP_VERSION_CODE",
+                "versioncode" to "140",
+                "mobilename" to deviceName,
+                "buildver" to (nowMs / 1000L).toString(),
+                "resolution" to "1920x1080",
+                "__csrf" to csrf,
+                "channel" to DESKTOP_CHANNEL,
+                "requestId" to requestId,
+                "MUSIC_U" to musicU,
+            )
+            val headerJson = JSONObject().apply {
+                headerMap.forEach { (key, value) -> put(key, value) }
+            }
+            val payload = JSONObject()
+                .put("deviceName", deviceName)
+                .put("header", headerJson)
+                .put("e_r", false)
+            val encrypted = NeteaseCrypto.eapi(DEVICE_NAME_PATH, payload.toString())
+            val formBody = FormBody.Builder().apply {
+                encrypted.forEach { (key, value) -> add(key, value) }
+            }.build()
+            val cookieHeader = headerMap.entries.joinToString("; ") { (key, value) ->
+                "${encodeCookiePart(key)}=${encodeCookiePart(value)}"
+            }
+            val url = eapiOrigin.trimEnd('/') + DEVICE_NAME_PATH.replaceFirst("/api/", "/eapi/")
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Cookie", cookieHeader)
+                .post(formBody)
+                .build()
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                response.isSuccessful && runCatching { JSONObject(raw).optInt("code", -1) == 200 }.getOrDefault(false)
+            }
+        } catch (_: Exception) {
+            false
+        }
+        namingCache.record(deviceId, named, System.currentTimeMillis())
     }
 
     private fun upload(
@@ -245,7 +420,6 @@ internal object NeteaseNcblClient {
         metaJson: String,
         body: String,
         cookieHeader: String,
-        appVersion: String,
     ): Pair<Boolean, JSONObject> {
         val payload = encryptNcbl(metaJson, body)
         val pid = 10000 + random.nextInt(90000)
@@ -257,13 +431,13 @@ internal object NeteaseNcblClient {
             .addFormDataPart(
                 "file",
                 fileName,
-                payload.toRequestBody("application/octet-stream".toMediaType()),
+                payload.toRequestBody("multipart/form-data".toMediaType()),
             )
             .build()
         val request = Request.Builder()
             .url(url)
             .header("Referer", "https://music.163.com/di")
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/$appVersion")
+            .header("User-Agent", DESKTOP_USER_AGENT)
             .header("Accept-Language", "zh-CN,zh;q=0.8")
             .header("Cookie", cookieHeader)
             .post(multipart)
@@ -283,115 +457,88 @@ internal object NeteaseNcblClient {
         raw.split(';').map { it.trim() }.filter { '=' in it }
             .associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
 
-    private fun buildCookieHeader(
+    internal fun buildProfile(
         cookies: Map<String, String>,
         musicU: String,
-        cid: String,
-        appVersion: String,
-        appVersionCode: String,
-        channel: String,
-        osver: String,
-    ): String = listOf(
-        "JSESSIONID-WYYY=${cookies["JSESSIONID-WYYY"].orEmpty()}",
-        "MUSIC_U=$musicU",
-        "NMTID=${cookies["NMTID"].orEmpty()}",
-        "WEVNSM=${cookies["WEVNSM"].orEmpty().ifBlank { "1.0.0" }}",
-        "WNMCID=$cid",
-        "__csrf=${cookies["__csrf"].orEmpty()}",
-        "__remember_me=true",
-        "_iuqxldmzr_=33",
-        "_ntes_nnid=${cookies["_ntes_nnid"].orEmpty().ifBlank { "," }}",
-        "_ntes_nuid=${cookies["_ntes_nuid"].orEmpty()}",
-        "appver=$appVersion.$appVersionCode",
-        "channel=$channel",
-        "clientSign=${cookies["clientSign"].orEmpty()}",
-        "deviceId=${cookies["deviceId"] ?: cookies["sDeviceId"].orEmpty()}",
-        "mode=${cookies["mode"] ?: cookies["mobilename"].orEmpty()}",
-        "ntes_kaola_ad=1",
-        "os=pc",
-        "osver=$osver",
-    ).joinToString("; ")
+        deviceId: String,
+        deviceName: String,
+        nowMs: Long,
+    ): LinkedHashMap<String, String> = linkedMapOf(
+        "JSESSIONID-WYYY" to cookies["JSESSIONID-WYYY"].orEmpty(),
+        "MUSIC_U" to musicU,
+        "NMTID" to cookies["NMTID"].orEmpty(),
+        "WEVNSM" to "1.0.0",
+        "WNMCID" to cookies["WNMCID"].orEmpty().ifBlank { "${deviceId.take(6).lowercase(Locale.ROOT)}.$nowMs.01.0" },
+        "__csrf" to cookies["__csrf"].orEmpty(),
+        "_iuqxldmzr_" to "33",
+        "_ntes_nnid" to cookies["_ntes_nnid"].orEmpty().ifBlank { "," },
+        "_ntes_nuid" to cookies["_ntes_nuid"].orEmpty(),
+        "appver" to "$DESKTOP_APP_VERSION.$DESKTOP_VERSION_CODE",
+        "channel" to DESKTOP_CHANNEL,
+        "clientSign" to "",
+        "deviceId" to deviceId,
+        "mode" to deviceName,
+        "ntes_kaola_ad" to "1",
+        "os" to "pc",
+        "osver" to DESKTOP_OS_VERSION,
+    )
 
-    private fun buildMetaJson(
-        cookies: Map<String, String>,
-        musicU: String,
-        cid: String,
-        appVersion: String,
-        appVersionCode: String,
-        channel: String,
-        osver: String,
-    ): String = JSONObject()
-        .put("JSESSIONID-WYYY", cookies["JSESSIONID-WYYY"].orEmpty())
-        .put("MUSIC_U", musicU)
-        .put("NMTID", cookies["NMTID"].orEmpty())
-        .put("WEVNSM", cookies["WEVNSM"].orEmpty().ifBlank { "1.0.0" })
-        .put("WNMCID", cid)
-        .put("__csrf", cookies["__csrf"].orEmpty())
-        .put("_iuqxldmzr_", "33")
-        .put("_ntes_nnid", cookies["_ntes_nnid"].orEmpty().ifBlank { "," })
-        .put("_ntes_nuid", cookies["_ntes_nuid"].orEmpty())
-        .put("appver", "$appVersion.$appVersionCode")
-        .put("channel", channel)
-        .put("clientSign", cookies["clientSign"].orEmpty())
-        .put("deviceId", cookies["deviceId"] ?: cookies["sDeviceId"].orEmpty())
-        .put("mode", cookies["mode"] ?: cookies["mobilename"].orEmpty())
-        .put("ntes_kaola_ad", "1")
-        .put("os", "pc")
-        .put("osver", osver)
-        .toString()
+    internal fun buildCookieHeader(profile: Map<String, String>): String {
+        val cookies = LinkedHashMap(profile)
+        cookies["__remember_me"] = "true"
+        return cookies.entries.joinToString("; ") { (name, value) ->
+            "$name=${if (value.all(::isRawCookieChar)) value else encodeCookiePart(value)}"
+        }
+    }
+
+    private fun isRawCookieChar(char: Char): Boolean = char in '!'..'~' && char != ';'
+
+    private fun encodeCookiePart(value: String): String = buildString {
+        value.toByteArray(Charsets.UTF_8).forEach { byte ->
+            val code = byte.toInt() and 0xff
+            val char = code.toChar()
+            if (code < 0x80 && (char.isLetterOrDigit() || char in COOKIE_UNRESERVED)) {
+                append(char)
+            } else {
+                append('%').append(COOKIE_HEX_DIGITS[code shr 4]).append(COOKIE_HEX_DIGITS[code and 0x0f])
+            }
+        }
+    }
+
+    private fun commonRecordJson(
+        songId: Long,
+        sourceId: String,
+        sourceName: String,
+        totalSec: Int,
+    ): JSONObject = JSONObject()
+        .put("mode", "circulation")
+        .put("download", 0)
+        .put("alg", "")
+        .put("status", "front")
+        .put("id", songId.toString())
+        .put("type", "song")
+        .put("is_listentogether", 0)
+        .put("source", sourceName)
+        .put("is_heart", 0)
+        .put("resource_ratio", "")
+        .put("resource_time", totalSec)
+        .put("musiceffect_id", "")
+        .put("file", 4)
+        .put("rightSource", 0)
+        .put("sourceId", sourceId)
+        .put("sourcetype", "track")
+        .put("libra_abt", "")
+        .put("channel", DESKTOP_CHANNEL)
+        .put("curStartChannel", "")
 
     private fun buildPlv(
         songId: Long,
         sourceId: String,
         sourceName: String,
         totalSec: Int,
-        bitrateKbps: Int,
-        level: String,
-        appVersion: String,
-        appVersionCode: String,
-        channel: String,
-        vipType: String,
-    ): String {
-        val now = System.currentTimeMillis()
-        val addRefer = "[F:63][$now#933#$appVersion#$appVersionCode#c9156c3][e][2][23][cell_pc_songlist_song:2|page_pc_songlist_songflow|page_mine_like_music][$songId:song:x:x|:::|$sourceId:list::]"
-        val multiRefers = JSONArray(
-            listOf(
-                "[F:26][s][18][_ai]",
-                "[F:26][s][12][_ai]",
-                "[F:63][$now#933#$appVersion#$appVersionCode#c9156c3][e][2][8][cell_pc_main_tab_entrance:6|page_pc_main_tab][我喜欢的音乐:spm::|:::]",
-                "[F:26][s][5][_ai]",
-                "[F:26][s][0][_ai]",
-            ),
-        )
-        return JSONObject()
-            .put("mode", "circulation")
-            .put("download", 0)
-            .put("alg", "")
-            .put("status", "front")
-            .put("id", songId.toString())
-            .put("bitrate", bitrateKbps)
-            .put("type", "song")
-            .put("is_listentogether", 0)
-            .put("source", sourceName)
-            .put("is_heart", 0)
-            .put("resource_ratio", "")
-            .put("resource_time", totalSec)
-            .put("musiceffect_id", "")
-            .put("app_mode", 2)
-            .put("bitrate_level", level)
-            .put("_addrefer", addRefer)
-            .put("_multirefers", multiRefers)
-            .put("vipType", vipType)
-            .put("fee", 1)
-            .put("file", 4)
-            .put("rightSource", 0)
-            .put("sourceId", sourceId)
-            .put("sourcetype", "track")
-            .put("libra_abt", "")
-            .put("channel", channel)
-            .put("curStartChannel", "")
-            .toString()
-    }
+    ): String = commonRecordJson(songId, sourceId, sourceName, totalSec)
+        .put("app_mode", 2)
+        .toString()
 
     private fun buildPld(
         songId: Long,
@@ -399,57 +546,11 @@ internal object NeteaseNcblClient {
         sourceName: String,
         playedSec: Int,
         totalSec: Int,
-        bitrateKbps: Int,
-        level: String,
         endReason: String,
-        appVersion: String,
-        appVersionCode: String,
-        channel: String,
-        vipType: String,
-    ): String {
-        val now = System.currentTimeMillis()
-        val addRefer = "[F:63][$now#616#$appVersion#$appVersionCode#c9156c3][e][2][92][btn_pc_cover_play|cell_pc_songlist_song:6|page_pc_songlist_songflow|page_mine_like_music][:::|$songId:song:x:x|:::|$sourceId:list::]"
-        val multiRefers = JSONArray(
-            listOf(
-                "[F:26][s][87][_ai]",
-                "[F:26][s][81][_ai]",
-                "[F:26][s][75][_ai]",
-                "[F:26][s][69][_ai]",
-                "[F:26][s][63][_ai]",
-            ),
-        )
-        return JSONObject()
-            .put("mode", "circulation")
-            .put("download", 0)
-            .put("alg", "")
-            .put("status", "front")
-            .put("id", songId.toString())
-            .put("time", playedSec)
-            .put("type", "song")
-            .put("is_listentogether", 0)
-            .put("source", sourceName)
-            .put("is_heart", 0)
-            .put("realtime", playedSec)
-            .put("resource_ratio", "")
-            .put("resource_time", totalSec)
-            .put("musiceffect_id", "1001")
-            .put("app_mode", 1)
-            .put("lyriceffect", "default")
-            .put("displayMode", "classic")
-            .put("bitrate", bitrateKbps)
-            .put("bitrate_level", level)
-            .put("_addrefer", addRefer)
-            .put("_multirefers", multiRefers)
-            .put("vipType", vipType)
-            .put("fee", 8)
-            .put("file", 4)
-            .put("rightSource", 0)
-            .put("sourceId", sourceId)
-            .put("sourcetype", "track")
-            .put("end", endReason)
-            .put("libra_abt", "")
-            .put("channel", channel)
-            .put("curStartChannel", "")
-            .toString()
-    }
+    ): String = commonRecordJson(songId, sourceId, sourceName, totalSec)
+        .put("app_mode", 1)
+        .put("time", playedSec)
+        .put("realtime", playedSec)
+        .put("end", endReason)
+        .toString()
 }

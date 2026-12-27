@@ -113,10 +113,8 @@ internal fun CloudHomePage(
             model.loadCloudRecommendedSingles(refresh > 0, previous)
         }
     }
-    LaunchedEffect(user?.userId) {
-        if (user != null && model.roamingPreviewSong == null) {
-            model.refreshRoamingPreview()
-        }
+    LaunchedEffect(user?.userId, homeRefresh) {
+        if (user != null) model.refreshRadioPreviews()
     }
     val recommendedKeys = remember(singles.tracks) { singles.tracks.mapTo(hashSetOf()) { it.key } }
     val recentDisplaySongs = remember(recentSongs, recommendedKeys) {
@@ -568,10 +566,11 @@ internal fun HomeSectionHeader(
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit = {},
 ) {
+    val (sourceModifier, seamlessClick) = if (arrow) rememberSeamlessClick(cornerRadius = 16.dp, onClick = onClick) else Modifier to onClick
     if (LocalAppUiStyle.current == AppUiStyle.ONE) {
         val palette = rememberActiveOneUiPalette()
         Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = arrow, onClick = onClick).padding(vertical = 2.dp),
+            Modifier.fillMaxWidth().then(sourceModifier).padding(top = 4.dp, bottom = 2.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = arrow, onClick = seamlessClick).padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -584,7 +583,7 @@ internal fun HomeSectionHeader(
     if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
         val scheme = rememberActiveExpressiveScheme()
         Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = arrow, onClick = onClick).padding(vertical = 2.dp),
+            Modifier.fillMaxWidth().then(sourceModifier).padding(top = 4.dp, bottom = 2.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = arrow, onClick = seamlessClick).padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -600,7 +599,7 @@ internal fun HomeSectionHeader(
         return
     }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp).clickable(enabled = arrow, onClick = onClick),
+        Modifier.fillMaxWidth().then(sourceModifier).padding(vertical = 2.dp).clickable(enabled = arrow, onClick = seamlessClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -612,11 +611,16 @@ internal fun HomeSectionHeader(
 
 @Composable
 internal fun CloudRecommendedPage(model: AuraViewModel, padding: PaddingValues) {
+    LaunchedEffect(model.account?.userId) { model.refreshCloudHome() }
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text(tr("recommended_playlists", "推荐歌单"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold) }
         items(model.cloudRecommendedPlaylists.filter { it.section == "recommended" }, key = { "recommended-${it.id}" }) { item ->
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer).clickable { model.openCloudHomeItem(item) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val cardColor = MiuixTheme.colorScheme.surfaceContainer
+            val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 16.dp, containerColor = cardColor) {
+                model.openCloudHomeItem(item)
+            }
+            Row(Modifier.fillMaxWidth().then(sourceModifier).clip(RoundedCornerShape(16.dp))
+                .background(cardColor).clickable(onClick = seamlessClick).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Artwork(item.artwork, Modifier.size(64.dp), cornerRadius = 12.dp)
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
                     Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
@@ -732,18 +736,18 @@ private fun rememberSpotlightCards(
                 )
             )
         }
-        val roamingSong = model.roamingPreviewSong
-        if (loggedIn && roamingSong != null) {
-            add(
+        if (loggedIn) {
+            fun radioCard(key: String, label: String, song: Song?, play: () -> Unit) =
                 CloudSpotlightCard(
-                    key = "roaming-mode",
-                    eyebrow = tr("roaming_mode", "漫游模式"),
-                    title = roamingSong.title,
-                    artwork = roamingSong.artwork,
-                    onOpen = { model.startRoamingMode() },
-                    onPlay = { model.startRoamingMode() },
+                    key = key,
+                    eyebrow = if (song == null) neteaseLabel else label,
+                    title = song?.title ?: label,
+                    artwork = song?.artwork.orEmpty(),
+                    onOpen = play,
+                    onPlay = play,
                 )
-            )
+            add(radioCard("roaming-mode", tr("roaming_mode", "漫游模式"), model.roamingPreviewSong, model::startRoamingMode))
+            add(radioCard("personal-fm", tr("personal_fm", "私人 FM"), model.personalFmPreviewSong, model::startPersonalFm))
         }
         radar.take(6).forEach { card ->
             add(
@@ -857,7 +861,8 @@ private fun CloudSpotlightTile(
 
 @Composable
 private fun CloudFeatureCard(title: String, artwork: String, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.height(174.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
+    val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 18.dp, onClick = onClick)
+    Box(modifier.then(sourceModifier).height(174.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = seamlessClick)) {
         Artwork(artwork, Modifier.fillMaxSize(), cornerRadius = 18.dp, adaptIrregular = false)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = .78f)))))
         Text(title, Modifier.align(Alignment.BottomStart).padding(13.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -872,7 +877,10 @@ private fun CloudHomeItemRow(
 ) {
     LazyRow(contentPadding = contentPadding, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
         items(items, key = { "home-${it.kind}-${it.id}" }) { item ->
-            Column(Modifier.width(124.dp).clickable { model.openCloudHomeItem(item) }) {
+            val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 14.dp) {
+                model.openCloudHomeItem(item)
+            }
+            Column(Modifier.width(124.dp).then(sourceModifier).clickable(onClick = seamlessClick)) {
                 Artwork(item.artwork, Modifier.fillMaxWidth().aspectRatio(1f))
                 Text(item.title, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MiuixTheme.textStyles.body2)
                 if (item.subtitle.isNotBlank()) Text(item.subtitle, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -55,6 +55,8 @@ class OfficialNeteaseClientTest {
             Triple("playmode/intelligence/list", mapOf("id" to "42", "pid" to "10"), "/eapi/playmode/intelligence/list"),
             Triple("recommend/songs", emptyMap(), "/weapi/v3/discovery/recommend/songs"),
             Triple("personalized/newsong", emptyMap(), "/weapi/personalized/newsong"),
+            Triple("personal_fm", emptyMap(), "/weapi/v1/radio/get"),
+            Triple("fm_trash", mapOf("id" to "42", "time" to "12"), "/weapi/radio/trash/add"),
             Triple("user/follows", mapOf("uid" to "42"), "/weapi/user/getfollows/42"),
             Triple("artist/detail/dynamic", mapOf("id" to "77"), "/weapi/artist/detail/dynamic"),
             Triple("artist/sub", mapOf("id" to "77", "t" to "1"), "/weapi/artist/sub"),

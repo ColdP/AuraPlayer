@@ -93,6 +93,9 @@ data class SearchSettingsConfig(
 ) {
 
     internal fun categories(scope: SearchContentScope, cloudSource: String): List<SearchCategory> {
+        if (scope == SearchContentScope.CLOUD && cloudSource.startsWith("workshop:")) {
+            return listOf(SearchCategory.SONG, SearchCategory.ALBUM, SearchCategory.ARTIST)
+        }
         val netease = scope == SearchContentScope.CLOUD && cloudSource != PROVIDER_QQ
         return SearchCategory.entries.filter { category ->
             when (category) {
@@ -245,21 +248,24 @@ internal fun defaultHomeSectionOrder(target: HomeSectionTarget): List<String> = 
     HomeSectionTarget.QQ -> QQ_HOME_SECTION_IDS
 }
 
-data class HomeSectionLayoutConfig(
+data class ItemOrderLayout(
     val order: List<String> = emptyList(),
     val hidden: Set<String> = emptySet(),
 ) {
-    fun normalized(target: HomeSectionTarget): HomeSectionLayoutConfig {
-        val defaults = defaultHomeSectionOrder(target)
+    fun normalized(target: HomeSectionTarget): ItemOrderLayout {
+        val layout = if (target == HomeSectionTarget.QQ && "daily_radar" !in order) {
+            copy(order = listOf("daily_radar") + order)
+        } else this
+        return layout.normalized(defaultHomeSectionOrder(target))
+    }
+
+    internal fun normalized(defaults: List<String>): ItemOrderLayout {
         val valid = defaults.toSet()
-        val seen = LinkedHashSet<String>(defaults.size)
-        if (target == HomeSectionTarget.QQ && "daily_radar" !in order) seen.add("daily_radar")
-        order.forEach { if (it in valid) seen.add(it) }
-        defaults.forEach { seen.add(it) }
+        val seen = (order.filter { it in valid } + defaults).distinct()
         val normalizedHidden = hidden.filterTo(LinkedHashSet()) { it in valid }
         val visibleOrder = seen.filter { it !in normalizedHidden }
         val hiddenOrder = seen.filter { it in normalizedHidden }
-        return HomeSectionLayoutConfig(
+        return ItemOrderLayout(
             order = visibleOrder + hiddenOrder,
             hidden = normalizedHidden,
         )
@@ -414,6 +420,7 @@ data class Appearance(
     val labels: String = "icon_and_text",
     val predictive: Boolean = true,
     val maxBackProgress: Float = .9f,
+    val seamlessTransitions: Boolean = true,
     val theme: String = "system",
     val launcherIconMode: LauncherIconMode = LauncherIconMode.SYSTEM,
     val uiStyle: String = "hyper",
@@ -425,6 +432,7 @@ data class Appearance(
     val language: String = "zh",
     val homeContent: String = "local",
     val whitelist: Boolean = false,
+    val whitelistFolders: Set<String> = emptySet(),
     val durationFilter: Boolean = false,
     val minimumSeconds: Int = 0,
     val blacklist: Set<String> = emptySet(),
@@ -462,15 +470,17 @@ data class Appearance(
     val localBannerFollowTarget: HomeBannerTarget? = null,
     val neteaseBannerConfig: HomeBannerConfig = HomeBannerConfig(),
     val qqBannerConfig: HomeBannerConfig = HomeBannerConfig(),
-    val neteaseHomeLayout: HomeSectionLayoutConfig = HomeSectionLayoutConfig().normalized(HomeSectionTarget.NETEASE),
-    val qqHomeLayout: HomeSectionLayoutConfig = HomeSectionLayoutConfig().normalized(HomeSectionTarget.QQ),
+    val neteaseHomeLayout: ItemOrderLayout = ItemOrderLayout().normalized(HomeSectionTarget.NETEASE),
+    val qqHomeLayout: ItemOrderLayout = ItemOrderLayout().normalized(HomeSectionTarget.QQ),
     val homeSidebar: HomeSidebarConfig = HomeSidebarConfig(),
     val search: SearchSettingsConfig = SearchSettingsConfig(),
+    val splash: SplashScreenConfig = SplashScreenConfig(),
     val bottomNavigationTabs: Set<BottomNavigationTab> = BottomNavigationTab.defaults,
 ) {
     val monet: Boolean get() = colorExtractionMode == ColorExtractionMode.MONET
     val isOklabColor: Boolean get() = colorExtractionMode == ColorExtractionMode.OKLAB
     val dynamicColorEnabled: Boolean get() = colorExtractionMode != ColorExtractionMode.OFF
+    val isWhitelistActive: Boolean get() = whitelist && LibraryFilter.hasValidEntries(whitelistFolders)
     internal val hdrCoverArtEnabled: Boolean get() = hdrHighlights && hdrCoverArt
     internal val uiScale: Float get() = uiScalePreset.percent?.let { it / 100f }
         ?: (customUiScalePercentHundredths / 10_000f)
@@ -547,14 +557,14 @@ data class Appearance(
         }
     }
 
-    fun homeLayout(target: HomeSectionTarget): HomeSectionLayoutConfig = when (target) {
+    fun homeLayout(target: HomeSectionTarget): ItemOrderLayout = when (target) {
         HomeSectionTarget.NETEASE -> neteaseHomeLayout.normalized(HomeSectionTarget.NETEASE)
         HomeSectionTarget.QQ -> qqHomeLayout.normalized(HomeSectionTarget.QQ)
     }
 
     fun withHomeLayout(
         target: HomeSectionTarget,
-        transform: (HomeSectionLayoutConfig) -> HomeSectionLayoutConfig,
+        transform: (ItemOrderLayout) -> ItemOrderLayout,
     ): Appearance = when (target) {
         HomeSectionTarget.NETEASE -> copy(
             neteaseHomeLayout = transform(homeLayout(HomeSectionTarget.NETEASE)).normalized(HomeSectionTarget.NETEASE),
@@ -596,6 +606,15 @@ class AuraSettings(context: Context) {
             legacyGlassTemplate = if (hasLegacyGlassOverrides) legacyGlassTemplate else null,
         )
         val navigationTabKeys = prefs.getStringSet("bottomNavigationTabs", null).orEmpty()
+        val savedWhitelist = prefs.getBoolean("whitelist", false)
+        val savedWhitelistFolders = if (prefs.contains("whitelistFolders")) {
+            prefs.getStringSet("whitelistFolders", emptySet()).orEmpty().toSet()
+        } else if (savedWhitelist) {
+            // Migrate legacy fixed Music/ whitelist so existing users do not lose their filter behavior.
+            setOf("Music/")
+        } else {
+            emptySet()
+        }
         return Appearance(
             navigation = prefs.getString("navigation", "hyper_os_floating")!!,
             appGlassMaterial = AppGlassMaterial.fromPreference(prefs.getString("navigationGlassMaterial", null)),
@@ -612,6 +631,7 @@ class AuraSettings(context: Context) {
             labels = prefs.getString("labels", "icon_and_text")!!,
             predictive = prefs.getBoolean("predictive", true),
             maxBackProgress = prefs.getFloat("backMaximum", .9f).coerceIn(.1f, 1f),
+            seamlessTransitions = prefs.getBoolean("seamlessTransitions", true),
             theme = prefs.getString("theme", "system")!!,
             launcherIconMode = LauncherIconMode.fromPreference(prefs.getString("launcherIconMode", null)),
             uiStyle = normalizeUiStyle(prefs.getString("uiStyle", "hyper")),
@@ -624,7 +644,8 @@ class AuraSettings(context: Context) {
             palette = prefs.getInt("palette", 0), colorSpec = prefs.getInt("colorSpec", 0),
             language = prefs.getString("language", "zh")!!,
             homeContent = normalizeHomeContent(prefs.getString("homeContent", null)),
-            whitelist = prefs.getBoolean("whitelist", false),
+            whitelist = savedWhitelist,
+            whitelistFolders = savedWhitelistFolders,
             durationFilter = prefs.getBoolean("durationFilter", false),
             minimumSeconds = prefs.getInt("minimumSeconds", 0).coerceIn(SCAN_MINIMUM_SECONDS_RANGE),
             blacklist = prefs.getStringSet("blacklist", emptySet())!!.toSet(),
@@ -676,6 +697,7 @@ class AuraSettings(context: Context) {
             qqHomeLayout = decodeHomeSectionLayout(prefs.getString("qqHomeLayout", null), HomeSectionTarget.QQ),
             homeSidebar = decodeHomeSidebarConfig(prefs.getString("homeSidebarConfig", null)),
             search = decodeSearchSettingsConfig(prefs.getString("searchSettingsConfig", null)),
+            splash = SplashScreenConfig.decode(prefs.getString("splashScreenConfig", null)),
             bottomNavigationTabs = BottomNavigationTab.entries.filter { it.key in navigationTabKeys }.toSet()
                 .ifEmpty { BottomNavigationTab.defaults },
         )
@@ -704,7 +726,8 @@ class AuraSettings(context: Context) {
                 neteaseHomeLayout = it.neteaseHomeLayout.normalized(HomeSectionTarget.NETEASE),
                 qqHomeLayout = it.qqHomeLayout.normalized(HomeSectionTarget.QQ),
                 homeSidebar = it.homeSidebar.normalized(),
-                search = it.search.normalized())
+                search = it.search.normalized(),
+                splash = it.splash.normalized())
         }
         prefs.edit().putString("navigation", v.navigation).putString("labels", v.labels)
             .putString("navigationGlassMaterial", v.appGlassMaterial.preferenceValue)
@@ -718,6 +741,7 @@ class AuraSettings(context: Context) {
             .putInt("customUiScalePercentHundredths", v.customUiScalePercentHundredths)
             .putStringSet("bottomNavigationTabs", v.bottomNavigationTabs.mapTo(mutableSetOf()) { it.key })
             .putBoolean("predictive", v.predictive).putFloat("backMaximum", v.maxBackProgress)
+            .putBoolean("seamlessTransitions", v.seamlessTransitions)
             .putString("theme", v.theme).putString("uiStyle", v.uiStyle)
             .putString("launcherIconMode", v.launcherIconMode.preferenceValue)
             .putString("colorExtractionMode", v.colorExtractionMode.prefValue)
@@ -725,6 +749,7 @@ class AuraSettings(context: Context) {
             .putString("color", v.color)
             .putInt("customColor", v.customColor).putInt("palette", v.palette).putInt("colorSpec", v.colorSpec)
             .putString("language", v.language).putBoolean("whitelist", v.whitelist)
+            .putStringSet("whitelistFolders", v.whitelistFolders.toSet())
             .putString("homeContent", v.homeContent)
             .putBoolean("durationFilter", v.durationFilter).putInt("minimumSeconds", v.minimumSeconds)
             .putStringSet("blacklist", v.blacklist)
@@ -763,6 +788,7 @@ class AuraSettings(context: Context) {
             .putString("qqHomeLayout", encodeHomeSectionLayout(v.qqHomeLayout, HomeSectionTarget.QQ))
             .putString("homeSidebarConfig", encodeHomeSidebarConfig(v.homeSidebar))
             .putString("searchSettingsConfig", encodeSearchSettingsConfig(v.search))
+            .putString("splashScreenConfig", SplashScreenConfig.encode(v.splash))
             .apply()
         value = v
         btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
@@ -851,9 +877,9 @@ class AuraSettings(context: Context) {
                 put("followTarget", config.followTarget?.name)
             }.toString()
 
-        internal fun decodeHomeSectionLayout(raw: String?, target: HomeSectionTarget): HomeSectionLayoutConfig {
+        internal fun decodeHomeSectionLayout(raw: String?, target: HomeSectionTarget): ItemOrderLayout {
             val json = raw?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
-                ?: return HomeSectionLayoutConfig().normalized(target)
+                ?: return ItemOrderLayout().normalized(target)
             val orderArray = json.optJSONArray("order")
             val order = buildList {
                 if (orderArray != null) {
@@ -870,10 +896,10 @@ class AuraSettings(context: Context) {
                     }
                 }
             }
-            return HomeSectionLayoutConfig(order = order, hidden = hidden).normalized(target)
+            return ItemOrderLayout(order = order, hidden = hidden).normalized(target)
         }
 
-        internal fun encodeHomeSectionLayout(config: HomeSectionLayoutConfig, target: HomeSectionTarget): String {
+        internal fun encodeHomeSectionLayout(config: ItemOrderLayout, target: HomeSectionTarget): String {
             val normalized = config.normalized(target)
             return JSONObject().apply {
                 put("order", JSONArray(normalized.order))
@@ -1030,7 +1056,7 @@ class AuraSettings(context: Context) {
             "qq" -> "qq"
             "netease" -> "netease"
             null -> if (previousDisplaySource == "qq") "qq" else "netease"
-            else -> "netease"
+            else -> raw.takeIf { it.startsWith("workshop:") && it.length > "workshop:".length } ?: "netease"
         }
 
         /** 将持久化或外部传入的界面风格值规范化为已支持的选项。 */
@@ -1044,6 +1070,7 @@ class AuraSettings(context: Context) {
 }
 
 class LibraryHistory(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("aura.library", Context.MODE_PRIVATE)
     var revision by mutableStateOf(0); private set
     fun favorites(): Set<String> = prefs.getStringSet("favorites", emptySet())!!.toSet()
@@ -1054,6 +1081,8 @@ class LibraryHistory(context: Context) {
             editor.putString("workshopSong.${song.key}", JSONObject()
                 .put("id", song.id).put("title", song.title).put("artist", song.artist).put("album", song.album)
                 .put("duration", song.duration).put("uri", song.uri).put("artwork", song.artwork)
+                .put("albumId", song.albumId).put("artistId", song.artistId).put("vip", song.vip)
+                .put("albumRemoteId", song.albumRemoteId)
                 .put("provider", "workshop:$pluginId").put("fileName", song.fileName).toString())
         }
         editor.apply()
@@ -1066,14 +1095,19 @@ class LibraryHistory(context: Context) {
                 json.getLong("id"), json.optString("title"), json.optString("artist"), json.optString("album"),
                 duration = json.optLong("duration"), uri = json.getString("uri"), artwork = json.optString("artwork"),
                 provider = json.getString("provider"), fileName = json.optString("fileName"),
+                albumId = json.optLong("albumId"), artistId = json.optLong("artistId"), vip = json.optBoolean("vip"),
+                albumRemoteId = json.optString("albumRemoteId"),
             )
         }.getOrNull()
     }
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun toggle(song: Song) {
         val old = favorites()
         if (song.key !in old && song.workshopPluginId != null) saveWorkshopSongs(listOf(song))
         prefs.edit().putStringSet("favorites", if (song.key in old) old - song.key else old + song.key).apply()
         revision++
+        btm.m.auraplayer.playback.PlaybackService.activeInstance?.syncMediaButtonPreferences()
+        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
     }
     fun favoriteAlbums(): Set<String> = prefs.getStringSet("favorite_albums", emptySet())!!.toSet()
     fun setFavoriteAlbum(key: String, favorite: Boolean) {

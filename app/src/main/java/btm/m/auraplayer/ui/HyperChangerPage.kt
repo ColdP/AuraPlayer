@@ -294,7 +294,11 @@ internal fun AppPage(
         // Legacy pages already record their background above. A LayerBackdrop must
         // have a single writer; recording content into it too includes its readers.
         val baseContentModifier = Modifier.fillMaxSize().then(
-            if (useLegacyTopBarBackdrop && pageBackground != null) Modifier else Modifier.layerBackdrop(backdrop)
+            when {
+                useLegacyTopBarBackdrop && pageBackground != null -> Modifier
+                usesMochiGlass() -> Modifier.auraMochiLayerBackdrop(backdrop)
+                else -> Modifier.layerBackdrop(backdrop)
+            }
         )
         val contentModifier = if (couiBackdrop != null) {
             baseContentModifier.couiBackdrop(couiBackdrop)

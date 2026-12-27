@@ -19,6 +19,13 @@ import com.kyant.backdrop.shadow.Shadow
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+private val GlassMenuHighlight = Highlight.Default.copy(alpha = .70f)
+private val GlassMenuHighlightProvider: () -> Highlight = { GlassMenuHighlight }
+private val GlassMenuLightShadow = Shadow.Default.copy(radius = 12.dp, color = Color.Gray, alpha = .35f)
+private val GlassMenuDarkShadow = Shadow.Default.copy(radius = 12.dp, color = Color.Black, alpha = .35f)
+private val GlassMenuLightShadowProvider: () -> Shadow = { GlassMenuLightShadow }
+private val GlassMenuDarkShadowProvider: () -> Shadow = { GlassMenuDarkShadow }
+
 /** One material implementation for flat and cascading dropdown surfaces. */
 @Composable
 internal fun Modifier.glassMenuSurface(backdrop: Backdrop?, shape: Shape): Modifier {
@@ -51,7 +58,6 @@ internal fun Modifier.glassMenuSurface(backdrop: Backdrop?, shape: Shape): Modif
     val lensHeight = if (isOne) 8.dp else 10.dp
     val lensAmount = if (isOne) 4.dp else 28.dp
     val chromatic = !isOne
-    val highlightAlpha = .70f
     val advancedMaterial = LocalAdvancedMaterialEnabled.current && top.yukonga.miuix.kmp.material.isRuntimeShaderSupported()
     if (!advancedMaterial) {
         val solidTint = tint.copy(alpha = 1f)
@@ -67,8 +73,8 @@ internal fun Modifier.glassMenuSurface(backdrop: Backdrop?, shape: Shape): Modif
             materialBlur(blurRadius.toPx(), it)
             materialLens(lensHeight.toPx(), lensAmount.toPx(), it, chromaticAberration = chromatic)
         },
-        highlight = { Highlight.Default.copy(alpha = highlightAlpha) },
-        shadow = { Shadow.Default.copy(radius = 12.dp, color = if (light) Color.Gray else Color.Black, alpha = .35f) },
-innerShadow = null, onDrawSurface = { drawRect(overlay.withMaterialOpacity(it)) }, thick = true,
+        highlight = GlassMenuHighlightProvider,
+        shadow = if (light) GlassMenuLightShadowProvider else GlassMenuDarkShadowProvider,
+        innerShadow = null, onDrawSurface = { drawRect(overlay.withMaterialOpacity(it)) }, thick = true,
     )
 }

@@ -79,6 +79,24 @@
         <receiver android:name=".download.DownloadCompletedReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.DOWNLOAD_COMPLETE" /></intent-filter>
         </receiver>
+        <activity
+            android:name=".widget.WorkshopWidgetConfigureActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <receiver
+            android:name=".widget.WorkshopWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_workshop_label">
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/aura_workshop_widget_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".widget.AuraPlayerWidget2x1Provider"
             android:exported="true"

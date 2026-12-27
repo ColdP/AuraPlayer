@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="widget_workshop_label">工房ウィジェット</string>
+    <string name="widget_workshop_description">Aura 工房プラグインで再生情報と操作ボタンを表示</string>
     <string name="widget_player_label">プレーヤー</string>
     <string name="widget_player_description">再生画面テーマ連動の多サイズ操作</string>
     <string name="widget_cover_label">カバー再生</string>

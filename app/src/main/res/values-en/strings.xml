@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="widget_workshop_label">Workshop Widget</string>
+    <string name="widget_workshop_description">Playback and controls from Aura Workshop plugins</string>
     <string name="widget_player_label">Player</string>
     <string name="widget_player_description">Adaptive player synced with Now Playing</string>
     <string name="widget_cover_label">Cover Player</string>

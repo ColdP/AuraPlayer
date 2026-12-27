@@ -2,14 +2,21 @@
 package btm.m.auraplayer.data
 
 import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.mutableStateMapOf
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.playback.LyricTheme
 import btm.m.auraplayer.playback.NowPlayingCodec
 import btm.m.auraplayer.ui.I18n
+import btm.m.auraplayer.widget.WidgetUpdateCoordinator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -120,35 +127,67 @@ class WorkshopStore(private val context: Context) {
                 activeRegistryUrl = current.activeRegistryUrl,
                 manifestPath = entry.manifestPath,
             )
-            installRawManifest(raw, sourceRepoId = current.activeRepo.id, autoEnable = true).getOrThrow()
+            installPackage({ raw.inputStream() }, current.activeRepo.id, entry)
         }.also {
             mutable.value = mutable.value.copy(installingIds = mutable.value.installingIds - entry.id)
         }
     }
 
-    fun installRawManifest(
-        rawJson: String,
+    internal suspend fun installPackage(
+        open: () -> java.io.InputStream,
         sourceRepoId: String = "local-import",
-        autoEnable: Boolean = false,
-    ): Result<InstalledWorkshopPlugin> = runCatching {
-        val manifest = WorkshopCodec.parseManifest(rawJson)
+        expected: WorkshopCloudEntry? = null,
+    ): InstalledWorkshopPlugin {
+        val staging = File.createTempFile("import-", ".tmp", pluginDir)
+        try {
+            val parsed = withContext(Dispatchers.IO) {
+                open().use { input -> staging.writeBytes(input.readLimited(MAX_PACK)) }
+                readWorkshopPackage(staging, verify = true)
+            }
+            val manifest = parsed.manifest
+            if (expected != null) {
+                require(expected.id == manifest.id && expected.category == manifest.category &&
+                    expected.versionCode == manifest.versionCode) { "REGISTRY_MISMATCH" }
+            }
+            return withContext(Dispatchers.Main.immediate) {
+                commitPackage(parsed, staging, sourceRepoId)
+            }
+        } finally {
+            staging.delete()
+        }
+    }
+
+    private fun commitPackage(parsed: WorkshopImport, staging: File, sourceRepoId: String): InstalledWorkshopPlugin {
+        val manifest = parsed.manifest
         val existing = mutable.value.installed.firstOrNull { it.manifest.id == manifest.id }
-        val shouldEnable = existing?.enabled ?: autoEnable
+        require(existing == null || existing.manifest.category == manifest.category) { "CATEGORY_MISMATCH" }
+        val pack = if (parsed.paths.isEmpty()) null else {
+            val file = File(pluginDir, "${manifest.id}-${java.util.UUID.randomUUID()}.zip")
+            check(staging.renameTo(file)) { "PACKAGE_WRITE_FAILED" }
+            WorkshopPack(file, parsed.paths)
+        }
+        val shouldEnable = existing?.enabled ?: true
         val installed = InstalledWorkshopPlugin(
             manifest = manifest,
             enabled = shouldEnable,
             installedAt = System.currentTimeMillis(),
             sourceRepoId = sourceRepoId,
-            rawJson = rawJson,
+            rawJson = parsed.raw,
+            pack = pack,
         )
-        writePluginFile(manifest.id, rawJson)
+        if (pack == null) {
+            staging.writeText(parsed.raw)
+            check(staging.renameTo(pluginFile(manifest.id))) { "PACKAGE_WRITE_FAILED" }
+        }
         val updated = mutable.value.installed.filterNot { it.manifest.id == manifest.id } + installed
         mutable.value = mutable.value.copy(installed = updated.sortedBy { it.manifest.name.lowercase() })
         persistIndex()
+        existing?.pack?.file?.delete()
+        if (pack != null) pluginFile(manifest.id).delete()
         if (shouldEnable) {
             onPluginEnabled(installed, isUpdate = existing != null)
         }
-        installed
+        return installed
     }
 
     fun setPluginEnabled(pluginId: String, enabled: Boolean) {
@@ -230,8 +269,12 @@ class WorkshopStore(private val context: Context) {
             installed = updatedList,
             mountedCounts = mutable.value.mountedCounts - pluginId,
         )
+        target.pack?.file?.delete()
         pluginFile(pluginId).delete()
         localLibraryFile(pluginId).delete()
+        if (target.manifest.sourcePayload?.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN) {
+            sourcePrefs.edit().remove("kugouSession:$pluginId").apply()
+        }
         persistIndex()
         if (wasEnabled) {
             onPluginDisabled(target)
@@ -287,6 +330,7 @@ class WorkshopStore(private val context: Context) {
                 accountName = j.optString("accountName", ""),
                 accountId = j.optString("accountId", ""),
                 rootPath = j.optString("rootPath", ""),
+                kugouQuality = j.optString("kugouQuality", "128"),
                 nasRootPath = if (j.has("nasRootPath") && !j.isNull("nasRootPath")) j.optString("nasRootPath") else null,
             )
         }.getOrDefault(WorkshopSourceCredentials())
@@ -295,12 +339,109 @@ class WorkshopStore(private val context: Context) {
     internal fun getSourcePayload(pluginId: String): WorkshopSourcePayload? =
         state.value.installed.firstOrNull { it.manifest.id == pluginId }?.manifest?.sourcePayload
 
+    internal fun getKugouSession(pluginId: String, expectedBase: String? = null): KugouSession? {
+        if (state.value.installed.none {
+                it.enabled && it.manifest.id == pluginId && it.manifest.sourcePayload?.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN
+            }
+        ) return null
+        val base = KugouAccountApi.scope(getSourceCredentials(pluginId).baseUrl) ?: return null
+        if (expectedBase != null && base != KugouAccountApi.scope(expectedBase)) return null
+        val raw = sourcePrefs.getString("kugouSession:$pluginId", null) ?: return null
+        return runCatching {
+            val json = JSONObject(raw)
+            if (json.optString("base") != base.toString()) null
+            else KugouSession(json.getLong("userId"), json.getString("token"))
+        }.getOrNull()
+    }
+
+    internal fun setKugouSession(pluginId: String, base: String, session: KugouSession?): Boolean {
+        val current = KugouAccountApi.scope(getSourceCredentials(pluginId).baseUrl)
+        if (current == null || current != KugouAccountApi.scope(base)) return false
+        if (session != null && getSourcePayload(pluginId)?.protocol != WorkshopSourceProtocol.KUGOU_BUILTIN) return false
+        val key = "kugouSession:$pluginId"
+        val editor = sourcePrefs.edit()
+        if (session == null) editor.remove(key) else editor.putString(key, JSONObject()
+            .put("base", current.toString()).put("userId", session.userId).put("token", session.token).toString())
+        editor.apply()
+        kugouLikes.remove(pluginId)
+        WidgetUpdateCoordinator.requestUpdate(context)
+        updateSourceRevision(pluginId)
+        return true
+    }
+
+    internal fun kugouAccountApi(creds: WorkshopSourceCredentials): KugouAccountApi =
+        KugouAccountApi(creds, kugouDeviceId)
+
+    private val kugouDeviceId: String by lazy {
+        sourcePrefs.getString("kugouDeviceId", null) ?: KugouDirectApi.newDeviceId().also {
+            sourcePrefs.edit().putString("kugouDeviceId", it).apply()
+        }
+    }
+
+    private val kugouLikes = mutableStateMapOf<String, Pair<Long, KugouFavorites>>()
+    private val kugouLikesLock = Mutex()
+
+    internal fun supportsKugouFavorites(song: Song): Boolean {
+        val pluginId = song.workshopPluginId ?: return false
+        return getKugouSession(pluginId, "") != null
+    }
+
+    internal fun kugouFavorite(uriString: String): Boolean? {
+        if (!uriString.startsWith("aura://workshop/")) return null
+        val uri = Uri.parse(uriString)
+        if (uri.getQueryParameter("mode") != "kugou") return null
+        val pluginId = uri.pathSegments.firstOrNull() ?: return null
+        val active = getKugouSession(pluginId, "") ?: return null
+        val (userId, favorites) = kugouLikes[pluginId] ?: return null
+        if (userId != active.userId) return null
+        return uri.getQueryParameter("hash") in favorites.records
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    internal suspend fun refreshKugouFavorites(pluginId: String) = kugouLikesLock.withLock {
+        val session = getKugouSession(pluginId, "") ?: return@withLock
+        val list = kugouAccountApi(WorkshopSourceCredentials()).favorites(session)
+        if (getKugouSession(pluginId, "") == session) {
+            kugouLikes[pluginId] = session.userId to list
+            btm.m.auraplayer.playback.PlaybackService.activeInstance?.syncMediaButtonPreferences()
+            WidgetUpdateCoordinator.requestUpdate(context)
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    internal suspend fun toggleKugouFavorite(song: Song) {
+        val pluginId = song.workshopPluginId ?: return
+        val visibleState = kugouFavorite(song.uri)
+        // Ignore repeated taps while an account's list is already being updated.
+        if (!kugouLikesLock.tryLock()) return
+        try {
+            val session = getKugouSession(pluginId, "") ?: return
+            val api = kugouAccountApi(WorkshopSourceCredentials())
+            val hash = KugouSource.hash(Uri.parse(song.uri))
+            val cached = kugouLikes[pluginId]?.takeIf { it.first == session.userId }?.second
+            val list = if (cached == null || cached.records[hash] == 0L) api.favorites(session) else cached
+            val liked = !(visibleState ?: (hash in list.records))
+            if (liked != (hash in list.records)) {
+                if (getKugouSession(pluginId, "") != session) return
+                api.setFavorite(session, list, song, liked)
+            }
+            if (getKugouSession(pluginId, "") == session) {
+                val records = if (liked) list.records + (hash to (list.records[hash] ?: 0L)) else list.records - hash
+                kugouLikes[pluginId] = session.userId to list.copy(records = records)
+                btm.m.auraplayer.playback.PlaybackService.activeInstance?.syncMediaButtonPreferences()
+                WidgetUpdateCoordinator.requestUpdate(context)
+            }
+        } finally {
+            kugouLikesLock.unlock()
+        }
+    }
+
     internal fun sourceCacheScope(pluginId: String): String {
         val creds = getSourceCredentials(pluginId)
         val origin = getSourcePayload(pluginId)?.defaultBaseUrl.orEmpty()
-        return CloudMetadataCache.digest(
-            listOf(origin, creds.baseUrl, creds.username, creds.password, creds.token, creds.cookie).joinToString("\u0000")
-        ).take(24)
+        val values = listOf(origin, creds.baseUrl, creds.username, creds.password, creds.token, creds.cookie)
+        val session = getKugouSession(pluginId)
+        return CloudMetadataCache.digest((values + listOfNotNull(session?.token)).joinToString("\u0000")).take(24)
     }
 
     fun saveSourceCredentials(pluginId: String, creds: WorkshopSourceCredentials) {
@@ -313,8 +454,17 @@ class WorkshopStore(private val context: Context) {
             .put("accountName", creds.accountName.trim())
             .put("accountId", creds.accountId.trim())
             .put("rootPath", creds.rootPath.trim())
+            .put("kugouQuality", creds.kugouQuality)
             .put("nasRootPath", creds.nasRootPath?.trim())
-        sourcePrefs.edit().putString(pluginId, j.toString()).apply()
+        val editor = sourcePrefs.edit().putString(pluginId, j.toString())
+        if (KugouAccountApi.scope(getSourceCredentials(pluginId).baseUrl) != KugouAccountApi.scope(creds.baseUrl)) {
+            editor.remove("kugouSession:$pluginId")
+        }
+        editor.apply()
+        updateSourceRevision(pluginId)
+    }
+
+    private fun updateSourceRevision(pluginId: String) {
         mutable.update {
             val revisions = it.sourceConfigRevisions
             it.copy(sourceConfigRevisions = revisions + (pluginId to ((revisions[pluginId] ?: 0L) + 1)))
@@ -361,6 +511,7 @@ class WorkshopStore(private val context: Context) {
         // Only re-apply if the user has already explicitly selected this plugin and it is being updated.
         when (plugin.manifest.category) {
             WorkshopCategory.AUDIO -> syncAudioPresets()
+            WorkshopCategory.WIDGET -> WidgetUpdateCoordinator.requestUpdate(context)
             WorkshopCategory.THEME -> {
                 if (isUpdate && mutable.value.selectedThemePluginId == plugin.manifest.id) {
                     applyThemePayload(plugin.manifest.themePayload)
@@ -387,6 +538,7 @@ class WorkshopStore(private val context: Context) {
     private fun onPluginDisabled(plugin: InstalledWorkshopPlugin) {
         when (plugin.manifest.category) {
             WorkshopCategory.AUDIO -> syncAudioPresets()
+            WorkshopCategory.WIDGET -> WidgetUpdateCoordinator.requestUpdate(context)
             WorkshopCategory.THEME -> {
                 if (mutable.value.selectedThemePluginId == plugin.manifest.id) {
                     selectThemePlugin(null, restoreSnapshot = true)
@@ -445,6 +597,10 @@ class WorkshopStore(private val context: Context) {
     private fun applyThemePayload(payload: WorkshopThemePayload?) {
         val host = app ?: return
         if (payload == null) return
+        if (payload.nowPlaying == null && payload.cutoutRing == null) {
+            restoreThemeSnapshot()
+            return
+        }
         if (!prefs.contains("snapshot.theme.nowPlaying")) {
             prefs.edit()
                 .putString("snapshot.theme.nowPlaying", NowPlayingCodec.encode(host.nowPlaying.state.value))
@@ -561,17 +717,20 @@ class WorkshopStore(private val context: Context) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id").trim()
                     if (id.isEmpty()) continue
-                    val file = pluginFile(id)
-                    if (!file.exists()) continue
-                    val rawJson = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
-                    val manifest = runCatching { WorkshopCodec.parseManifest(rawJson) }.getOrNull() ?: continue
+                    val archive = obj.optString("archive").takeIf { it.isNotBlank() }
+                    if (archive != null && !archive.matches(Regex("[a-z0-9._-]+[.]zip"))) continue
+                    val file = archive?.let { File(pluginDir, it) } ?: pluginFile(id)
+                    val parsed = runCatching { readWorkshopPackage(file, verify = false) }.getOrNull() ?: continue
+                    val manifest = parsed.manifest
+                    if (manifest.id != id) continue
                     add(
                         InstalledWorkshopPlugin(
                             manifest = manifest,
                             enabled = obj.optBoolean("enabled", false),
                             installedAt = obj.optLong("installedAt", 0L),
                             sourceRepoId = obj.optString("sourceRepoId", WORKSHOP_OFFICIAL_REPO_ID),
-                            rawJson = rawJson,
+                            rawJson = parsed.raw,
+                            pack = archive?.let { WorkshopPack(file, parsed.paths) },
                         ),
                     )
                 }
@@ -613,7 +772,8 @@ class WorkshopStore(private val context: Context) {
                     .put("id", p.manifest.id)
                     .put("enabled", p.enabled)
                     .put("installedAt", p.installedAt)
-                    .put("sourceRepoId", p.sourceRepoId),
+                    .put("sourceRepoId", p.sourceRepoId)
+                    .put("archive", p.pack?.file?.name),
             )
         }
         prefs.edit().putString("installedIndex", arr.toString()).apply()
@@ -701,9 +861,5 @@ class WorkshopStore(private val context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
-    }
-
-    private fun writePluginFile(pluginId: String, rawJson: String) {
-        pluginFile(pluginId).writeText(rawJson, Charsets.UTF_8)
     }
 }

@@ -2,12 +2,16 @@
 package btm.m.auraplayer.data
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -70,18 +74,93 @@ object AppleMusicArtistLogoManager {
     )
 
     private val indexMutex = Mutex()
-    private val videoMutex = Mutex()
+    private val videoKeyLocks = Array(8) { Mutex() }
+    private val fetchSemaphore = Semaphore(permits = 3)
     private val indexCache = ConcurrentHashMap<String, CachedEntry>()
+    private val verifiedMotionPaths = ConcurrentHashMap<String, String>()
     @Volatile
     private var indexLoaded = false
+    private const val TOUCH_INTERVAL_MS = 60L * 60 * 1000
+
+    private fun videoLockForKey(key: String): Mutex =
+        videoKeyLocks[(key.hashCode() and Int.MAX_VALUE) % videoKeyLocks.size]
+
+    internal fun evictCachedMotionPath(absolutePath: String) {
+        verifiedMotionPaths.entries.removeIf { it.value == absolutePath }
+    }
+
+    private val unresolvableArtistKeys = setOf(
+        "unknown",
+        "unknownartist",
+        "variousartists",
+        "va",
+        "未知艺术家",
+        "未知歌手",
+        "群星",
+        "佚名",
+    )
 
     private val inflightMutex = Mutex()
     private val inflightAssets = HashMap<String, CompletableDeferred<AppleMusicArtistAssets?>>()
 
-    fun peekCachedArtistMotionPath(context: Context, artistName: String): String? {
+    fun isResolvableArtistName(artistName: String): Boolean {
+        val cleaned = AppleMusicMotionCoverManager.firstArtist(artistName).ifBlank { artistName.trim() }
+        if (cleaned.isBlank() || cleaned.equals("<unknown>", ignoreCase = true)) return false
+        val key = AppleMusicMotionCoverManager.norm(cleaned)
+        return key.isNotEmpty() && key !in unresolvableArtistKeys
+    }
+
+    fun peekCachedArtistArtworkUrl(artistName: String): String? {
+        if (!indexLoaded || !isResolvableArtistName(artistName)) return null
         val key = normalizeArtistKey(artistName) ?: return null
-        val file = motionCacheFile(context.applicationContext, key)
-        return file.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+        val entry = indexCache[key] ?: return null
+        return if (entry.status == "OK") entry.assets.artworkUrl else null
+    }
+
+    suspend fun preloadIndex(context: Context) {
+        if (indexLoaded) return
+        withContext(Dispatchers.IO) {
+            ensureIndexLoaded(context.applicationContext)
+        }
+    }
+
+    suspend fun clearMissCache(context: Context) {
+        val appContext = context.applicationContext
+        withContext(Dispatchers.IO) {
+            indexMutex.withLock {
+                ensureIndexLoadedSync(appContext)
+                val removed = indexCache.entries.removeIf { it.value.status != "OK" }
+                if (removed) {
+                    writeIndexLocked(appContext)
+                }
+            }
+        }
+    }
+
+    /**
+     * Lock-free, zero-disk-I/O memory lookup for UI composition.
+     */
+    fun peekCachedArtistMotionPath(context: Context, artistName: String): String? {
+        if (!indexLoaded) return null
+        val key = normalizeArtistKey(artistName) ?: return null
+        return verifiedMotionPaths[key]
+    }
+
+    suspend fun resolveCachedArtistMotionPath(context: Context, artistName: String): String? = withContext(Dispatchers.IO) {
+        val key = normalizeArtistKey(artistName) ?: return@withContext null
+        val appContext = context.applicationContext
+        ensureIndexLoaded(appContext)
+        verifiedMotionPaths[key]?.let { path ->
+            val file = File(path)
+            if (file.isFile && file.length() > 0L) return@withContext path
+            verifiedMotionPaths.remove(key, path)
+        }
+        val file = motionCacheFile(appContext, key)
+        if (file.isFile && file.length() > 0L) {
+            file.absolutePath.also { verifiedMotionPaths[key] = it }
+        } else {
+            null
+        }
     }
 
     suspend fun resolveArtistLogoUrl(context: Context, artistName: String): String? =
@@ -102,6 +181,7 @@ object AppleMusicArtistLogoManager {
         activePlayingVideoPath: String? = null,
     ): ResolvedArtistMedia {
         if (!needLogo && !needArtwork && !needMotionVideo) return ResolvedArtistMedia()
+        if (!isResolvableArtistName(artistName)) return ResolvedArtistMedia()
         val cleaned = AppleMusicMotionCoverManager.firstArtist(artistName).ifBlank { artistName.trim() }
         val key = AppleMusicMotionCoverManager.norm(cleaned)
         if (key.isEmpty()) return ResolvedArtistMedia()
@@ -154,7 +234,10 @@ object AppleMusicArtistLogoManager {
 
         return try {
             val resolved = withContext(Dispatchers.IO) {
-                fetchArtistAssets(appContext, cleanedArtist, key)
+                fetchSemaphore.withPermit {
+                    currentCoroutineContext().ensureActive()
+                    fetchArtistAssets(appContext, cleanedArtist, key)
+                }
             }
             deferred.complete(resolved)
             resolved
@@ -213,26 +296,37 @@ object AppleMusicArtistLogoManager {
         activePlayingPath: String?,
     ): String? = withContext(Dispatchers.IO) {
         val outFile = motionCacheFile(context, key)
+        val now = System.currentTimeMillis()
         if (outFile.isFile && outFile.length() > 0L) {
-            outFile.setLastModified(System.currentTimeMillis())
-            return@withContext outFile.absolutePath
+            if (now - outFile.lastModified() > TOUCH_INTERVAL_MS) {
+                outFile.setLastModified(now)
+            }
+            return@withContext outFile.absolutePath.also { verifiedMotionPaths[key] = it }
         }
-        videoMutex.withLock {
+        videoLockForKey(key).withLock {
             if (outFile.isFile && outFile.length() > 0L) {
-                outFile.setLastModified(System.currentTimeMillis())
-                return@withLock outFile.absolutePath
+                val recheckNow = System.currentTimeMillis()
+                if (recheckNow - outFile.lastModified() > TOUCH_INTERVAL_MS) {
+                    outFile.setLastModified(recheckNow)
+                }
+                return@withLock outFile.absolutePath.also { verifiedMotionPaths[key] = it }
             }
             val dir = AppleMusicMotionCoverManager.cacheDir(context)
-            val ok = runCatching {
+            val ok = try {
                 AppleMusicMotionCoverManager.downloadMotionMp4(masterUrl, outFile)
-            }.getOrDefault(false)
+            } catch (t: CancellationException) {
+                throw t
+            } catch (_: Throwable) {
+                false
+            }
             if (!ok || !outFile.isFile || outFile.length() == 0L) {
                 outFile.delete()
+                verifiedMotionPaths.remove(key)
                 return@withLock null
             }
             outFile.setLastModified(System.currentTimeMillis())
             AppleMusicMotionCoverManager.trimCache(dir, activePlayingPath)
-            outFile.absolutePath
+            outFile.absolutePath.also { verifiedMotionPaths[key] = it }
         }
     }
 
@@ -387,19 +481,32 @@ object AppleMusicArtistLogoManager {
     private fun acceptLanguage(storefront: String): String =
         if (storefront == "cn") "zh-CN,zh;q=0.9,en;q=0.8" else "en-US,en;q=0.9"
 
-    private fun getString(url: String, acceptLang: String): String? {
+    private suspend fun getString(url: String, acceptLang: String): String? {
+        currentCoroutineContext().ensureActive()
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
             .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
             .header("Accept-Language", acceptLang)
             .build()
-        httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                if (resp.code >= 500 || resp.code == 429) throw IOException("http ${resp.code}")
-                return null
+        val call = httpClient.newCall(req)
+        val handle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) call.cancel()
+        }
+        return try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    if (resp.code >= 500 || resp.code == 429) throw IOException("http ${resp.code}")
+                    null
+                } else {
+                    resp.body?.string()
+                }
             }
-            return resp.body?.string()
+        } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
+            throw t
+        } finally {
+            handle?.dispose()
         }
     }
 
@@ -431,6 +538,15 @@ object AppleMusicArtistLogoManager {
                     }
                 }
             }
+            val motionDir = AppleMusicMotionCoverManager.cacheDir(context)
+            motionDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.startsWith("artist_") && file.name.endsWith(".mp4") && file.length() > 0L) {
+                    val artistKey = file.name.removePrefix("artist_").removeSuffix(".mp4")
+                    if (artistKey.isNotEmpty()) {
+                        verifiedMotionPaths[artistKey] = file.absolutePath
+                    }
+                }
+            }
             indexLoaded = true
         }
     }
@@ -453,25 +569,29 @@ object AppleMusicArtistLogoManager {
                 val oldestKey = indexCache.entries.minByOrNull { it.value.timestampMs }?.key
                 if (oldestKey != null) indexCache.remove(oldestKey)
             }
-            val lines = indexCache.entries.map { (k, entry) ->
-                JSONObject().apply {
-                    put("k", k)
-                    put("s", entry.status)
-                    put("t", entry.timestampMs)
-                    entry.assets.logoUrl?.let { put("l", it) }
-                    entry.assets.artworkUrl?.let { put("a", it) }
-                    entry.assets.motionMasterUrl?.let { put("v", it) }
-                }.toString()
-            }
-            val dir = cacheDir(context)
-            val tmp = File(dir, "$INDEX_NAME.tmp")
-            val dst = File(dir, INDEX_NAME)
-            runCatching {
-                tmp.writeText(lines.joinToString("\n"))
-                if (!tmp.renameTo(dst)) {
-                    dst.writeText(lines.joinToString("\n"))
-                    tmp.delete()
-                }
+            writeIndexLocked(context)
+        }
+    }
+
+    private fun writeIndexLocked(context: Context) {
+        val lines = indexCache.entries.map { (k, entry) ->
+            JSONObject().apply {
+                put("k", k)
+                put("s", entry.status)
+                put("t", entry.timestampMs)
+                entry.assets.logoUrl?.let { put("l", it) }
+                entry.assets.artworkUrl?.let { put("a", it) }
+                entry.assets.motionMasterUrl?.let { put("v", it) }
+            }.toString()
+        }
+        val dir = cacheDir(context)
+        val tmp = File(dir, "$INDEX_NAME.tmp")
+        val dst = File(dir, INDEX_NAME)
+        runCatching {
+            tmp.writeText(lines.joinToString("\n"))
+            if (!tmp.renameTo(dst)) {
+                dst.writeText(lines.joinToString("\n"))
+                tmp.delete()
             }
         }
     }

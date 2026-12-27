@@ -64,6 +64,7 @@ import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.lyrics.scaleSpatialParallaxTilt
 import btm.m.auraplayer.playback.CoverAnimation
 import btm.m.auraplayer.playback.NowPlayingConfig
+import btm.m.auraplayer.playback.coverShadowStrengthMultiplier
 import btm.m.auraplayer.spatialcover.SpatialCoverResolveState
 import btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled
 import btm.m.auraplayer.ui.tr
@@ -369,13 +370,7 @@ internal fun PlayerTiledStage(
     val haptics = LocalHapticFeedback.current
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
 
-    val visibleQueue = remember(model.queue, model.queueIndex, model.playbackMode) {
-        if (model.playbackMode == btm.m.auraplayer.ROAMING_PLAYBACK_MODE) {
-            model.queue.take((model.queueIndex + 1).coerceIn(0, model.queue.size))
-        } else {
-            model.queue
-        }
-    }
+    val visibleQueue = rememberVisibleQueue(model)
     val tracks = remember(visibleQueue, song.key) {
         visibleQueue.ifEmpty { listOf(song) }
     }
@@ -607,8 +602,14 @@ internal fun PlayerTiledStage(
         drawRect(wallBackdropBase)
         drawContent()
     }
-    val focusShadowAmbient = remember { Color.Black.copy(alpha = 0.24f) }
-    val focusShadowSpot = remember { Color.Black.copy(alpha = 0.34f) }
+    val pauseCoverScale = rememberPauseCoverScale(appearance, model.playbackRequested)
+    val coverShadowScale = if (appearance.coverShadow) {
+        coverShadowStrengthMultiplier(appearance.coverShadowStrength)
+    } else {
+        1f
+    }
+    val focusShadowAmbient = remember(coverShadowScale) { Color.Black.copy(alpha = (0.24f * coverShadowScale).coerceIn(0f, 0.72f)) }
+    val focusShadowSpot = remember(coverShadowScale) { Color.Black.copy(alpha = (0.34f * coverShadowScale).coerceIn(0f, 0.85f)) }
     val useMiuixHighlight = advancedMaterial && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val miuixHeroHighlight = remember { EdgeStrokes.Default.copy(width = 0.55.dp) }
 
@@ -813,16 +814,20 @@ internal fun PlayerTiledStage(
                                     val falloff = tFalloff * tFalloff * (3f - 2f * tFalloff)
 
                                     val baseScale = 1f - 0.08f * falloff
+                                    val tDist = (distNorm / 0.35f).coerceIn(0f, 1f)
+                                    val nearCenter = 1f - tDist * tDist * (3f - 2f * tDist)
                                     val focusLift = when {
                                         isArmedCandidate -> 0.74f
                                         isHoveredCandidate -> 0.20f + 0.48f * dwellProgress.value.coerceIn(0f, 1f)
-                                        else -> {
-                                            val tDist = (distNorm / 0.35f).coerceIn(0f, 1f)
-                                            val nearCenter = 1f - tDist * tDist * (3f - 2f * tDist)
-                                            0.825f * aBoost.coerceIn(0f, 1f) * nearCenter
-                                        }
+                                        else -> 0.825f * aBoost.coerceIn(0f, 1f) * nearCenter
                                     }
-                                    val tileScale = (baseScale + focusLift).coerceIn(0.84f, 1.88f)
+                                    val pauseBlend = (aBoost.coerceIn(0f, 1f) * nearCenter).coerceIn(0f, 1f)
+                                    val pauseFactor = if (isPlayingAnchored) {
+                                        1f + (pauseCoverScale.value - 1f) * pauseBlend
+                                    } else {
+                                        1f
+                                    }
+                                    val tileScale = ((baseScale + focusLift) * pauseFactor).coerceIn(0.60f, 1.88f)
 
                                     if (appearance.tiledParallax) {
                                         if (isFocusedTile) {
@@ -850,7 +855,7 @@ internal fun PlayerTiledStage(
                                     val edgeAlpha = (1f - falloff * 0.08f).coerceIn(0.90f, 1f)
                                     alpha = edgeAlpha * (if (isPlayingAnchored) params.heroContentAlpha.value else 1f)
                                     if (isFocusedTile) {
-                                        shadowElevation = if (isArmedCandidate || isHoveredCandidate) 18.dp.toPx() else 12.dp.toPx()
+                                        shadowElevation = (if (isArmedCandidate || isHoveredCandidate) 18.dp.toPx() else 12.dp.toPx()) * coverShadowScale
                                         ambientShadowColor = focusShadowAmbient
                                         spotShadowColor = focusShadowSpot
                                     } else {
@@ -941,7 +946,9 @@ internal fun PlayerTiledStage(
                             val tDist = (distNorm / 0.35f).coerceIn(0f, 1f)
                             val nearCenter = 1f - tDist * tDist * (3f - 2f * tDist)
                             val focusLift = 0.825f * aBoost.coerceIn(0f, 1f) * nearCenter
-                            val tileScale = (baseScale + focusLift).coerceIn(0.84f, 1.88f)
+                            val pauseBlend = (aBoost.coerceIn(0f, 1f) * nearCenter).coerceIn(0f, 1f)
+                            val pauseFactor = 1f + (pauseCoverScale.value - 1f) * pauseBlend
+                            val tileScale = ((baseScale + focusLift) * pauseFactor).coerceIn(0.60f, 1.88f)
 
                             if (appearance.tiledParallax) {
                                 cameraDistance = 7.0f * density.density
@@ -960,7 +967,7 @@ internal fun PlayerTiledStage(
                             scaleY = tileScale
                             val edgeAlpha = (1f - falloff * 0.08f).coerceIn(0.90f, 1f)
                             alpha = edgeAlpha * params.heroContentAlpha.value
-                            shadowElevation = 12.dp.toPx()
+                            shadowElevation = 12.dp.toPx() * coverShadowScale
                             ambientShadowColor = focusShadowAmbient
                             spotShadowColor = focusShadowSpot
                             shape = tileShape
@@ -999,6 +1006,7 @@ internal fun PlayerTiledStage(
                         motionVideoPath = motionVideoPath,
                         motionPlaying = motionVideoAllowed && mixVisual == null && !isDragging,
                         motionOverlayAlpha = if (mixVisual == null && !spatialCoverRendering) 1f else 0f,
+                        motionMountReady = params.stageSettled && !isDragging,
                     )
                 }
             }

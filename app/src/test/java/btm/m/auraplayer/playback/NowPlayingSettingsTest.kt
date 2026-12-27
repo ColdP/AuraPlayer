@@ -57,9 +57,11 @@ class NowPlayingSettingsTest {
         assertEquals(TokyoSceneLandmark.CITY_WALK, expected.tokyoSceneLandmark)
         assertEquals(0f, expected.mainLyricScalePercent, 0f)
         assertEquals(0f, expected.bgLyricScalePercent, 0f)
-        assertFalse(expected.immersiveLyrics || expected.keepLyricsAwake || expected.immersiveCover || expected.landscapeAutoCoverflow || expected.coverflowParallax || expected.tiledParallax || expected.appleMusicAnimatedCover || expected.albumAnimatedCover || expected.appleMusicAlbumRecordLabel || expected.appleMusicArtistArtwork || expected.artistAnimatedCover)
+        assertFalse(expected.immersiveLyrics || expected.keepLyricsAwake || expected.immersiveCover || expected.landscapeAutoCoverflow || expected.coverflowParallax || expected.tiledParallax || expected.appleMusicAnimatedCover || expected.albumAnimatedCover || expected.appleMusicAlbumRecordLabel || expected.albumActionButtonsGlass || expected.appleMusicArtistArtwork || expected.artistAnimatedCover || expected.pauseShrinkCover || expected.coverShadow)
         assertTrue(expected.fullscreenGlass)
         assertFalse(expected.lyricSizeInMoreSheet)
+        assertEquals(0, expected.pauseShrinkCoverAmount)
+        assertEquals(0, expected.coverShadowStrength)
     }
 
     @Test fun everyThemeAnimationAndToggleSurvivesRestart() {
@@ -80,6 +82,7 @@ class NowPlayingSettingsTest {
                 appleMusicAnimatedCover = true,
                 albumAnimatedCover = true,
                 appleMusicAlbumRecordLabel = true,
+                albumActionButtonsGlass = true,
                 appleMusicArtistArtwork = true,
                 artistAnimatedCover = true,
                 artistWordmarkLogo = false,
@@ -87,7 +90,9 @@ class NowPlayingSettingsTest {
                 showAudioInfo = false, swipeTracks = false, lyricSizeInMoreSheet = true,
                 immersiveLyrics = true, immersiveSeconds = 27, fullscreenGlass = false,
                 materialBackground = bg, materialColorMix = 78, glowProgress = glow,
-                mainLyricScalePercent = -35.4f, bgLyricScalePercent = 142.8f)
+                mainLyricScalePercent = -35.4f, bgLyricScalePercent = 142.8f,
+                pauseShrinkCover = true, pauseShrinkCoverAmount = -45,
+                coverShadow = true, coverShadowStrength = 65)
             assertEquals(config, NowPlayingCodec.decode(NowPlayingCodec.encode(config)))
         }
     }
@@ -125,6 +130,23 @@ class NowPlayingSettingsTest {
         assertEquals(0.2f, low.tiledParallaxSensitivity, 0.001f)
         assertEquals(0.2f, low.spatialLyricsSensitivity, 0.001f)
         assertEquals(0.2f, low.spatialCoverSensitivity, 0.001f)
+    }
+
+    @Test fun pauseShrinkCoverAndShadowClampAndMapBoundaries() {
+        val high = NowPlayingCodec.decode("""{"pauseShrinkCover":true,"pauseShrinkCoverAmount":180,"coverShadow":true,"coverShadowStrength":220}""")
+        assertTrue(high.pauseShrinkCover)
+        assertTrue(high.coverShadow)
+        assertEquals(100, high.pauseShrinkCoverAmount)
+        assertEquals(100, high.coverShadowStrength)
+        val low = NowPlayingCodec.decode("""{"pauseShrinkCoverAmount":-180,"coverShadowStrength":-220}""")
+        assertEquals(-100, low.pauseShrinkCoverAmount)
+        assertEquals(-100, low.coverShadowStrength)
+        assertEquals(0.70f, pauseShrinkCoverScale(-100), 0.0001f)
+        assertEquals(0.85f, pauseShrinkCoverScale(0), 0.0001f)
+        assertEquals(1.0f, pauseShrinkCoverScale(100), 0.0001f)
+        assertEquals(0.0f, coverShadowStrengthMultiplier(-100), 0.0001f)
+        assertEquals(1.0f, coverShadowStrengthMultiplier(0), 0.0001f)
+        assertEquals(2.0f, coverShadowStrengthMultiplier(100), 0.0001f)
     }
 
     @Test fun parallaxSensitivityScalesTiltMonotonicallyAndRemainsBounded() {

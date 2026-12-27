@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.audio.AudioDecoderMode
+import btm.m.auraplayer.audio.AudioEngineMode
 import btm.m.auraplayer.audio.SoundStyle
 import btm.m.auraplayer.data.DiskCacheSnapshot
 import btm.m.auraplayer.data.PerformanceMonitorCollector
@@ -86,6 +87,7 @@ fun PerformanceMonitorPage(
     val privilege by privilegeManager.state.collectAsState()
     val privilegeChecking by privilegeManager.checking.collectAsState()
     val effectsState by app.effects.state.collectAsState()
+    val nativeTelemetry by app.effects.nativeTelemetry.collectAsState()
     val settings = model.settings.value
     val uiStyle = LocalAppUiStyle.current
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
@@ -284,10 +286,26 @@ fun PerformanceMonitorPage(
         }
     }
 
-    val decoderModeLabel = when (effectsState.decoderMode) {
-        AudioDecoderMode.FFMPEG_FIRST -> tr("decoder_ffmpeg_first", "优先 FFmpeg")
-        AudioDecoderMode.SYSTEM_FIRST -> tr("decoder_system_first", "优先系统解码")
-        AudioDecoderMode.SYSTEM_ONLY -> tr("decoder_system_only", "仅系统解码")
+    val decoderModeLabel = when (effectsState.audioEngineMode) {
+        AudioEngineMode.AURA_NATIVE -> buildString {
+            append(tr("perf_engine_native", "Aura 原生引擎"))
+            if (nativeTelemetry.outputBackend.isNotBlank()) {
+                append(" · ").append(nativeTelemetry.outputBackend)
+                if (nativeTelemetry.sharingMode == "EXCLUSIVE") append(" ").append(tr("audio_native_exclusive", "独占"))
+                if (nativeTelemetry.isMMap) append(" MMAP")
+                if (nativeTelemetry.latencyMs > 0f) {
+                    append(String.format(Locale.US, " (%.1f ms)", nativeTelemetry.latencyMs))
+                }
+            }
+        }
+        AudioEngineMode.MEDIA3 -> {
+            val dec = when (effectsState.decoderMode) {
+                AudioDecoderMode.FFMPEG_FIRST -> tr("decoder_ffmpeg_first", "优先 FFmpeg")
+                AudioDecoderMode.SYSTEM_FIRST -> tr("decoder_system_first", "优先系统解码")
+                AudioDecoderMode.SYSTEM_ONLY -> tr("decoder_system_only", "仅系统解码")
+            }
+            "Media3 · $dec"
+        }
     }
 
     val dspStatusLabel = remember(effectsState) {

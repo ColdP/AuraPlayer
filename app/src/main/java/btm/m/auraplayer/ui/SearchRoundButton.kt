@@ -45,7 +45,7 @@ internal fun SearchEntrySurface(
     modifier: Modifier,
     onClick: (() -> Unit)?,
 ) {
-    val shape = RoundedCornerShape(radius)
+    val shape = remember(radius) { RoundedCornerShape(radius) }
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed && onClick != null) .95f else 1f, playerMorphSpring)

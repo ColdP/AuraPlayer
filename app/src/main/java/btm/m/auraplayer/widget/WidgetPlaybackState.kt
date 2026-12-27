@@ -79,8 +79,7 @@ internal object WidgetPlaybackState {
         val playing = playRequested && player.playbackState != Player.STATE_ENDED
         val duration = player.duration.takeIf { it > 0L } ?: current.durationMs.coerceAtLeast(0L)
         val position = player.currentPosition.coerceIn(0L, duration.coerceAtLeast(0L))
-        val favorites = readFavorites(context)
-        val isFav = current.songKey.isNotBlank() && current.songKey in favorites
+        val isFav = resolveIsFavorite(context, current.songKey)
         val quality = resolveQualityLabel(context, currentItem, current.qualityLabel)
         return WidgetPlaybackSnapshot(
             current = current.copy(durationMs = duration, qualityLabel = quality),
@@ -112,8 +111,7 @@ internal object WidgetPlaybackState {
         )
         val upcoming = resolveSequentialUpcomingIndices(index, count, repeatMode, limit = 2)
             .mapNotNull { idx -> readPersistedTrack(prefs, idx) }
-        val favorites = readFavorites(context)
-        val isFav = current.songKey.isNotBlank() && current.songKey in favorites
+        val isFav = resolveIsFavorite(context, current.songKey)
         val position = prefs.getLong("position", 0L).coerceAtLeast(0L)
         val duration = current.durationMs.coerceAtLeast(0L)
         return WidgetPlaybackSnapshot(
@@ -127,6 +125,18 @@ internal object WidgetPlaybackState {
             shuffleEnabled = shuffleEnabled,
             qualityLabel = current.qualityLabel,
         )
+    }
+
+    private fun resolveIsFavorite(context: Context, songKey: String): Boolean {
+        if (songKey.isBlank()) return false
+        val app = context.applicationContext as? AuraApplication
+        if (songKey.startsWith("cloud:") && !songKey.startsWith("cloud:qq:")) {
+            val userId = app?.activeStoredAccount()?.userId ?: 0L
+            val songId = songKey.removePrefix("cloud:").toLongOrNull() ?: 0L
+            return app != null && songId > 0L && app.neteaseFavorites.isLiked(userId, songId)
+        }
+        val workshopLike = app?.workshop?.kugouFavorite(songKey.removePrefix("local:"))
+        return workshopLike ?: (songKey in readFavorites(context))
     }
 
     private fun readFavorites(context: Context): Set<String> {

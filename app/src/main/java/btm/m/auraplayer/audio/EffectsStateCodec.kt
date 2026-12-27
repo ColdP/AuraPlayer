@@ -11,6 +11,16 @@ internal object EffectsStateCodec {
         put("fade", s.fade); put("fadeMs", s.fadeMs); put("alwaysPlay", s.alwaysPlay)
         put("antiClipping", s.antiClipping)
         put("decoderMode", s.decoderMode.name)
+        put("audioEngineMode", s.audioEngineMode.name)
+        put("nativeOutputMode", s.nativeOutputMode.name)
+        put("nativeResamplerQuality", s.nativeResamplerQuality.name)
+        put("nativeTargetSampleRate", EffectsStore.normalizeNativeTargetSampleRate(s.nativeTargetSampleRate))
+        put("nativeReplayGainMode", s.nativeReplayGainMode.name)
+        put("nativeStereoBalance", s.nativeStereoBalance.coerceIn(-1f, 1f).toDouble())
+        put("nativeMonoDownmix", s.nativeMonoDownmix)
+        put("nativeDitherEnabled", s.nativeDitherEnabled)
+        put("nativeOutputGainDb", s.nativeOutputGainDb.coerceIn(0f, 12f).toDouble())
+        put("nativeEnginePrefsVersion", 2)
         put("nativePreviousBehavior", s.nativePreviousBehavior)
         put("usbExclusive", s.usbExclusive)
         put("usbBufferMs", EffectsStore.normalizeUsbBufferMs(s.usbBufferMs))
@@ -44,6 +54,27 @@ internal object EffectsStateCodec {
             fade = j.optBoolean("fade"), fadeMs = j.optInt("fadeMs", 600).coerceIn(100, 3000), alwaysPlay = j.optBoolean("alwaysPlay"),
             antiClipping = j.optBoolean("antiClipping", defaults.antiClipping),
             decoderMode = AudioDecoderMode.entries.firstOrNull { it.name == j.optString("decoderMode") } ?: defaults.decoderMode,
+            audioEngineMode = AudioEngineMode.entries.firstOrNull { it.name == j.optString("audioEngineMode") } ?: defaults.audioEngineMode,
+            nativeOutputMode = run {
+                val rawMode = j.optString("nativeOutputMode")
+                val parsed = when (rawMode) {
+                    "AAUDIO_POWER_SAVING" -> NativeOutputMode.AAUDIO_HIFI_MUSIC
+                    else -> NativeOutputMode.entries.firstOrNull { it.name == rawMode } ?: defaults.nativeOutputMode
+                }
+                val prefsVersion = j.optInt("nativeEnginePrefsVersion", 0)
+                if (prefsVersion < 2 && parsed == NativeOutputMode.AAUDIO_LOW_LATENCY) {
+                    NativeOutputMode.AAUDIO_HIFI_MUSIC
+                } else {
+                    parsed
+                }
+            },
+            nativeResamplerQuality = NativeResamplerQuality.entries.firstOrNull { it.name == j.optString("nativeResamplerQuality") } ?: defaults.nativeResamplerQuality,
+            nativeTargetSampleRate = EffectsStore.normalizeNativeTargetSampleRate(j.optInt("nativeTargetSampleRate", defaults.nativeTargetSampleRate)),
+            nativeReplayGainMode = NativeReplayGainMode.entries.firstOrNull { it.name == j.optString("nativeReplayGainMode") } ?: defaults.nativeReplayGainMode,
+            nativeStereoBalance = j.optDouble("nativeStereoBalance", defaults.nativeStereoBalance.toDouble()).toFloat().let { if (it.isFinite()) it.coerceIn(-1f, 1f) else defaults.nativeStereoBalance },
+            nativeMonoDownmix = j.optBoolean("nativeMonoDownmix", defaults.nativeMonoDownmix),
+            nativeDitherEnabled = j.optBoolean("nativeDitherEnabled", defaults.nativeDitherEnabled),
+            nativeOutputGainDb = j.optDouble("nativeOutputGainDb", defaults.nativeOutputGainDb.toDouble()).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 12f) else defaults.nativeOutputGainDb },
             nativePreviousBehavior = j.optBoolean("nativePreviousBehavior", defaults.nativePreviousBehavior),
             usbExclusive = j.optBoolean("usbExclusive", defaults.usbExclusive),
             usbBufferMs = EffectsStore.normalizeUsbBufferMs(j.optInt("usbBufferMs", defaults.usbBufferMs)),

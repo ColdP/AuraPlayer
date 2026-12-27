@@ -37,12 +37,17 @@ fun LyricsSettingsPage(
     val islandStore = app.hyperIslandLyrics
     val llmState by app.llmTranslation.state.collectAsState()
     val libraryEntries by app.lyricLibrary.entriesState.collectAsState()
+    val fontConfig by app.lyricFonts.configState.collectAsState()
+    val fontEntries by app.lyricFonts.entriesState.collectAsState()
     val state by store.state.collectAsState()
     val floatingConfig by floatingStore.state.collectAsState()
     val islandConfig by islandStore.state.collectAsState()
     val playbackPreferences = remember(app) { PlaybackPreferences(app) }
     var bluetoothLyricsEnabled by remember(playbackPreferences) {
         mutableStateOf(playbackPreferences.bluetoothLyricsEnabled)
+    }
+    var bluetoothLyricsOnlyWhenConnected by remember(playbackPreferences) {
+        mutableStateOf(playbackPreferences.bluetoothLyricsOnlyWhenConnected)
     }
     var readerBackground by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundStyle) }
     var readerBackgroundColorMode by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundColorMode) }
@@ -68,9 +73,9 @@ fun LyricsSettingsPage(
     val listState = rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
-            "prefer_lyric_library", "lyric_library", "prefer_embedded_lyrics", "lyric_reader_background_style" -> 0
+            "prefer_lyric_library", "lyric_library", "lyric_font_library", "prefer_embedded_lyrics", "lyric_reader_background_style" -> 0
             "llm_translation", "lyric_copy_mode" -> 1
-            "floating_lyrics", "bluetooth_lyrics", "island_lyrics" -> 2
+            "floating_lyrics", "bluetooth_lyrics", "bluetooth_lyrics_only_when_connected", "island_lyrics" -> 2
             else -> null
         }
     }
@@ -105,6 +110,12 @@ fun LyricsSettingsPage(
                             tr("lyric_library_empty_summary", "导入与管理本地 LRC / TTML 歌词文件，支持批量导出")
                         },
                     ) { open("lyric_library") }
+                }
+                SettingsHighlightItem("lyric_font_library") {
+                    Preference(
+                        title = tr("lyric_font_library", "歌词字体库"),
+                        summary = activeLyricFontSummary(fontConfig, fontEntries),
+                    ) { open("lyric_font_library") }
                 }
                 SettingsHighlightItem("prefer_embedded_lyrics") {
                     SwitchPreference(
@@ -249,6 +260,25 @@ fun LyricsSettingsPage(
                         playbackPreferences.bluetoothLyricsEnabled = enabled
                         bluetoothLyricsEnabled = enabled
                         PlaybackService.activeInstance?.refreshBluetoothLyrics()
+                    }
+                }
+                BlurAnimatedVisibility(
+                    visible = bluetoothLyricsEnabled,
+                    label = "lyrics-bluetooth-only-connected",
+                ) {
+                    SettingsHighlightItem("bluetooth_lyrics_only_when_connected") {
+                        SwitchPreference(
+                            title = tr("bluetooth_lyrics_only_when_connected", "仅在蓝牙连接时显示歌词"),
+                            summary = tr(
+                                "bluetooth_lyrics_only_when_connected_summary",
+                                "开启后，仅在蓝牙音频设备连接时通过歌曲标题栏同步显示歌词",
+                            ),
+                            checked = bluetoothLyricsOnlyWhenConnected,
+                        ) { onlyWhenConnected ->
+                            playbackPreferences.bluetoothLyricsOnlyWhenConnected = onlyWhenConnected
+                            bluetoothLyricsOnlyWhenConnected = onlyWhenConnected
+                            PlaybackService.activeInstance?.refreshBluetoothLyrics()
+                        }
                     }
                 }
                 BlurAnimatedVisibility(

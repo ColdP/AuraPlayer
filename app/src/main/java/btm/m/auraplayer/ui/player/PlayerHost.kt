@@ -25,6 +25,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.shadow.Shadow as ComposeShadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
@@ -50,7 +51,9 @@ import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.lyrics.PlayerLyricView
 import btm.m.auraplayer.lyrics.rememberSpatialGyroTilt
 import btm.m.auraplayer.lyrics.scaleSpatialParallaxTilt
+import btm.m.auraplayer.playback.coverShadowStrengthMultiplier
 import btm.m.auraplayer.playback.lyricScaleMultiplier
+import btm.m.auraplayer.playback.pauseShrinkCoverScale
 import btm.m.auraplayer.spatialcover.SpatialCoverAssets
 import btm.m.auraplayer.spatialcover.SpatialCoverManager
 import btm.m.auraplayer.spatialcover.SpatialCoverRenderer
@@ -134,7 +137,7 @@ internal object PlayerNavigationGeometry {
 }
 
 @Composable
-internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: Boolean,
+internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, workshopPlayer: WorkshopPlayer, miniVisible: Boolean,
                         navigationBackdrop: MiuixBackdrop?,
                         secondaryProgress: Float = 0f,
                         fullWidthDock: Boolean = false,
@@ -148,7 +151,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     var retainedSong by remember { mutableStateOf(liveSong) }
     if (liveSong != null) retainedSong = liveSong
     val song = liveSong ?: retainedSong ?: return
-    val appearance by model.app.nowPlaying.state.collectAsState()
+    val appearance = workshopPlayer.appearance
     val context = LocalContext.current
     val mixVisual by model.app.auraMix.visual.collectAsState()
     var foreground by remember { mutableStateOf(false) }
@@ -261,10 +264,10 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     val shareProgress = if (shareActive) lyricShareTransition.progress.coerceIn(0f, 1f) else 0f
     val shareBgAlpha = if (shareActive) 1f - lyricShareSmoothStep(0f, .86f, shareProgress) else 1f
     val shareBgBlur = if (shareActive) (shareProgress * 28f).dp else 0.dp
-    var amMotionFile by remember(song.key, appearance.appleMusicAnimatedCover) {
+    var amMotionPath by remember(song.key, appearance.appleMusicAnimatedCover) {
         mutableStateOf(
             if (appearance.appleMusicAnimatedCover) {
-                AppleMusicMotionCoverManager.peekCachedFile(context, song)
+                AppleMusicMotionCoverManager.peekCachedFile(context, song)?.absolutePath
             } else {
                 null
             },
@@ -278,39 +281,41 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         song.albumArtist,
         song.duration,
         appearance.appleMusicAnimatedCover,
+        model.wifiOnlyMotionCover,
     ) {
         if (!appearance.appleMusicAnimatedCover || song.title.isBlank()) {
-            amMotionFile = null
+            amMotionPath = null
             return@LaunchedEffect
         }
-        val cached = AppleMusicMotionCoverManager.peekCachedFile(context, song)
+        val cached = AppleMusicMotionCoverManager.resolveCachedFile(context, song)
         if (cached != null) {
-            amMotionFile = cached
+            amMotionPath = cached.absolutePath
             return@LaunchedEffect
         }
-        if (btm.m.auraplayer.playback.PlaybackPreferences(context).wifiOnlyMotionCover &&
+        if (model.wifiOnlyMotionCover &&
             btm.m.auraplayer.data.NetworkTrafficPolicy.isMetered(context)
         ) {
-            amMotionFile = null
+            amMotionPath = null
             return@LaunchedEffect
         }
-        amMotionFile = null
+        val previousPath = amMotionPath
+        amMotionPath = null
         kotlinx.coroutines.delay(350L)
-        amMotionFile = AppleMusicMotionCoverManager.resolve(
+        amMotionPath = AppleMusicMotionCoverManager.resolve(
             context = context,
             song = song,
-            activePlayingPath = amMotionFile?.absolutePath,
-        )
+            activePlayingPath = previousPath,
+        )?.absolutePath
     }
-    val amMotionPath = if (appearance.appleMusicAnimatedCover && mixVisual == null) {
-        amMotionFile?.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+    val activeMotionPath = if (appearance.appleMusicAnimatedCover && mixVisual == null) {
+        amMotionPath
     } else {
         null
     }
     val spatialCoverEligible = shouldShowSpatialCoverButton(
         spatialCoverEnabled = appearance.spatialCover,
         appleMusicAnimatedCoverEnabled = appearance.appleMusicAnimatedCover,
-        motionVideoPath = amMotionPath,
+        motionVideoPath = activeMotionPath,
     )
     val selectedDepthModel = SpatialDepthModel.byId(appearance.spatialCoverDepthModel)
     val selectedMattingModel = SpatialMattingModel.byId(appearance.spatialCoverMattingModel)
@@ -520,6 +525,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                     }
                 })) {
             // Full content keeps its final measurement during the morph; only the container changes.
+            if (e < .34f) {
+                WorkshopTexture("mini", Modifier.fillMaxWidth().height(miniHeight).graphicsLayer { alpha = 1f - e / .34f }, workshopPlayer.pack)
+            }
             Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).requiredSize(screenWidth, screenHeight)) {
                 Box(Modifier.fillMaxSize()) {
                     val weatherScene = if (appearance.weatherSettings.enabled) {
@@ -527,25 +535,29 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                             open && foreground && !gesturing && !shareActive && backgroundVisible,
                             effectivePlayerDark, playerBaseColor)
                     } else null
-                    PlayerThemeBackground(song.artwork, coverPalette, appearance, lyricProgress.value.coerceIn(0f, 1f),
-                        weatherScene = weatherScene,
-                        animate = open && foreground && !gesturing && !shareActive,
-                        queueBlend = queueBlend.value.coerceIn(0f, 1f),
-                        spatialTilt = if (appearance.spatialLyrics && lyricProgress.value > 0f) {
-                            scaleSpatialParallaxTilt(spatialTilt.value, appearance.spatialLyricsSensitivity) * lyricProgress.value.coerceIn(0f, 1f)
-                        } else {
-                            Offset.Zero
-                        },
-                        expressive = activeExpressive,
-                        oneUi = activeOneUi,
-                        modifier = backgroundModifier,
-                        visible = backgroundVisible,
-                        prepare = prepareBackground && foreground && prepareMiniBackground && miniVisible,
-                        isDark = effectivePlayerDark,
-                        useOklab = colorStyle.isOklab,
-                        oklabPaletteIndex = colorStyle.palette,
-                        seed = coverSeed)
+                    Box(backgroundModifier) {
+                        PlayerThemeBackground(song.artwork, coverPalette, appearance, lyricProgress.value.coerceIn(0f, 1f),
+                            weatherScene = weatherScene,
+                            animate = open && foreground && !gesturing && !shareActive,
+                            queueBlend = queueBlend.value.coerceIn(0f, 1f),
+                            spatialTilt = if (appearance.spatialLyrics && lyricProgress.value > 0f) {
+                                scaleSpatialParallaxTilt(spatialTilt.value, appearance.spatialLyricsSensitivity) * lyricProgress.value.coerceIn(0f, 1f)
+                            } else {
+                                Offset.Zero
+                            },
+                            expressive = activeExpressive,
+                            oneUi = activeOneUi,
+                            modifier = Modifier.fillMaxSize(),
+                            visible = backgroundVisible,
+                            prepare = prepareBackground && foreground && prepareMiniBackground && miniVisible,
+                            isDark = effectivePlayerDark,
+                            useOklab = colorStyle.isOklab,
+                            oklabPaletteIndex = colorStyle.palette,
+                            seed = coverSeed)
+                        if (backgroundVisible) WorkshopTexture("player", Modifier.matchParentSize(), workshopPlayer.pack)
+                    }
                     CompositionLocalProvider(
+                        LocalWorkshopPack provides workshopPlayer.pack,
                         LocalPlayerSurfaceStyle provides surfaceStyle,
                         LocalControlRain provides weatherScene.takeIf { open && !compactOpen && !shareActive && backgroundVisible },
                     ) {
@@ -572,8 +584,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                         spatialCoverRequested = spatialCoverRequested,
                         spatialCoverState = spatialCoverState,
                         onToggleSpatialCover = { spatialCoverRequested = !spatialCoverRequested },
-                        motionVideoPath = amMotionPath,
-                        motionVideoAllowed = foreground && !shareActive,
+                        motionVideoPath = activeMotionPath,
+                        motionVideoAllowed = foreground && !shareActive && !gesturing,
                         prepareStage = prepareBackground && foreground && prepareMiniBackground && miniVisible,
                         onQueue = onQueueToggle,
                         openSharePage = { index, rowBounds, viewportBounds ->
@@ -644,7 +656,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                 Box(Modifier.align(Alignment.CenterEnd).offset(x = (-50.dp) * (1f - dock))) {
                     PlayerButton(if (model.playbackRequested) R.drawable.ic_player_pause else R.drawable.ic_player_play,
                         if (model.playbackRequested) tr("pause", "暂停") else tr("play", "播放"), miniColor,
-                        38.dp * .8f * .92f, 40.dp, model::togglePlayback, enabled = searchChromeVisibility == null)
+                        38.dp * .8f * .92f, 40.dp, model::togglePlayback, enabled = searchChromeVisibility == null, pack = workshopPlayer.pack)
                 }
                 if (dock < .999f) Box(Modifier.align(Alignment.CenterEnd).graphicsLayer {
                     alpha = 1f - dock
@@ -652,7 +664,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                     scaleY = 1f - dock
                 }.blur((dock * 12f).dp)) {
                     PlayerButton(R.drawable.ic_player_next, tr("next_track", "下一首"), miniColor,
-                        38.dp * .8f * .92f, 40.dp, model::next, enabled = searchChromeVisibility == null)
+                        38.dp * .8f * .92f, 40.dp, model::next, enabled = searchChromeVisibility == null, pack = workshopPlayer.pack)
                 }
             }
         }
@@ -673,13 +685,13 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
             LocalAppUiStyle provides AppUiStyle.ONE,
             LocalAuraOneUiPalette provides oneSheetPalette,
         ) {
-            PlayerActionsSheet(model, actionsOpen, appearance = appearance,
+            PlayerActionsSheet(model, actionsOpen, appearance = appearance, shortcuts = workshopPlayer.shortcuts,
                 dismiss = { actionsOpen = false }, openPage = openPage, closePlayer = { onOpenChange(false) },
                 onBusy = { actionsBusy = it }, expressive = activeExpressive)
         }
     } else {
         CompositionLocalProvider(LocalDialogBackdrop provides playerBackdrop) {
-            PlayerActionsSheet(model, actionsOpen, appearance = appearance,
+            PlayerActionsSheet(model, actionsOpen, appearance = appearance, shortcuts = workshopPlayer.shortcuts,
                 dismiss = { actionsOpen = false }, openPage = openPage, closePlayer = { onOpenChange(false) },
                 onBusy = { actionsBusy = it }, expressive = activeExpressive)
         }
@@ -1508,6 +1520,7 @@ private fun FullPlayerArtworkLayer(
             motionVideoPath = motionVideoPath,
             motionPlaying = motionVideoAllowed && m.motionOverlayAlpha > 0.01f && m.coverflowReveal < 0.5f && mixVisual == null,
             motionOverlayAlpha = m.motionOverlayAlpha * (1f - m.coverflowReveal),
+            motionMountReady = active && m.e >= 0.92f && m.effLyricsProgress <= 0.12f,
         )
         val immScrimStrength = m.alpha * (1f - m.effLyricsProgress) * (1f - m.coverflowReveal)
         if (immScrimStrength > 0.001f) {
@@ -1580,6 +1593,21 @@ private fun FullPlayerArtworkLayer(
         } else {
             null
         }
+        val pauseShrinkScale by rememberPauseCoverScale(appearance, model.playbackRequested)
+        val heroWeight = if (m.landscapeGeom?.tabletControls != null) {
+            m.e.coerceIn(0f, 1f)
+        } else {
+            (m.e * (1f - m.effLyricsProgress)).coerceIn(0f, 1f)
+        }
+        val effectiveCoverScale = 1f + (pauseShrinkScale - 1f) * heroWeight
+        val coverScaleEnabled = appearance.pauseShrinkCover || abs(effectiveCoverScale - 1f) > 0.0005f
+        val shadowStrength = if (appearance.coverShadow) {
+            coverShadowStrengthMultiplier(appearance.coverShadowStrength)
+        } else {
+            0f
+        }
+        val shadowVisibility = smoothstep01(0.15f, 0.95f, heroWeight)
+        val isDarkSurface = LocalPlayerSurfaceStyle.current.isDark
         Cover(
             uri = song.artwork,
             hdrLabel = song.hdrCoverLabel(),
@@ -1607,9 +1635,15 @@ private fun FullPlayerArtworkLayer(
             spatialState = spatialCoverState,
             spatialActive = m.spatialCoverRendering && m.coverflowSharedVis > 0.05f,
             spatialTilt = m.spatialCoverTilt,
-            motionVideoPath = motionVideoPath,
-            motionPlaying = motionVideoAllowed && m.motionOverlayAlpha > 0.01f && m.coverflowSharedVis > 0.05f && mixVisual == null,
-            motionOverlayAlpha = m.motionOverlayAlpha * m.coverflowSharedVis,
+            motionVideoPath = if (m.coverflowActive) null else motionVideoPath,
+            motionPlaying = !m.coverflowActive && motionVideoAllowed && m.motionOverlayAlpha > 0.01f && m.coverflowSharedVis > 0.05f && mixVisual == null,
+            motionOverlayAlpha = if (m.coverflowActive) 0f else m.motionOverlayAlpha * m.coverflowSharedVis,
+            motionMountReady = !m.coverflowActive && active && m.e >= 0.92f && m.effLyricsProgress <= 0.12f,
+            coverScaleEnabled = coverScaleEnabled,
+            coverScale = effectiveCoverScale,
+            shadowStrength = shadowStrength,
+            shadowVisibility = shadowVisibility,
+            isDarkSurface = isDarkSurface,
         )
     }
 }
@@ -2090,12 +2124,23 @@ private fun FullPlayerChromeAndLyricsLayer(
                     translationY = ty
                 },
         ) {
+            val fontConfig by model.app.lyricFonts.configState.collectAsState()
+            val fontRevision by model.app.lyricFonts.revision.collectAsState()
+            val activePlayerFont = remember(fontConfig, fontRevision) {
+                model.app.lyricFonts.resolveActivePlayerTypeface(fontConfig)
+            }
             if (model.lyrics.isEmpty()) {
+                val emptyFontFamily = remember(fontConfig, fontRevision) {
+                    if (fontConfig.applyToPlayer && fontConfig.selectedFontId.isNotBlank()) {
+                        model.app.lyricFonts.resolveFontFamily(fontConfig.selectedFontId)
+                    } else null
+                }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         if (model.lyricsLoading) tr("lyrics_loading", "正在获取歌词…") else tr("lyrics_empty", "暂无歌词"),
                         color = lyricInk.copy(alpha = .55f),
                         fontSize = 20.sp,
+                        fontFamily = emptyFontFamily,
                     )
                 }
             } else {
@@ -2111,6 +2156,12 @@ private fun FullPlayerChromeAndLyricsLayer(
                                 Offset.Zero
                             }
                             it.lyricTheme(appearance.lyricTheme)
+                            it.lyricFont(
+                                fontId = activePlayerFont.first,
+                                typeface = activePlayerFont.second,
+                                overrideTheme = fontConfig.overrideThemeFont,
+                                revision = fontRevision,
+                            )
                             it.tokyoLandmark(appearance.tokyoSceneLandmark)
                             it.spatialLyrics(appearance.spatialLyrics)
                             it.spatialTilt(lyricTilt.x, lyricTilt.y)
@@ -2681,8 +2732,42 @@ internal fun PlayerProgressSection(
             )
             val actualQuality = model.streamInfo?.level?.let { level -> StreamQuality.entries.firstOrNull { it.level == level } }
             val usbStatus by model.app.effects.usbStatus.collectAsState()
+            val mixVisual by model.app.auraMix.visual.collectAsState()
             val usbExclusivePrefix = if (usbStatus is UsbExclusiveStatus.Active) "${tr("player_usb_exclusive_badge", "USB 独占")} · " else ""
-            if (appearance.showAudioInfo && song.cloud) {
+            if (mixVisual != null) {
+                val mixText = if (mixVisual?.beatMatched == true && mixVisual?.fromBpm != null) {
+                    tr("aura_mix_mixing_bpm", "Aura Mix · %.0f BPM").format(mixVisual!!.fromBpm!!)
+                } else {
+                    tr("aura_mix_mixing_badge", "Aura Mix · 混音中")
+                }
+                val badgeBg = when {
+                    expressive != null -> expressive.primaryContainer
+                    oneUi != null -> oneUi.chip
+                    else -> surfaceStyle.activeInk.copy(alpha = if (surfaceStyle.isDark) 0.16f else 0.12f)
+                }
+                val badgeFg = when {
+                    expressive != null -> expressive.onPrimaryContainer
+                    oneUi != null -> oneUi.accentDeep
+                    else -> surfaceStyle.activeInk
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(50))
+                        .background(badgeBg)
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = mixText,
+                        color = badgeFg,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            } else if (appearance.showAudioInfo && song.cloud) {
                 val qualityItems = buildList {
                     if (model.qualityLoading) add(DropdownItem(tr("loading", "加载中…"), enabled = false))
                     if (model.qualityError) add(DropdownItem(tr("quality_retry", "获取音质失败，点击重试"), onClick = model::refreshQualities))
@@ -2868,20 +2953,8 @@ private fun PlayerBottomActionsSection(
         horizontalArrangement = Arrangement.SpaceAround,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val modeIcon = when (model.playbackMode) {
-            1 -> R.drawable.ic_player_shuffle
-            2 -> R.drawable.ic_player_repeat_one
-            btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> R.drawable.ic_player_heartbeat
-            btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> R.drawable.ic_player_roaming
-            else -> R.drawable.ic_player_repeat
-        }
-        val modeDescription = when (model.playbackMode) {
-            1 -> tr("shuffle_mode", "随机播放")
-            2 -> tr("repeat_one_mode", "单曲循环")
-            btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> tr("heartbeat_mode", "心动模式")
-            btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> tr("roaming_mode", "漫游模式")
-            else -> tr("repeat_all_mode", "列表循环")
-        }
+        val modeIcon = playbackModeIcon(model.playbackMode)
+        val modeDescription = playbackModeLabel(model.playbackMode)
         val revision = model.history.revision
         val favorite = model.isFavorite(song)
         if (expressive != null) {
@@ -3128,6 +3201,94 @@ internal fun computeMotionCoverOverlayAlpha(
     return (expandFade * lyricsFade).coerceIn(0f, 1f)
 }
 
+internal fun shouldMountMotionCoverVideo(
+    motionVideoPath: String?,
+    motionPlaying: Boolean,
+    motionOverlayAlpha: Float,
+    motionMountReady: Boolean,
+    spatialOverlayActive: Boolean,
+    wasMounted: Boolean,
+): Boolean {
+    if (motionVideoPath.isNullOrBlank() || spatialOverlayActive) return false
+    return if (wasMounted) {
+        motionOverlayAlpha > 0.001f
+    } else {
+        motionPlaying && motionMountReady && motionOverlayAlpha > 0.001f
+    }
+}
+
+@Composable
+internal fun rememberPauseCoverScale(
+    appearance: NowPlayingConfig,
+    playing: Boolean,
+): State<Float> {
+    val target = if (appearance.pauseShrinkCover && !playing) {
+        pauseShrinkCoverScale(appearance.pauseShrinkCoverAmount)
+    } else {
+        1f
+    }
+    return animateFloatAsState(
+        targetValue = target,
+        animationSpec = spring(
+            dampingRatio = if (playing) 0.72f else 0.84f,
+            stiffness = 340f,
+            visibilityThreshold = 0.0005f,
+        ),
+        label = "playerCoverPauseShrink",
+    )
+}
+
+private fun scaleCoverShadowAlpha(strength: Float, defaultAlpha: Float, maxAlpha: Float): Float =
+    if (strength <= 1f) {
+        defaultAlpha * strength
+    } else {
+        defaultAlpha + (maxAlpha - defaultAlpha) * (strength - 1f)
+    }.coerceIn(0f, 1f)
+
+private fun Modifier.playerCoverShadow(
+    shape: Shape,
+    strength: Float,
+    visibility: Float,
+    isDark: Boolean,
+): Modifier {
+    val s = strength.coerceIn(0f, 2f)
+    val vis = visibility.coerceIn(0f, 1f)
+    if (s <= 0.001f || vis <= 0.001f) return this
+    val diffuseAlpha = scaleCoverShadowAlpha(
+        strength = s,
+        defaultAlpha = if (isDark) 0.38f else 0.24f,
+        maxAlpha = if (isDark) 0.72f else 0.52f,
+    ) * vis
+    val contactAlpha = scaleCoverShadowAlpha(
+        strength = s,
+        defaultAlpha = if (isDark) 0.22f else 0.14f,
+        maxAlpha = if (isDark) 0.44f else 0.30f,
+    ) * vis
+    val diffuseRadius = (24f * (0.45f + 0.55f * s)).dp
+    val diffuseOffsetY = (12f * (0.40f + 0.60f * s)).dp
+    val contactRadius = (8f * (0.50f + 0.50f * s)).dp
+    val contactOffsetY = (3.5f * (0.45f + 0.55f * s)).dp
+    return this
+        .dropShadow(
+            shape,
+            ComposeShadow(
+                radius = diffuseRadius,
+                color = Color.Black,
+                offset = DpOffset(0.dp, diffuseOffsetY),
+                alpha = diffuseAlpha,
+            ),
+        )
+        .dropShadow(
+            shape,
+            ComposeShadow(
+                radius = contactRadius,
+                color = Color.Black,
+                offset = DpOffset(0.dp, contactOffsetY),
+                alpha = contactAlpha,
+            ),
+        )
+}
+
 @Composable
 internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp = radius,
                   topEndRadius: Dp = radius, bottomEndRadius: Dp = bottomRadius,
@@ -3145,8 +3306,14 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                   motionVideoPath: String? = null,
                   motionPlaying: Boolean = animate,
                   motionOverlayAlpha: Float = 1f,
+                  motionMountReady: Boolean = true,
                   hdrEligible: Boolean = true,
-                  hdrLabel: HdrCoverLabel? = null) {
+                  hdrLabel: HdrCoverLabel? = null,
+                  coverScaleEnabled: Boolean = false,
+                  coverScale: Float = 1f,
+                  shadowStrength: Float = 0f,
+                  shadowVisibility: Float = 0f,
+                  isDarkSurface: Boolean = true) {
     val progress = mixVisual?.progress?.coerceIn(0f, 1f)
     val isGenerating = spatialActive && spatialState is SpatialCoverResolveState.Generating && mixVisual == null
     val generatingProgress = (spatialState as? SpatialCoverResolveState.Generating)?.progress ?: 0f
@@ -3215,6 +3382,22 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
         Box(
             Modifier
                 .then(if (adaptIrregular) Modifier.fitCoverAspectRatio(coverAspectRatio) else Modifier.fillMaxSize())
+                .then(
+                    if (coverScaleEnabled) {
+                        Modifier.graphicsLayer {
+                            scaleX = coverScale
+                            scaleY = coverScale
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .playerCoverShadow(
+                    shape = coverShape,
+                    strength = shadowStrength,
+                    visibility = shadowVisibility,
+                    isDark = isDarkSurface,
+                )
                 .rainContact(corner = maxOf(radius, topEndRadius), cover = true)
                 .then(if (onClick == null) Modifier else Modifier.playerSurfaceClick(onClick, coverShape))
                 .then(featherMask),
@@ -3233,10 +3416,11 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                     ),
             ) {
                 val advancedMaterial = btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current
+                val useFeatherBlur = feather > 0.01f && advancedMaterial
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .then(if (feather > 0.001f && advancedMaterial) Modifier.miuixLayerBackdrop(coverBackdrop) else Modifier),
+                        .then(if (useFeatherBlur) Modifier.miuixLayerBackdrop(coverBackdrop) else Modifier),
                 ) {
                     if (uri.isNotBlank()) {
                         AnimatedPlayerArtwork(
@@ -3262,10 +3446,20 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                             Image(painterResource(R.drawable.ic_player_queue), null, Modifier.fillMaxSize(.3f * PlayerIconScale), colorFilter = ColorFilter.tint(placeholderTint))
                         }
                     }
-                    if (!motionVideoPath.isNullOrBlank()) {
+                    var motionMounted by remember { mutableStateOf(false) }
+                    val shouldMountMotion = shouldMountMotionCoverVideo(
+                        motionVideoPath = motionVideoPath,
+                        motionPlaying = motionPlaying,
+                        motionOverlayAlpha = motionOverlayAlpha,
+                        motionMountReady = motionMountReady,
+                        spatialOverlayActive = spatialActive && spatialAssets != null,
+                        wasMounted = motionMounted,
+                    )
+                    motionMounted = shouldMountMotion
+                    if (shouldMountMotion && !motionVideoPath.isNullOrBlank()) {
                         AnimatedMotionCoverVideo(
                             videoPath = motionVideoPath,
-                            playing = motionPlaying && !(spatialActive && spatialAssets != null),
+                            playing = motionPlaying,
                             visibleAlpha = motionOverlayAlpha,
                             modifier = Modifier.fillMaxSize().clip(coverShape),
                         )
@@ -3280,11 +3474,23 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                         }
                     }
                 }
-                if (feather > 0.01f && advancedMaterial) {
+                if (useFeatherBlur) {
+                    val blurStripShape = if (immersiveHorizontal) {
+                        RoundedCornerShape(topEnd = topEndRadius, bottomEnd = bottomEndRadius)
+                    } else {
+                        RoundedCornerShape(bottomStart = bottomRadius, bottomEnd = bottomEndRadius)
+                    }
                     Box(
                         Modifier
-                            .matchParentSize()
-                            .clip(coverShape)
+                            .align(if (immersiveHorizontal) Alignment.CenterEnd else Alignment.BottomCenter)
+                            .then(
+                                if (immersiveHorizontal) {
+                                    Modifier.fillMaxHeight().fillMaxWidth(0.46f)
+                                } else {
+                                    Modifier.fillMaxWidth().fillMaxHeight(0.46f)
+                                },
+                            )
+                            .clip(blurStripShape)
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .progressiveTextureBlur(
                                 backdrop = coverBackdrop,
@@ -3295,8 +3501,7 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                                 drawContent()
                                 val blurStops = arrayOf(
                                     0f to Color.Transparent,
-                                    .54f to Color.Transparent,
-                                    .92f to Color.White.copy(alpha = feather),
+                                    0.826f to Color.White.copy(alpha = feather),
                                     1f to Color.White.copy(alpha = feather),
                                 )
                                 drawRect(
@@ -3533,13 +3738,7 @@ private fun PlayerQueue(
     expressive: PlayerExpressiveColors? = null,
     oneUi: PlayerOneUiColors? = null,
 ) {
-    val visibleQueue = remember(model.queue, model.queueIndex, model.playbackMode) {
-        if (model.playbackMode == btm.m.auraplayer.ROAMING_PLAYBACK_MODE) {
-            model.queue.take((model.queueIndex + 1).coerceIn(0, model.queue.size))
-        } else {
-            model.queue
-        }
-    }
+    val visibleQueue = rememberVisibleQueue(model)
     val list = rememberLazyListState(initialFirstVisibleItemIndex = model.queueIndex.coerceIn(0, visibleQueue.lastIndex.coerceAtLeast(0)))
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -3640,7 +3839,109 @@ private fun PlayerQueue(
         }
     }
 
-    Box(modifier) {
+    val auraMixState by model.app.auraMix.state.collectAsState()
+    val auraMixUpcoming by model.app.auraMix.upcoming.collectAsState()
+    val mixVisual by model.app.auraMix.visual.collectAsState()
+    val surfaceStyle = LocalPlayerSurfaceStyle.current
+    val headerInk = expressive?.activeInk ?: oneUi?.text ?: surfaceStyle.activeInk
+    val headerSubInk = expressive?.secondaryInk ?: oneUi?.subText ?: surfaceStyle.secondaryInk
+    val mixActiveBg = when {
+        expressive != null -> expressive.primaryContainer
+        oneUi != null -> oneUi.chip
+        else -> headerInk.copy(alpha = if (surfaceStyle.isDark) 0.22f else 0.14f)
+    }
+    val mixIdleBg = when {
+        expressive != null -> expressive.surfaceContainerHighest.copy(alpha = 0.65f)
+        oneUi != null -> oneUi.cardAlt
+        else -> headerInk.copy(alpha = if (surfaceStyle.isDark) 0.10f else 0.08f)
+    }
+    val mixActiveFg = when {
+        expressive != null -> expressive.onPrimaryContainer
+        oneUi != null -> oneUi.accentDeep
+        else -> headerInk
+    }
+
+    Column(modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = tr("play_queue", "播放队列"),
+                    color = headerInk,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val statusText = when {
+                    !auraMixState.enabled -> null
+                    mixVisual != null -> if (mixVisual!!.beatMatched && mixVisual!!.fromBpm != null) {
+                        tr("aura_mix_mixing_bpm", "Aura Mix · %.0f BPM").format(mixVisual!!.fromBpm!!)
+                    } else {
+                        tr("aura_mix_mixing_badge", "Aura Mix · 混音中")
+                    }
+                    auraMixUpcoming?.strategy == btm.m.auraplayer.auramix.TransitionStrategy.BEAT_MATCH_MIX &&
+                        auraMixUpcoming?.fromBpm != null && auraMixUpcoming?.toBpm != null -> {
+                        tr("aura_mix_upcoming_beat", "节拍匹配 · %.0f → %.0f BPM")
+                            .format(auraMixUpcoming!!.fromBpm!!, auraMixUpcoming!!.toBpm!!)
+                    }
+                    auraMixUpcoming?.strategy == btm.m.auraplayer.auramix.TransitionStrategy.HARMONIC_BLEND -> {
+                        tr("aura_mix_upcoming_harmonic", "和声平滑过渡已就绪")
+                    }
+                    auraMixUpcoming?.strategy == btm.m.auraplayer.auramix.TransitionStrategy.GAPLESS_PASS -> {
+                        tr("aura_mix_upcoming_gapless", "保持专辑原版连贯播放")
+                    }
+                    auraMixUpcoming?.strategy == btm.m.auraplayer.auramix.TransitionStrategy.CROSSFADE -> {
+                        tr("aura_mix_upcoming_crossfade", "交叉淡化已就绪")
+                    }
+                    else -> null
+                }
+                if (statusText != null) {
+                    Text(
+                        text = statusText,
+                        color = headerSubInk,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (auraMixState.enabled) mixActiveBg else mixIdleBg)
+                    .clickable(role = Role.Switch) {
+                        model.app.auraMix.update { current ->
+                            val nextEnabled = !current.enabled
+                            current.copy(
+                                enabled = nextEnabled,
+                                mode = if (current.autoCalculate) btm.m.auraplayer.auramix.AuraMixMode.SMART else btm.m.auraplayer.auramix.AuraMixMode.TRADITIONAL,
+                            )
+                        }
+                    }
+                    .semantics {
+                        selected = auraMixState.enabled
+                        contentDescription = tr("aura_mix_toggle", "切换 Aura Mix 智能混音")
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (auraMixState.enabled) tr("aura_mix_chip_on", "Mix 开") else tr("aura_mix_chip_off", "Mix"),
+                    color = if (auraMixState.enabled) mixActiveFg else headerInk.copy(alpha = 0.72f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(
         state = list,
         modifier = Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
@@ -3789,6 +4090,7 @@ private fun PlayerQueue(
         }
     }
     }
+    }
 }
 
 /** Feedback is clipped by the actual cover/handle shape, including during shared transforms. */
@@ -3815,6 +4117,7 @@ private fun Modifier.playerSurfaceClick(onClick: () -> Unit, shape: Shape = Rect
 internal fun PlayerButton(
     icon: Int, label: String, color: Color, iconSize: Dp, touchSize: Dp,
     onClick: () -> Unit, enabled: Boolean = true,
+    pack: btm.m.auraplayer.data.WorkshopPack? = LocalWorkshopPack.current,
 ) {
     Box(Modifier.size(touchSize).clip(RoundedCornerShape(50)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
@@ -3824,7 +4127,16 @@ internal fun PlayerButton(
             R.drawable.ic_player_pause, R.drawable.ic_player_next -> image.rainContact(icon = icon)
             else -> image
         }
-        Image(painterResource(icon), null, wetImage, colorFilter = ColorFilter.tint(color))
+        val texture = when (icon) {
+            R.drawable.ic_player_previous -> "previous"
+            R.drawable.ic_player_next -> "next"
+            R.drawable.ic_player_play -> "play"
+            R.drawable.ic_player_pause -> "pause"
+            else -> null
+        }
+        if (texture == null || !WorkshopTexture(texture, wetImage, pack)) {
+            Image(painterResource(icon), null, wetImage, colorFilter = ColorFilter.tint(color))
+        }
     }
 }
 

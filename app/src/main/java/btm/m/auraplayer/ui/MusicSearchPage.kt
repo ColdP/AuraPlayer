@@ -56,6 +56,9 @@ import btm.m.auraplayer.data.SearchContentScope
 import btm.m.auraplayer.data.WorkshopCategory
 import btm.m.auraplayer.data.WorkshopClient
 import btm.m.auraplayer.data.WorkshopTrackResult
+import btm.m.auraplayer.data.WorkshopPlaylistResult
+import btm.m.auraplayer.data.WorkshopSearchKind
+import btm.m.auraplayer.data.WorkshopSourceProtocol
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
@@ -120,18 +123,45 @@ internal fun MusicSearchPage(
             it.enabled && it.manifest.category == WorkshopCategory.SOURCE && it.manifest.sourcePayload != null
         }
     }
-    var workshopTabActive by rememberSaveable { mutableStateOf(false) }
-    if (workshopTabActive && enabledWorkshopSources.isEmpty()) workshopTabActive = false
-    var selectedWorkshopSourceId by rememberSaveable { mutableStateOf("") }
+    val preferredWorkshop = enabledWorkshopSources.firstOrNull {
+        "workshop:${it.manifest.id}" == settings.cloudSearchSource
+    }
+    val configuredWorkshop = settings.cloudSearchSource.startsWith("workshop:")
+    val workshopAsCloud = preferredWorkshop != null && model.cloudEnabled
+    var manualWorkshopTab by rememberSaveable(settings.cloudSearchSource) { mutableStateOf(false) }
+    val workshopTabActive = when {
+        settings.cloudDisabled -> false
+        workshopAsCloud -> cloud
+        else -> manualWorkshopTab && enabledWorkshopSources.isNotEmpty()
+    }
+    var selectedWorkshopSourceId by rememberSaveable(preferredWorkshop?.manifest?.id) {
+        mutableStateOf(preferredWorkshop?.manifest?.id.orEmpty())
+    }
     val activeWorkshopSource: InstalledWorkshopPlugin? = remember(enabledWorkshopSources, selectedWorkshopSourceId) {
         enabledWorkshopSources.firstOrNull { it.manifest.id == selectedWorkshopSourceId } ?: enabledWorkshopSources.firstOrNull()
     }
     val searchPlugin = activeWorkshopSource.takeIf { workshopTabActive }
     val credentialRevision = workshopState.sourceConfigRevisions[searchPlugin?.manifest?.id] ?: 0L
-    val workshopSearchKey = remember(searchPlugin?.manifest, query, credentialRevision) { Any() }
+    val showWorkshopKinds = searchPlugin?.manifest?.sourcePayload?.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN &&
+        config.showCategoryTabs
+    var selectedKind by rememberSaveable(searchPlugin?.manifest?.id) {
+        mutableStateOf(when (category) {
+            SearchCategory.ARTIST -> WorkshopSearchKind.ARTIST
+            SearchCategory.ALBUM -> WorkshopSearchKind.ALBUM
+            else -> WorkshopSearchKind.SONG
+        })
+    }
+    val kind = if (showWorkshopKinds) selectedKind else WorkshopSearchKind.SONG
+    val workshopCategory = when (kind) {
+        WorkshopSearchKind.SONG -> SearchCategory.SONG
+        WorkshopSearchKind.ARTIST -> SearchCategory.ARTIST
+        WorkshopSearchKind.ALBUM, WorkshopSearchKind.PLAYLIST -> SearchCategory.ALBUM
+    }
+    val workshopSearchKey = remember(searchPlugin?.manifest, query, credentialRevision, kind) { Any() }
     var workshopSearching by remember(workshopSearchKey) { mutableStateOf(query.isNotBlank() && searchPlugin != null) }
     var workshopError by remember(workshopSearchKey) { mutableStateOf<String?>(null) }
     var workshopTracks by remember(workshopSearchKey) { mutableStateOf<List<WorkshopTrackResult>>(emptyList()) }
+    var workshopCollections by remember(workshopSearchKey) { mutableStateOf<List<WorkshopPlaylistResult>>(emptyList()) }
     var workshopNextOffset by remember(workshopSearchKey) { mutableStateOf<Int?>(null) }
     var workshopRequestedOffset by remember(workshopSearchKey) { mutableIntStateOf(0) }
     var workshopRequestNonce by remember(workshopSearchKey) { mutableIntStateOf(0) }
@@ -148,10 +178,14 @@ internal fun MusicSearchPage(
         try {
             if (workshopRequestNonce == 0) delay(config.debounceMs.toLong())
             val creds = model.app.workshop.getSourceCredentials(plugin.manifest.id)
-            val page = WorkshopClient.searchSourcePage(source, creds, query, offset)
+            val page = WorkshopClient.searchSourcePage(source, creds, query, offset, kind)
             val previous = if (offset == 0) emptyList() else workshopTracks
+            val previousCollections = if (offset == 0) emptyList() else workshopCollections
             workshopTracks = (previous + page.tracks).distinctBy { it.id }
-            workshopNextOffset = page.nextOffset.takeIf { offset == 0 || workshopTracks.size > previous.size }
+            workshopCollections = (previousCollections + page.collections).distinctBy { it.id }
+            workshopNextOffset = page.nextOffset.takeIf {
+                workshopTracks.size > previous.size || workshopCollections.size > previousCollections.size
+            }
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
@@ -164,12 +198,18 @@ internal fun MusicSearchPage(
         }
     }
 
-    val builtInCloudVisible = model.cloudEnabled && config.effectiveSources(settings.cloudDisabled).size > 1
-    val scopeTabs = remember(builtInCloudVisible, enabledWorkshopSources.isNotEmpty(), I18n.language) {
+    val scopes = config.effectiveSources(settings.cloudDisabled)
+    val builtInCloudVisible = model.cloudEnabled && SearchContentScope.CLOUD in scopes && !workshopAsCloud
+    val scopeTabs = remember(builtInCloudVisible, scopes, enabledWorkshopSources, I18n.language) {
         buildList {
-            add("local" to tr("local", "本地"))
+            if (SearchContentScope.LOCAL in scopes) {
+                add("local" to tr("local", "本地"))
+            }
             if (builtInCloudVisible) add("cloud" to tr("cloud", "云端"))
-            if (enabledWorkshopSources.isNotEmpty()) add("workshop" to tr("workshop_search_tab", "工坊音源"))
+            if (enabledWorkshopSources.isNotEmpty() && SearchContentScope.CLOUD in scopes) {
+                val name = enabledWorkshopSources.singleOrNull()?.manifest?.localizedName(I18n.language)
+                add("workshop" to (name ?: tr("workshop_search_tab", "工坊音源")))
+            }
         }
     }
     val showScopeTabs = scopeTabs.size > 1
@@ -178,7 +218,8 @@ internal fun MusicSearchPage(
         cloud && builtInCloudVisible -> scopeTabs.indexOfFirst { it.first == "cloud" }.coerceAtLeast(0)
         else -> 0
     }
-    val categories = if (!workshopTabActive && config.showCategoryTabs) config.categories(scope, settings.cloudSearchSource) else emptyList()
+    val categorySource = if (configuredWorkshop && preferredWorkshop == null) "netease" else settings.cloudSearchSource
+    val categories = if (!workshopTabActive && config.showCategoryTabs) config.categories(scope, categorySource) else emptyList()
     val history = if (config.historyEnabled) model.searchHistory else emptyList()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -210,15 +251,19 @@ internal fun MusicSearchPage(
                         if (!isActive) return@AuraSegmentedControl
                         when (scopeTabs.getOrNull(index)?.first) {
                             "local" -> {
-                                workshopTabActive = false
-                                if (cloud) model.changeSearchScope(false)
+                                if (cloud || workshopTabActive) model.changeSearchScope(false)
+                                manualWorkshopTab = false
                             }
                             "cloud" -> {
-                                workshopTabActive = false
-                                if (!cloud) model.changeSearchScope(true)
+                                if (!cloud || workshopTabActive) model.changeSearchScope(true)
+                                manualWorkshopTab = false
                             }
                             "workshop" -> {
-                                workshopTabActive = true
+                                if (workshopAsCloud) model.changeSearchScope(true)
+                                else {
+                                    model.updateWorkshopQuery(query)
+                                    manualWorkshopTab = true
+                                }
                             }
                         }
                     }
@@ -226,7 +271,7 @@ internal fun MusicSearchPage(
                 AuraMochiTheme {
                     MaterialMochiSearchBar(
                         query = query,
-                        onQueryChange = model::search,
+                        onQueryChange = if (workshopTabActive) model::updateWorkshopQuery else model::search,
                         focusRequester = searchFocus,
                         enabled = isActive,
                         onSearch = {
@@ -238,7 +283,7 @@ internal fun MusicSearchPage(
                         },
                     )
                 }
-                if (workshopTabActive && enabledWorkshopSources.isNotEmpty()) {
+                if (workshopTabActive && enabledWorkshopSources.size > 1) {
                     AuraMochiTheme {
                         MochiChipGroup(
                             modifier = Modifier.fillMaxWidth().selectableGroup(),
@@ -254,7 +299,29 @@ internal fun MusicSearchPage(
                             }
                         }
                     }
-                } else {
+                }
+                if (showWorkshopKinds) {
+                    AuraMochiTheme {
+                        MochiChipGroup(
+                            modifier = Modifier.fillMaxWidth().selectableGroup(),
+                            contentPadding = PaddingValues(0.dp),
+                            bleed = LocalAuraLayout.current.pageMargin,
+                        ) {
+                            WorkshopSearchKind.entries.forEach { option ->
+                                MochiChip(
+                                    label = when (option) {
+                                        WorkshopSearchKind.SONG -> searchCategoryLabel(SearchCategory.SONG)
+                                        WorkshopSearchKind.ARTIST -> searchCategoryLabel(SearchCategory.ARTIST)
+                                        WorkshopSearchKind.ALBUM -> searchCategoryLabel(SearchCategory.ALBUM)
+                                        WorkshopSearchKind.PLAYLIST -> tr("playlists", "歌单")
+                                    },
+                                    selected = option == kind,
+                                    onClick = { if (isActive) selectedKind = option },
+                                )
+                            }
+                        }
+                    }
+                } else if (!workshopTabActive) {
                     SearchCategoryChips(categories, category, isActive, model::changeSearchCategory)
                 }
             }
@@ -282,7 +349,19 @@ internal fun MusicSearchPage(
         val hits = model.searchHits
         val results = if (workshopTabActive) {
             val activeId = activeWorkshopSource?.manifest?.id.orEmpty()
-            remember(workshopTracks, activeId, settings, backdrop, showSongActions, dismiss) {
+            if (kind != WorkshopSearchKind.SONG) workshopCollections.map { hit ->
+                HomeSearchResult(
+                    key = "workshop:$activeId:$kind:${hit.id}",
+                    title = hit.title,
+                    description = hit.subtitle.ifBlank { searchPlugin?.manifest?.localizedName(I18n.language).orEmpty() },
+                    category = workshopCategory,
+                    artwork = hit.artworkUrl,
+                    onClick = {
+                        model.recordSearchHistory(query)
+                        model.openWorkshopCollection(activeId, kind.name.lowercase(), hit.id.toLong(), hit.title, hit.subtitle, hit.artworkUrl)
+                    },
+                )
+            } else remember(workshopTracks, activeId, settings, backdrop, showSongActions, dismiss) {
                 val songs = workshopTracks.map { it.toSong(activeId) }
                 workshopTracks.mapIndexed { idx, track ->
                     val song = songs[idx]
@@ -292,7 +371,7 @@ internal fun MusicSearchPage(
                         description = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
                         category = SearchCategory.SONG,
                         artwork = track.artworkUrl,
-                        showVipBadge = false,
+                        showVipBadge = track.vip,
                         onMore = if (config.showResultMore) ({ showSongActions(SongActionRequest(song, backdrop)) }) else null,
                         onClick = {
                             model.recordSearchHistory(query)
@@ -325,7 +404,7 @@ internal fun MusicSearchPage(
             }
         }
 
-        key(query, cloud, category, workshopTabActive, activeWorkshopSource?.manifest?.id) {
+        key(query, cloud, category, kind, workshopTabActive, activeWorkshopSource?.manifest?.id) {
             SearchContent(
                 modifier = pageContentModifier().consumeWindowInsets(scaffoldPadding).imePadding(),
                 padding = PaddingValues(
@@ -357,12 +436,12 @@ internal fun MusicSearchPage(
                     }
                 } else (model::loadMoreSearch).takeIf { model.searchHasMore },
                 loadMoreFailed = workshopTabActive && workshopError != null,
-                category = if (workshopTabActive) SearchCategory.SONG else category,
+                category = if (workshopTabActive) workshopCategory else category,
                 active = isActive,
                 history = history,
                 emptyDetailOverride = if (workshopTabActive) workshopError else null,
                 onSelectHistory = { term ->
-                    model.search(term)
+                    if (workshopTabActive) model.updateWorkshopQuery(term) else model.search(term)
                     model.recordSearchHistory(term)
                 },
                 onRemoveHistory = { term ->
@@ -715,8 +794,13 @@ private fun SearchHistoryRow(term: String, enabled: Boolean, onSelect: () -> Uni
 private fun SearchResultRow(result: HomeSearchResult, enabled: Boolean) {
     val colors = MiuixTheme.colorScheme
     val navigates = result.category in setOf(SearchCategory.ALBUM, SearchCategory.ARTIST, SearchCategory.BLOG)
+    val (sourceModifier, seamlessClick) = if (navigates) {
+        rememberSeamlessClick(cornerRadius = 14.dp, onClick = result.onClick)
+    } else {
+        Modifier to result.onClick
+    }
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = result.onClick).padding(end = 4.dp),
+        Modifier.fillMaxWidth().then(sourceModifier).clickable(enabled = enabled, onClick = seamlessClick).padding(end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(

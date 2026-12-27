@@ -38,6 +38,7 @@ import btm.m.auraplayer.data.WorkshopRepoSource
 import btm.m.auraplayer.data.WorkshopSourceCredentials
 import btm.m.auraplayer.data.WorkshopSourceProtocol
 import btm.m.auraplayer.data.WorkshopTrackResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiButton
@@ -132,7 +133,7 @@ internal fun WorkshopLocalDetailSheetContent(
                 }
                 WorkshopCategory.THEME -> {
                     MochiSheetListRow(
-                        title = tr("workshop_open_cutout_ring", "前往挖孔光环设置"),
+                        title = tr("now_playing_page", "正在播放界面"),
                         chevron = true,
                         onClick = onPrimaryTarget,
                     )
@@ -144,6 +145,12 @@ internal fun WorkshopLocalDetailSheetContent(
                         onClick = onPrimaryTarget,
                     )
                 }
+                WorkshopCategory.WIDGET -> MochiSheetListRow(
+                    title = tr("widget_add_to_home", "添加到桌面"),
+                    enabled = plugin.enabled,
+                    chevron = true,
+                    onClick = onPrimaryTarget,
+                )
                 WorkshopCategory.LANGUAGE -> Unit
             }
         }
@@ -203,14 +210,16 @@ internal fun WorkshopLocalDetailSheetContent(
 
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 WorkshopSheetSectionLabel(
-                    if (isQishuiDirect) tr("workshop_advanced_custom_api", "高级：自建 API 服务器（可选）")
+                    if (src.supportsBuiltinApi) tr("workshop_advanced_custom_api", "高级：自建 API 服务器（可选）")
                     else tr("workshop_source_config_section", "音源连接设置"),
                 )
                 if (src.supportsBuiltinApi) {
                     AuraSheetListCard {
                         MochiSheetListRow(
                             title = tr("workshop_use_custom_api", "使用自建 API 服务器"),
-                            subtitle = if (useCustomApi) {
+                            subtitle = if (src.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN) {
+                                tr("kugou_custom", "自建服务只解析播放地址，搜索、首页和歌词仍直连酷狗")
+                            } else if (useCustomApi) {
                                 tr("workshop_custom_api_on_sub", "当前使用自定义服务器接口，关闭即可切回官方直连")
                             } else {
                                 tr("workshop_qishui_direct_sub", "默认直连官方接口，无需配置服务器地址")
@@ -622,23 +631,39 @@ internal fun WorkshopSourceExplorerSheetContent(
     )
     val canSearch = source.supportsBuiltinApi || baseUrl.isNotBlank() || (isAliyunNas && token.isNotBlank())
 
-    fun runSearch() {
+    var nextOffset by remember(plugin.manifest.id) { mutableStateOf<Int?>(null) }
+    var submittedQuery by remember(plugin.manifest.id) { mutableStateOf("") }
+    var completed by remember(plugin.manifest.id) { mutableStateOf(false) }
+
+    fun runSearch(offset: Int = 0) {
+        if (searching) return
         val creds = currentCreds()
-        if (baseUrl.isNotBlank() || !source.supportsBuiltinApi) {
-            onSaveCreds(creds)
+        val term = query
+        if (offset == 0) {
+            if (baseUrl.isNotBlank() || !source.supportsBuiltinApi || initialCreds.baseUrl.isNotBlank()) {
+                onSaveCreds(creds)
+            }
+            submittedQuery = term
+            results = emptyList()
+            nextOffset = null
+            completed = false
         }
         searching = true
         searchError = null
         scope.launch {
-            runCatching { WorkshopClient.searchSourceTracks(source, creds, query) }
-                .onSuccess {
-                    results = it
-                    searching = false
-                }
-                .onFailure { err ->
-                    searchError = err.message ?: "Request failed"
-                    searching = false
-                }
+            try {
+                val page = WorkshopClient.searchSourcePage(source, creds, term, offset)
+                val previousSize = results.size
+                results = (results + page.tracks).distinctBy { it.id }
+                nextOffset = page.nextOffset.takeIf { results.size > previousSize }
+                completed = true
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Exception) {
+                searchError = tr("workshop_sync_error_short", "同步失败，点击重试")
+            } finally {
+                searching = false
+            }
         }
     }
 
@@ -668,6 +693,10 @@ internal fun WorkshopSourceExplorerSheetContent(
         // Connection Mode & Optional Self-Hosted Config Card (collapsed by default for direct-login sources)
         AuraSheetListCard {
             val modeText = when {
+                source.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN && baseUrl.isNotBlank() ->
+                    tr("kugou_custom", "自建服务只解析播放地址，搜索、首页和歌词仍直连酷狗")
+                source.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN ->
+                    tr("kugou_guest", "访客模式，仅播放酷狗提供公开音频的曲目")
                 baseUrl.isNotBlank() -> baseUrl
                 source.supportsBuiltinApi && credsState.cookie.isNotBlank() ->
                     tr("workshop_qishui_logged_in_sub", "已直连官方接口（账号：%s）").format(credsState.accountName.ifBlank { "汽水音乐用户" })
@@ -675,12 +704,15 @@ internal fun WorkshopSourceExplorerSheetContent(
                 else -> tr("workshop_source_not_configured", "尚未配置服务器地址")
             }
             MochiSheetListRow(
-                title = if (isQishuiDirect) tr("workshop_advanced_custom_api", "高级：自建 API 服务器（可选）")
+                title = if (source.supportsBuiltinApi) tr("workshop_advanced_custom_api", "高级：自建 API 服务器（可选）")
                 else tr("workshop_edit_config", "连接配置"),
                 subtitle = modeText,
-                value = if (baseUrl.isNotBlank()) tr("workshop_mode_custom", "自建 API")
-                else if (source.supportsBuiltinApi) tr("workshop_mode_builtin", "官方直连")
-                else source.protocol.name,
+                value = when {
+                    baseUrl.isNotBlank() -> tr("workshop_mode_custom", "自建 API")
+                    source.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN -> tr("kugou_guest_mode", "访客模式")
+                    source.supportsBuiltinApi -> tr("workshop_mode_builtin", "官方直连")
+                    else -> source.protocol.name
+                },
                 chevron = true,
                 onClick = { showConfig = !showConfig },
             )
@@ -782,7 +814,9 @@ internal fun WorkshopSourceExplorerSheetContent(
                     MochiFormField(
                         value = query,
                         onValueChange = { query = it },
-                        label = if (source.supportsBuiltinApi) {
+                        label = if (source.protocol == WorkshopSourceProtocol.KUGOU_BUILTIN) {
+                            tr("kugou_search_hint", "输入歌名或歌手，留空查看酷狗热榜")
+                        } else if (isQishuiDirect) {
                             tr("workshop_qishui_search_hint", "输入歌名、歌手或粘贴汽水分享链接")
                         } else {
                             tr("workshop_source_search_hint", "输入歌名、歌手或留空列出目录")
@@ -824,6 +858,10 @@ internal fun WorkshopSourceExplorerSheetContent(
             }
         }
 
+        if (completed && results.isEmpty() && submittedQuery == query) {
+            WorkshopSheetSectionLabel(tr("category_search_no_results", "没有找到匹配的音乐"))
+        }
+
         BlurAnimatedVisibility(visible = results.isNotEmpty(), label = "workshop-explorer-results") {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -840,15 +878,26 @@ internal fun WorkshopSourceExplorerSheetContent(
                     }
                 }
                 AuraSheetListCard {
-                    results.take(30).forEachIndexed { index, track ->
+                    results.forEachIndexed { index, track ->
                         MochiSheetListRow(
-                            title = track.title,
+                            title = if (track.vip) "${track.title} · ${tr("kugou_paid", "付费曲目")}" else track.title,
                             subtitle = listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null },
                             trailing = {
                                 MochiIonicon("play", style = MochiIconStyle.Filled, tint = colors.primary, size = 18.dp)
                             },
                             onClick = { onPlayTracks(results, index) },
                         )
+                    }
+                }
+                val offset = nextOffset
+                if (offset != null && submittedQuery == query) {
+                    MochiButton(
+                        onClick = { runSearch(offset) },
+                        enabled = !searching,
+                        style = MochiButtonStyle.Tonal,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        MochiText(tr("load_more", "加载更多"))
                     }
                 }
             }
@@ -994,6 +1043,7 @@ private fun workshopCapabilitySubtitle(manifest: WorkshopPluginManifest): String
     WorkshopCategory.AUDIO -> tr("workshop_cap_audio_count", "包含 %d 套参量均衡器 / DSP 预设，启用后可在「音效」中选择").format(manifest.audioPresets.size)
     WorkshopCategory.THEME -> tr("workshop_cap_theme_np", "启用后在「正在播放界面 → 界面主题」新增可选项，不自动覆盖当前主题")
     WorkshopCategory.LYRICS -> tr("workshop_cap_lyrics_prompt", "启用后在「歌词主题 / 大模型译词预设」新增可选项，不自动覆盖当前配置")
+    WorkshopCategory.WIDGET -> tr("workshop_widget_capability", "启用后可单独添加到桌面，并为每个实例选择插件")
     WorkshopCategory.LANGUAGE -> tr("workshop_cap_lang_count", "包含 %d 条界面文案，启用后在「外观 → 语言」下拉菜单新增可选项").format(manifest.languagePayload?.strings?.size ?: 0)
     WorkshopCategory.SOURCE -> {
         val src = manifest.sourcePayload

@@ -56,7 +56,7 @@ data class HomeLibrary(
             ranked.distinctBy(::albumKey).map { representative ->
                 val key = albumKey(representative)
                 MusicCollection(key, representative.album, representative.artist,
-                    albums.getValue(key).sortedBy { it.track }, representative.artwork)
+                    sortLocalAlbumTracks(albums.getValue(key)), representative.artwork)
             }
 
         private fun artistCollections(ranked: List<Song>, artists: Map<String, List<Song>>) =

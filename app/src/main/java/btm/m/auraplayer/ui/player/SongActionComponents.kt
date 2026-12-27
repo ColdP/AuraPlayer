@@ -189,25 +189,39 @@ internal fun SongDownloadPreference(
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    LaunchedEffect(active, song.key, retry) {
-        if (!active || !song.cloud) return@LaunchedEffect
+    val kugou = model.canDownloadKugou(song)
+    LaunchedEffect(active, song.key, retry, kugou) {
+        if (!active) return@LaunchedEffect
         loading = true; failed = false
         try {
-            levels = if (song.isQq) model.app.qq.qualityDetails(song.qqMid()) else model.app.api.qualityDetails(song.id)
+            levels = when {
+                kugou -> listOf(
+                    CloudQuality(StreamQuality.STANDARD, AudioDetails()),
+                    CloudQuality(StreamQuality.HIGH, AudioDetails()),
+                    CloudQuality(StreamQuality.LOSSLESS, AudioDetails()),
+                )
+                song.isQq -> model.app.qq.qualityDetails(song.qqMid())
+                song.cloud -> model.app.api.qualityDetails(song.id)
+                else -> emptyList()
+            }
         }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
         finally { loading = false }
     }
     val actual = if (model.current?.key == song.key) streamQuality(model.streamInfo) else streamQuality(PlaybackStreams.forSong(song))
-    val options = (levels + listOfNotNull(actual)).distinctBy { it.quality }
+    val options = if (kugou) levels else (levels + listOfNotNull(actual)).distinctBy { it.quality }
     val downloadedQualities = remember(song.key, options, downloadRevision.intValue) {
         options.filter { MusicDownloads.isDownloaded(context, song, it.quality) }
             .mapTo(mutableSetOf()) { it.quality }
     }
     val current = options.firstOrNull { it.quality == model.quality } ?: options.lastOrNull()
     fun label(value: CloudQuality): String {
-        val details = cloudDownloadText(value, song)
+        val details = if (kugou) when (value.quality) {
+            StreamQuality.HIGH -> "320 kbps"
+            StreamQuality.LOSSLESS -> "FLAC"
+            else -> "128 kbps"
+        } else cloudDownloadText(value, song)
         return if (value.quality in downloadedQualities) "${tr("downloaded", "已下载")} · $details" else details
     }
     val title = tr("download", "下载")

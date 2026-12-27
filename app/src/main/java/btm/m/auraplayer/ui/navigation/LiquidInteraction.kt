@@ -225,6 +225,7 @@ internal class InteractiveHighlight(
         }
         """.trimIndent()
     ) else null
+    private val shaderBrush = shader?.let(::ShaderBrush)
 
     val modifier: Modifier
         @Composable get() {
@@ -245,7 +246,7 @@ internal class InteractiveHighlight(
                             highlightPosition.x.fastCoerceIn(0f, size.width),
                             highlightPosition.y.fastCoerceIn(0f, size.height),
                         )
-                        drawRect(ShaderBrush(shader), blendMode = BlendMode.Plus)
+                        drawRect(shaderBrush!!, blendMode = BlendMode.Plus)
                     } else {
                         drawCircle(
                             color = light.hdrHighlight(hdrPeakGain, progress),

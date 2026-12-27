@@ -127,37 +127,43 @@ fun Preference(
     startAction: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    when (LocalAppUiStyle.current) {
-        AppUiStyle.MATERIAL -> {
-            MaterialExpressivePreferenceRow(
-                title = title,
-                summary = summary,
-                enabled = enabled,
-                startAction = startAction,
-                onClick = onClick,
-            )
-            return
-        }
-        AppUiStyle.ONE -> {
-            OneUiPreferenceRow(
-                title = title,
-                summary = summary,
-                enabled = enabled,
-                startAction = startAction,
-                onClick = onClick,
-            )
-            return
-        }
-        AppUiStyle.HYPER -> Unit
-    }
-    top.yukonga.miuix.kmp.preference.ArrowPreference(
-        title = title,
-        summary = summary,
-        enabled = enabled,
-        startAction = startAction,
+    val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+        cornerRadius = 26.dp,
+        useAmbientCard = true,
         onClick = onClick,
-        insideMargin = CompactPreferencePadding,
     )
+    Box(sourceModifier) {
+        when (LocalAppUiStyle.current) {
+            AppUiStyle.MATERIAL -> {
+                MaterialExpressivePreferenceRow(
+                    title = title,
+                    summary = summary,
+                    enabled = enabled,
+                    startAction = startAction,
+                    onClick = seamlessClick,
+                )
+            }
+            AppUiStyle.ONE -> {
+                OneUiPreferenceRow(
+                    title = title,
+                    summary = summary,
+                    enabled = enabled,
+                    startAction = startAction,
+                    onClick = seamlessClick,
+                )
+            }
+            AppUiStyle.HYPER -> {
+                top.yukonga.miuix.kmp.preference.ArrowPreference(
+                    title = title,
+                    summary = summary,
+                    enabled = enabled,
+                    startAction = startAction,
+                    onClick = seamlessClick,
+                    insideMargin = CompactPreferencePadding,
+                )
+            }
+        }
+    }
 }
 
 @Composable

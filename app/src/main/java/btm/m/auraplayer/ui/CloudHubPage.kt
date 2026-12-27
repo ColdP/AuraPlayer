@@ -369,11 +369,17 @@ private fun CloudAccountHeaderCard(
     onClick: () -> Unit,
 ) {
     SeamlessCard(modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
+        val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+            cornerRadius = 26.dp,
+            useAmbientCard = true,
+            onClick = onClick,
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(sourceModifier)
                 .clip(RoundedCornerShape(26.dp))
-                .clickable(onClick = onClick)
+                .clickable(onClick = seamlessClick)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -459,11 +465,17 @@ private fun CloudQuickAccessRow(
 @Composable
 private fun CloudQuickAccessCard(data: CloudQuickCardData) {
     val scheme = MiuixTheme.colorScheme
+    val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+        cornerRadius = 22.dp,
+        containerColor = scheme.surfaceContainer,
+        onClick = data.onClick,
+    )
     SeamlessCard(
         modifier = Modifier
             .width(152.dp)
+            .then(sourceModifier)
             .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = data.onClick),
+            .clickable(onClick = seamlessClick),
         cornerRadius = 22.dp,
         insideMargin = PaddingValues(14.dp),
     ) {
@@ -646,18 +658,21 @@ private fun CloudLibraryTabsCard(
                         when (page) {
                             0 -> {
                                 createdPlaylists.forEach { playlist ->
-                                    ArrowPreference(
-                                        title = playlist.name,
-                                        summary = "${playlist.count} ${tr("song_count", "首歌曲")}",
-                                        onClick = { onOpenPlaylist(playlist) },
-                                        startAction = {
-                                            Artwork(
-                                                playlist.artwork,
-                                                Modifier.padding(end = 12.dp).size(48.dp),
-                                                cornerRadius = ListArtworkCornerRadius,
-                                            )
-                                        },
-                                    )
+                                    val (rowSource, rowClick) = rememberSeamlessClick(useAmbientCard = true) { onOpenPlaylist(playlist) }
+                                    Box(rowSource) {
+                                        ArrowPreference(
+                                            title = playlist.name,
+                                            summary = "${playlist.count} ${tr("song_count", "首歌曲")}",
+                                            onClick = rowClick,
+                                            startAction = {
+                                                Artwork(
+                                                    playlist.artwork,
+                                                    Modifier.padding(end = 12.dp).size(48.dp),
+                                                    cornerRadius = ListArtworkCornerRadius,
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                                 if (createdPlaylists.isEmpty() && !playlistsLoading) {
                                     Text(
@@ -672,18 +687,21 @@ private fun CloudLibraryTabsCard(
                             }
                             1 -> {
                                 collectedPlaylists.forEach { playlist ->
-                                    ArrowPreference(
-                                        title = playlist.name,
-                                        summary = "${playlist.count} ${tr("song_count", "首歌曲")}",
-                                        onClick = { onOpenPlaylist(playlist) },
-                                        startAction = {
-                                            Artwork(
-                                                playlist.artwork,
-                                                Modifier.padding(end = 12.dp).size(48.dp),
-                                                cornerRadius = ListArtworkCornerRadius,
-                                            )
-                                        },
-                                    )
+                                    val (rowSource, rowClick) = rememberSeamlessClick(useAmbientCard = true) { onOpenPlaylist(playlist) }
+                                    Box(rowSource) {
+                                        ArrowPreference(
+                                            title = playlist.name,
+                                            summary = "${playlist.count} ${tr("song_count", "首歌曲")}",
+                                            onClick = rowClick,
+                                            startAction = {
+                                                Artwork(
+                                                    playlist.artwork,
+                                                    Modifier.padding(end = 12.dp).size(48.dp),
+                                                    cornerRadius = ListArtworkCornerRadius,
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                                 if (collectedPlaylists.isEmpty() && !playlistsLoading) {
                                     Text(
@@ -698,18 +716,21 @@ private fun CloudLibraryTabsCard(
                             }
                             else -> {
                                 savedAlbums.forEach { album ->
-                                    ArrowPreference(
-                                        title = album.title,
-                                        summary = album.artist,
-                                        onClick = { onOpenAlbum(album) },
-                                        startAction = {
-                                            Artwork(
-                                                album.artwork,
-                                                Modifier.padding(end = 12.dp).size(48.dp),
-                                                cornerRadius = ListArtworkCornerRadius,
-                                            )
-                                        },
-                                    )
+                                    val (rowSource, rowClick) = rememberSeamlessClick(useAmbientCard = true) { onOpenAlbum(album) }
+                                    Box(rowSource) {
+                                        ArrowPreference(
+                                            title = album.title,
+                                            summary = album.artist,
+                                            onClick = rowClick,
+                                            startAction = {
+                                                Artwork(
+                                                    album.artwork,
+                                                    Modifier.padding(end = 12.dp).size(48.dp),
+                                                    cornerRadius = ListArtworkCornerRadius,
+                                                )
+                                            },
+                                        )
+                                    }
                                 }
                                 if (savedAlbums.isEmpty() && !albumsLoading) {
                                     Text(

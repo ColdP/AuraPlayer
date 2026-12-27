@@ -103,6 +103,7 @@ private enum class WorkshopFilter {
     AUDIO,
     LYRICS,
     LANGUAGE,
+    WIDGET,
 }
 
 @Composable
@@ -136,31 +137,18 @@ internal fun AuraWorkshopPage(
 
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                ?: error("EMPTY_FILE")
-        }.onSuccess { raw ->
-            store.installRawManifest(raw, sourceRepoId = "local-import", autoEnable = true)
-                .onSuccess { installed ->
-                    Toast.makeText(
-                        context,
-                        tr("workshop_import_success", "已导入插件：%s").format(installed.manifest.localizedName(lang)),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-                .onFailure { err ->
-                    Toast.makeText(
-                        context,
-                        tr("workshop_import_failed", "插件导入失败：%s").format(err.message ?: "Invalid JSON"),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
-        }.onFailure { err ->
-            Toast.makeText(
-                context,
-                tr("workshop_import_failed", "插件导入失败：%s").format(err.message ?: "IO Error"),
-                Toast.LENGTH_LONG,
-            ).show()
+        scope.launch {
+            val message = try {
+                val installed = store.installPackage(open = {
+                    context.contentResolver.openInputStream(uri) ?: error("EMPTY_FILE")
+                })
+                tr("workshop_import_success", "已导入插件：%s").format(installed.manifest.localizedName(lang))
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (err: Exception) {
+                tr("workshop_import_failed", "插件导入失败：%s").format(err.message.orEmpty())
+            }
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -172,7 +160,7 @@ internal fun AuraWorkshopPage(
 
     LaunchedEffect(importTriggerNonce) {
         if (importTriggerNonce > 0) {
-            importPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+            importPicker.launch(arrayOf("application/zip", "application/json", "text/plain", "*/*"))
         }
     }
 
@@ -207,6 +195,7 @@ internal fun AuraWorkshopPage(
                 WorkshopFilter.AUDIO -> m.category == WorkshopCategory.AUDIO
                 WorkshopFilter.LYRICS -> m.category == WorkshopCategory.LYRICS
                 WorkshopFilter.LANGUAGE -> m.category == WorkshopCategory.LANGUAGE
+                WorkshopFilter.WIDGET -> m.category == WorkshopCategory.WIDGET
             }
             val matchesQuery = normalizedQuery.isEmpty() ||
                 m.localizedName(lang).lowercase(Locale.ROOT).contains(normalizedQuery) ||
@@ -231,6 +220,7 @@ internal fun AuraWorkshopPage(
                 WorkshopFilter.AUDIO -> entry.category == WorkshopCategory.AUDIO
                 WorkshopFilter.LYRICS -> entry.category == WorkshopCategory.LYRICS
                 WorkshopFilter.LANGUAGE -> entry.category == WorkshopCategory.LANGUAGE
+                WorkshopFilter.WIDGET -> entry.category == WorkshopCategory.WIDGET
             }
             val matchesQuery = normalizedQuery.isEmpty() ||
                 entry.localizedName(lang).lowercase(Locale.ROOT).contains(normalizedQuery) ||
@@ -348,9 +338,9 @@ internal fun AuraWorkshopPage(
                                         onClick = { onSwitchTab(1) },
                                     )
                                     WorkshopPillButton(
-                                        text = tr("workshop_import_local", "导入本地插件包"),
+                                        text = tr("workshop_import_local", "导入本地插件包（ZIP / JSON）"),
                                         primary = false,
-                                        onClick = { importPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                        onClick = { importPicker.launch(arrayOf("application/zip", "application/json", "text/plain", "*/*")) },
                                     )
                                 }
                             }
@@ -578,9 +568,10 @@ internal fun AuraWorkshopPage(
                     when (plugin.manifest.category) {
                         WorkshopCategory.SOURCE -> sourceExplorerPlugin = plugin
                         WorkshopCategory.AUDIO -> open("audio_effects")
-                        WorkshopCategory.THEME -> open("cutout_ring")
+                        WorkshopCategory.THEME -> open("now_playing_settings")
                         WorkshopCategory.LYRICS -> open("lyrics_settings")
                         WorkshopCategory.LANGUAGE -> Unit
+                        WorkshopCategory.WIDGET -> requestWorkshopWidget(context, plugin.manifest.id)
                     }
                 },
                 onUninstall = {
@@ -791,6 +782,7 @@ private fun WorkshopFilterChipsRow(
         WorkshopFilter.AUDIO to tr("workshop_cat_audio", "音效调校"),
         WorkshopFilter.LYRICS to tr("workshop_cat_lyrics", "歌词视觉"),
         WorkshopFilter.LANGUAGE to tr("workshop_cat_language", "语言扩展"),
+        WorkshopFilter.WIDGET to tr("workshop_cat_widget", "桌面小部件"),
     )
     val pageMargin = LocalAuraLayout.current.pageMargin
     AuraMochiTheme {
@@ -1102,6 +1094,7 @@ internal fun workshopCategoryLabel(category: WorkshopCategory): String = when (c
     WorkshopCategory.AUDIO -> tr("workshop_cat_audio", "音效调校")
     WorkshopCategory.LYRICS -> tr("workshop_cat_lyrics", "歌词视觉")
     WorkshopCategory.LANGUAGE -> tr("workshop_cat_language", "语言扩展")
+    WorkshopCategory.WIDGET -> tr("workshop_cat_widget", "桌面小部件")
 }
 
 internal fun formatPluginSize(bytes: Long): String = when {

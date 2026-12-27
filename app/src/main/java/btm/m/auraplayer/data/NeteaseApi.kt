@@ -30,8 +30,9 @@ class NeteaseApi(
     private val cookie: () -> String,
     private val client: OkHttpClient = CloudHttpClient.api,
     private val metadataCache: CloudMetadataCache? = null,
+    private val deviceName: () -> String = { NeteaseNcblClient.DEFAULT_DEVICE_NAME },
 ) {
-    private val official = OfficialNeteaseClient(cookie, client, metadataCache = metadataCache)
+    private val official = OfficialNeteaseClient(cookie, client, metadataCache = metadataCache, deviceName = deviceName)
     private fun cacheScope() = CloudMetadataCache.digest(endpoint() + "\n" + cookie())
     fun clearMetadataCache() {
         metadataCache?.clear()
@@ -727,6 +728,10 @@ class NeteaseApi(
         val songs = parseSongs(details.optJSONArray("songs") ?: JSONArray()).associateBy { it.id }
         return ids.mapNotNull(songs::get)
     }
+    suspend fun dismissPersonalFmSong(songId: Long, positionMs: Long) {
+        require(songId > 0L)
+        request("fm_trash", mapOf("id" to "$songId", "time" to (positionMs.coerceAtLeast(0L) / 1000L).toString()))
+    }
     suspend fun similarSongs(songId: Long, limit: Int = 20, offset: Int = 0): List<Song> {
         if (songId <= 0L) return emptyList()
         val response = request(
@@ -926,17 +931,6 @@ class NeteaseApi(
             true
         }.getOrDefault(false)
         if (v1Ok) {
-            // In official mode, also notify startplay so /record/recent/song updates immediately
-            // without double-counting play/duration metrics.
-            if (endpoint().isBlank()) {
-                runCatching {
-                    requestBlocking(
-                        "scrobble/start",
-                        mapOf("id" to songId.toString(), "sourceid" to effectiveSourceId),
-                        authenticated = true,
-                    )
-                }
-            }
             return@withContext true
         }
         runCatching {

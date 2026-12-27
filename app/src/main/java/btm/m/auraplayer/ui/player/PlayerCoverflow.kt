@@ -51,6 +51,7 @@ import btm.m.auraplayer.playback.CoverAnimation
 import btm.m.auraplayer.playback.CoverTheme
 import btm.m.auraplayer.playback.GlowProgressStyle
 import btm.m.auraplayer.playback.NowPlayingConfig
+import btm.m.auraplayer.playback.coverShadowStrengthMultiplier
 import btm.m.auraplayer.spatialcover.SpatialCoverResolveState
 import btm.m.auraplayer.ui.LocalAdaptIrregularCovers
 import btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled
@@ -506,20 +507,8 @@ internal fun PlayerActionRow(
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val modeIcon = when (model.playbackMode) {
-        1 -> R.drawable.ic_player_shuffle
-        2 -> R.drawable.ic_player_repeat_one
-        btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> R.drawable.ic_player_heartbeat
-        btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> R.drawable.ic_player_roaming
-        else -> R.drawable.ic_player_repeat
-    }
-    val modeDescription = when (model.playbackMode) {
-        1 -> tr("shuffle_mode", "随机播放")
-        2 -> tr("repeat_one_mode", "单曲循环")
-        btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> tr("heartbeat_mode", "心动模式")
-        btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> tr("roaming_mode", "漫游模式")
-        else -> tr("repeat_all_mode", "列表循环")
-    }
+    val modeIcon = playbackModeIcon(model.playbackMode)
+    val modeDescription = playbackModeLabel(model.playbackMode)
     @Suppress("UNUSED_VARIABLE")
     val revision = model.history.revision
     val favorite = model.isFavorite(song)
@@ -1092,13 +1081,7 @@ internal fun PlayerCoverflowStage(
         )
     }
 
-    val visibleQueue = remember(model.queue, model.queueIndex, model.playbackMode) {
-        if (model.playbackMode == btm.m.auraplayer.ROAMING_PLAYBACK_MODE) {
-            model.queue.take((model.queueIndex + 1).coerceIn(0, model.queue.size))
-        } else {
-            model.queue
-        }
-    }
+    val visibleQueue = rememberVisibleQueue(model)
     val tracks = remember(visibleQueue, song.key) {
         visibleQueue.ifEmpty { listOf(song) }
     }
@@ -1169,6 +1152,12 @@ internal fun PlayerCoverflowStage(
     val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val useMiuixHighlight = advancedMaterial && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val miuixCenteredHighlight = remember { EdgeStrokes.Default.copy(width = 0.85.dp) }
+    val pauseCoverScale = rememberPauseCoverScale(appearance, model.playbackRequested)
+    val coverShadowScale = if (appearance.coverShadow) {
+        coverShadowStrengthMultiplier(appearance.coverShadowStrength)
+    } else {
+        1f
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         PlayerQueueCounterBadge(
@@ -1274,7 +1263,7 @@ internal fun PlayerCoverflowStage(
                 val blurDp = if (advancedMaterial) transform.blurRadiusDp.dp else 0.dp
                 val translationPx = with(density) { metrics.cardSize.toPx() * transform.translationXFactor }
                 val cameraDist = 14f * density.density
-                val elevationPx = with(density) { (if (isCentered) 26.dp else 10.dp * transform.scale).toPx() }
+                val elevationPx = with(density) { (if (isCentered) 26.dp else 10.dp * transform.scale).toPx() } * coverShadowScale
                 val cardClick: (() -> Unit)? = if (!interactive) {
                     null
                 } else if (isCentered) {
@@ -1301,8 +1290,9 @@ internal fun PlayerCoverflowStage(
                                 rotationY = transform.rotationY
                                 translationX = translationPx
                             }
-                            scaleX = transform.scale
-                            scaleY = transform.scale
+                            val cardScale = transform.scale * (if (isActiveTrack) pauseCoverScale.value else 1f)
+                            scaleX = cardScale
+                            scaleY = cardScale
                             val slotHeroAlpha = if (isActiveTrack) params.heroContentAlpha.value else 1f
                             alpha = transform.contentAlpha * slotHeroAlpha
                         },
@@ -1364,6 +1354,7 @@ internal fun PlayerCoverflowStage(
                             motionVideoPath = if (isActiveTrack) motionVideoPath else null,
                             motionPlaying = isActiveTrack && motionVideoAllowed && mixVisual == null,
                             motionOverlayAlpha = if (isActiveTrack && mixVisual == null && !spatialCoverRendering) 1f else 0f,
+                            motionMountReady = params.stageSettled,
                         )
 
                         if (transform.dimAlpha > 0.005f) {

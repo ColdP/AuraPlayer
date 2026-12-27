@@ -16,6 +16,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okio.Path.Companion.toOkioPath
 
 class AuraApplication : Application(), SingletonImageLoader.Factory {
+    internal val launcherShortcuts by lazy { LauncherShortcuts(this) { !settings.value.cloudDisabled } }
     internal val globalMaterial by lazy { btm.m.auraplayer.ui.GlobalMaterialStore(this) }
     internal val hdrCoverDatabase by lazy { HdrCoverDatabase(this) }
 
@@ -39,6 +40,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var workshop: WorkshopStore; private set
     lateinit var cutoutRingController: btm.m.auraplayer.ui.CutoutRingOverlayController; private set
     lateinit var lyricLibrary: btm.m.auraplayer.lyrics.LyricLibraryStore; private set
+    lateinit var lyricFonts: btm.m.auraplayer.lyrics.LyricFontStore; private set
     lateinit var lyricsRepository: btm.m.auraplayer.lyrics.LyricsRepository; private set
     lateinit var floatingLyrics: FloatingLyricsSettings; private set
     lateinit var floatingLyricsController: btm.m.auraplayer.ui.FloatingLyricsOverlayController; private set
@@ -47,6 +49,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var hyperIslandLyricsController: btm.m.auraplayer.playback.HyperIslandLyricsController; private set
     internal lateinit var navigationMaterial: btm.m.auraplayer.ui.navigation.NavigationMaterialStore; private set
     lateinit var history: LibraryHistory; private set
+    lateinit var neteaseFavorites: NeteaseFavoriteStore; private set
     lateinit var lyricBookmarks: LyricBookmarkStore; private set
     lateinit var neteaseListenStore: NeteaseListenStore; private set
     lateinit var listeningProfileStore: ListeningProfileStore; private set
@@ -75,6 +78,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         auraSing = btm.m.auraplayer.sing.AuraSingEngine(this)
         auraMix = btm.m.auraplayer.auramix.AuraMixSettings(this)
         history = LibraryHistory(this)
+        neteaseFavorites = NeteaseFavoriteStore(this)
         lyricBookmarks = LyricBookmarkStore(this)
         neteaseListenStore = NeteaseListenStore(this)
         listeningProfileStore = ListeningProfileStore(this)
@@ -83,7 +87,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         cookie = accountsState.activeCookie
         endpoint = getSharedPreferences("aura.cloud", MODE_PRIVATE).getString("endpoint", "").orEmpty()
         val sharedMetadataCache = CloudMetadataCache(cacheDir.resolve("cloud-metadata"))
-        api = NeteaseApi({ endpoint }, { cookie }, metadataCache = sharedMetadataCache)
+        api = NeteaseApi({ endpoint }, { cookie }, metadataCache = sharedMetadataCache, deviceName = ::resolveScrobbleDeviceName)
         getSharedPreferences("aura.cloud", MODE_PRIVATE).let {
             qqEndpoint = it.getString("qqEndpoint", "").orEmpty(); qqUin = it.getString("qqUin", "").orEmpty()
         }
@@ -105,6 +109,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         workshop.reapplyRuntimeOverlays()
         cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
         lyricLibrary = btm.m.auraplayer.lyrics.LyricLibraryStore(this)
+        lyricFonts = btm.m.auraplayer.lyrics.LyricFontStore(this)
         lyricsRepository = btm.m.auraplayer.lyrics.LyricsRepository(
             context = this,
             llmConfigProvider = { llmTranslation.current },
@@ -134,6 +139,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         super.onConfigurationChanged(newConfig)
         if (settings.value.launcherIconMode == LauncherIconMode.SYSTEM) {
             applyLauncherIconMode(LauncherIconMode.SYSTEM, newConfig)
+            launcherShortcuts.refresh()
         }
         cutoutRingController.onConfigurationChanged()
         floatingLyricsController.onConfigurationChanged()
@@ -145,6 +151,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     internal fun setLauncherIconMode(mode: LauncherIconMode): Boolean {
         if (!applyLauncherIconMode(mode, resources.configuration)) return false
         settings.update { it.copy(launcherIconMode = mode) }
+        launcherShortcuts.refresh()
         return true
     }
 
@@ -180,10 +187,14 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
         .build()
     private fun persistAccounts(next: MultiAccountState) {
+        val previousUserId = accountsState.activeAccount?.userId
         accountsState = next
         cookie = next.activeCookie
         val encoded = MultiAccountStateCodec.encode(next)
         if (encoded.isEmpty()) session.clear() else session.save(encoded)
+        if (next.activeAccount?.userId != previousUserId) {
+            neteaseFavorites.clear()
+        }
     }
     fun savedAccounts(): List<StoredCloudAccount> = accountsState.accounts
     fun activeStoredAccount(): StoredCloudAccount? = accountsState.activeAccount
@@ -261,5 +272,20 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         if (endpoint != normalized) clearCookie()
         endpoint = normalized
         getSharedPreferences("aura.cloud", MODE_PRIVATE).edit().putString("endpoint", normalized).apply()
+    }
+
+    private fun resolveScrobbleDeviceName(): String {
+        val globalName = runCatching {
+            android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+        }.getOrNull()?.trim().orEmpty()
+        if (globalName.isNotEmpty()) return NeteaseNcblClient.sanitizeDeviceName(globalName)
+        val manufacturer = android.os.Build.MANUFACTURER.orEmpty().trim()
+        val model = android.os.Build.MODEL.orEmpty().trim()
+        val combined = when {
+            model.isEmpty() -> manufacturer
+            manufacturer.isEmpty() || model.startsWith(manufacturer, ignoreCase = true) -> model
+            else -> "$manufacturer $model"
+        }
+        return NeteaseNcblClient.sanitizeDeviceName(combined)
     }
 }

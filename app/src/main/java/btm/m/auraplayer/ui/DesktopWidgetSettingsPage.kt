@@ -3,6 +3,7 @@ package btm.m.auraplayer.ui
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -73,6 +74,7 @@ import btm.m.auraplayer.widget.WidgetLayoutTier
 import btm.m.auraplayer.widget.WidgetStylePalette
 import btm.m.auraplayer.widget.WidgetThemeEngine
 import btm.m.auraplayer.widget.WidgetUpdateCoordinator
+import btm.m.auraplayer.widget.WorkshopWidgetBindings
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -84,6 +86,15 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
+
+internal fun requestWorkshopWidget(context: Context, pluginId: String) {
+    if (!WorkshopWidgetBindings.requestPin(context, pluginId)) {
+        Toast.makeText(context,
+            tr("workshop_widget_pin_help", "请从桌面小部件列表添加「工坊小部件」，然后选择插件"),
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+}
 
 internal fun widgetStyleLabel(style: WidgetStyle): String = when (style) {
     WidgetStyle.FOLLOW_PLAYER -> tr("widget_style_follow_player", "跟随正在播放界面")
@@ -104,6 +115,8 @@ internal fun DesktopWidgetSettingsPage(
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
     val store = app.desktopWidget
+    val workshopState by app.workshop.state.collectAsState()
+    val widgetPlugins = workshopState.installed.filter { it.enabled && it.manifest.widgetPayload != null }
     val config by store.state.collectAsState()
     val previewSeedOverride by store.previewColor.collectAsState()
     val nowPlaying by app.nowPlaying.state.collectAsState()
@@ -351,6 +364,19 @@ internal fun DesktopWidgetSettingsPage(
                         ) {
                             Text(tr("widget_add_to_home", "添加到桌面"))
                         }
+                    }
+                }
+            }
+        }
+
+        if (widgetPlugins.isNotEmpty()) {
+            item(key = "workshop_widget_plugins") {
+                Group(tr("workshop_widget_group", "工坊小部件")) {
+                    widgetPlugins.forEach { plugin ->
+                        Preference(
+                            title = plugin.manifest.localizedName(I18n.language),
+                            summary = tr("widget_add_to_home", "添加到桌面"),
+                        ) { requestWorkshopWidget(context, plugin.manifest.id) }
                     }
                 }
             }
