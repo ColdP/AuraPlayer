@@ -1483,24 +1483,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun moveQueue(from: Int, to: Int) { controller?.let {
         if (from in 0 until it.mediaItemCount && to in 0 until it.mediaItemCount && from != to) it.moveMediaItem(from, to)
     } }
-    fun shuffleUpcoming() {
-        val player = controller ?: return
-        val start = player.currentMediaItemIndex + 1
-        val count = player.mediaItemCount
-        if (start < 0 || start >= count) return
-        val upcoming = (start until count).map { player.getMediaItemAt(it) }.shuffled()
-        player.removeMediaItems(start, count)
-        player.addMediaItems(start, upcoming)
-    }
-    fun saveQueueAsLocalPlaylist(name: String): Pair<Int, Int> {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return 0 to 0
-        val savable = queue.filter { !it.cloud }
-        val skipped = queue.size - savable.size
-        if (savable.isEmpty()) return 0 to skipped
-        createLocalPlaylistWithSongs(trimmed, savable)
-        return savable.size to skipped
-    }
     fun cyclePlaybackMode() {
         val player = controller ?: return
         radioStartJob?.cancel()

@@ -8,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -3758,15 +3757,10 @@ private fun PlayerQueue(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val itemSpacing = 2.dp
     val itemSpacingPx = with(density) { itemSpacing.toPx() }
     val rowShape = RoundedCornerShape(14.dp)
 
-    var queueSearch by rememberSaveable { mutableStateOf("") }
-    var savingQueue by remember { mutableStateOf(false) }
-    var queuePlaylistName by remember { mutableStateOf("") }
-    val searchingQueue = queueSearch.isNotBlank()
     var displayItems by remember { mutableStateOf(buildQueueDisplayItems(visibleQueue)) }
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragStartIndex by remember { mutableIntStateOf(-1) }
@@ -3775,7 +3769,7 @@ private fun PlayerQueue(
     val settlingOffset = remember { Animatable(0f) }
     var pendingExpectedKeys by remember { mutableStateOf<List<String>?>(null) }
 
-    LaunchedEffect(visibleQueue, queueSearch) {
+    LaunchedEffect(visibleQueue) {
         if (draggingId != null) return@LaunchedEffect
         val incomingKeys = visibleQueue.map { it.key }
         val expected = pendingExpectedKeys
@@ -3784,8 +3778,7 @@ private fun PlayerQueue(
             if (draggingId != null) return@LaunchedEffect
         }
         pendingExpectedKeys = null
-        val built = buildQueueDisplayItems(visibleQueue)
-        displayItems = if (queueSearch.isBlank()) built else built.filter { queueSongMatches(it.song, queueSearch) }
+        displayItems = buildQueueDisplayItems(visibleQueue)
     }
 
     val currentItems by rememberUpdatedState(displayItems)
@@ -3962,36 +3955,6 @@ private fun PlayerQueue(
                 )
             }
         }
-        QueueSearchField(
-            value = queueSearch,
-            onValueChange = { queueSearch = it },
-            ink = headerInk,
-            hintInk = headerSubInk,
-            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = horizontalPadding, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            QueueToolChip(tr("queue_locate_current", "定位当前"), headerInk, mixIdleBg) {
-                scope.launch {
-                    queueSearch = ""
-                    val target = model.queueIndex.coerceAtLeast(0)
-                    if (target in visibleQueue.indices) list.animateScrollToItem(target)
-                }
-            }
-            QueueToolChip(tr("queue_shuffle_upcoming", "打乱后续"), headerInk, mixIdleBg) {
-                model.shuffleUpcoming()
-            }
-            QueueToolChip(tr("queue_save_as_playlist", "存为歌单"), headerInk, mixIdleBg) {
-                queuePlaylistName = model.current?.title?.takeIf { it.isNotBlank() }
-                    ?: tr("play_queue", "播放队列")
-                savingQueue = true
-            }
-        }
     Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(
         state = list,
@@ -4041,8 +4004,16 @@ private fun PlayerQueue(
                     ),
                 )
             }
-            val current = item.originalIndex == model.queueIndex
-            val activeIndex = item.originalIndex
+            val current = if (draggingId != null || pendingExpectedKeys != null) {
+                item.originalIndex == model.queueIndex
+            } else {
+                index == model.queueIndex
+            }
+            val activeIndex = if (draggingId != null || pendingExpectedKeys != null) {
+                item.originalIndex
+            } else {
+                index
+            }
             var rowCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
             var handleCoords by remember(item.id) { mutableStateOf<LayoutCoordinates?>(null) }
             var lastRowWindowY by remember(item.id) { mutableFloatStateOf(0f) }
@@ -4068,8 +4039,7 @@ private fun PlayerQueue(
                     }
                     .clip(rowShape)
                     .onGloballyPositioned { rowCoords = it }
-                    .pointerInput(item.id, searchingQueue) {
-                        if (searchingQueue) return@pointerInput
+                    .pointerInput(item.id) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
                                 val coords = rowCoords
@@ -4100,8 +4070,7 @@ private fun PlayerQueue(
                 reorderHandle = { base ->
                     base
                         .onGloballyPositioned { handleCoords = it }
-                        .pointerInput(item.id, searchingQueue) {
-                            if (searchingQueue) return@pointerInput
+                        .pointerInput(item.id) {
                             detectVerticalDragGestures(
                                 onDragStart = { startOffset ->
                                     val coords = handleCoords
@@ -4136,81 +4105,6 @@ private fun PlayerQueue(
     }
     }
     }
-    AuraInputSheet(
-        show = savingQueue,
-        title = tr("queue_save_as_playlist", "存为歌单"),
-        summary = tr("queue_save_as_playlist_summary", "仅保存本地和工坊歌曲，云端曲目会跳过"),
-        onDismissRequest = { savingQueue = false },
-        onConfirm = {
-            val (saved, skipped) = model.saveQueueAsLocalPlaylist(queuePlaylistName)
-            savingQueue = false
-            val message = when {
-                saved <= 0 -> tr("queue_save_empty", "当前队列没有可保存的本地歌曲")
-                skipped > 0 -> tr("queue_saved_skipped_cloud", "已保存 %1\$d 首，跳过 %2\$d 首云端歌曲").format(saved, skipped)
-                else -> tr("queue_saved_as_playlist", "已保存 %d 首到本地歌单").format(saved)
-            }
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        },
-        confirmEnabled = queuePlaylistName.isNotBlank(),
-        confirmLabel = tr("create", "创建"),
-    ) {
-        MochiFormField(queuePlaylistName, { queuePlaylistName = it }, label = tr("playlist_name", "歌单名称"), singleLine = true)
-    }
-}
-
-@Composable
-private fun QueueSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    ink: Color,
-    hintInk: Color,
-    modifier: Modifier = Modifier,
-) {
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = androidx.compose.ui.text.TextStyle(color = ink, fontSize = 13.sp),
-        cursorBrush = SolidColor(ink),
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(ink.copy(alpha = 0.08f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        decorationBox = { inner ->
-            if (value.isEmpty()) {
-                Text(tr("queue_search_hint", "搜索队列中的歌曲"), color = hintInk, fontSize = 13.sp)
-            }
-            inner()
-        },
-    )
-}
-
-@Composable
-private fun QueueToolChip(
-    label: String,
-    ink: Color,
-    background: Color,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(background)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = ink.copy(alpha = 0.86f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-private fun queueSongMatches(song: btm.m.auraplayer.data.Song, query: String): Boolean {
-    val needle = query.trim()
-    if (needle.isEmpty()) return true
-    return song.title.contains(needle, ignoreCase = true) ||
-        song.artist.contains(needle, ignoreCase = true) ||
-        song.album.contains(needle, ignoreCase = true)
 }
 
 /** Feedback is clipped by the actual cover/handle shape, including during shared transforms. */
