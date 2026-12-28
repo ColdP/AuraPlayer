@@ -12,6 +12,7 @@ data class DecodedAudio(val file: File, val codec: String, val tags: MusicTags, 
 
 /** Streaming port of the supplied ncm2flac.py container algorithm; audio is never re-encoded. */
 object AudioFileTools {
+    private val SUPPORTED_CODECS = setOf("flac", "mp3", "ogg", "m4a", "ape")
     private fun RandomAccessFile.leInt(): Int = Integer.reverseBytes(readInt())
     private fun RandomAccessFile.block(max: Int): ByteArray {
         val length = leInt()
@@ -27,7 +28,7 @@ object AudioFileTools {
             val signature = ByteArray(minOf(8L, source.length()).toInt()).also(source::readFully)
             if (!signature.contentEquals("CTENFDAM".toByteArray())) {
                 val codec = detectCodec(input)
-                require(codec in setOf("flac", "mp3")) { "UNSUPPORTED_AUDIO" }
+                require(codec in SUPPORTED_CODECS) { "UNSUPPORTED_AUDIO" }
                 return DecodedAudio(input, codec, fallback)
             }
             source.skipBytes(2)
@@ -74,16 +75,53 @@ object AudioFileTools {
         }
     }
     fun detectCodec(file: File): String = file.inputStream().use { input ->
-        val b = ByteArray(4); input.read(b)
+        val b = ByteArray(12)
+        val n = input.read(b)
         when {
-            b.contentEquals("fLaC".toByteArray()) -> "flac"
-            b.take(3).toByteArray().contentEquals("ID3".toByteArray()) || (b[0].toInt() and 255 == 255 && b[1].toInt() and 224 == 224) -> "mp3"
+            n >= 4 && b.copyOfRange(0, 4).contentEquals("fLaC".toByteArray()) -> "flac"
+            n >= 3 && b.copyOfRange(0, 3).contentEquals("ID3".toByteArray()) -> "mp3"
+            n >= 2 && (b[0].toInt() and 255 == 255 && b[1].toInt() and 224 == 224) -> "mp3"
+            n >= 4 && b.copyOfRange(0, 4).contentEquals("OggS".toByteArray()) -> "ogg"
+            n >= 8 && String(b, 4, 4, Charsets.ISO_8859_1) == "ftyp" -> "m4a"
+            n >= 4 && b.copyOfRange(0, 4).contentEquals("MAC ".toByteArray()) -> "ape"
             else -> ""
         }
     }
+    fun mimeType(codec: String): String = when (codec) {
+        "flac" -> "audio/flac"
+        "ogg" -> "audio/ogg"
+        "m4a" -> "audio/mp4"
+        "ape" -> "audio/ape"
+        else -> "audio/mpeg"
+    }
     fun writeTags(audio: DecodedAudio, destination: File, cover: ByteArray = audio.cover) {
-        if (audio.codec == "flac") writeFlac(audio.file, destination, audio.tags, cover)
-        else writeMp3(audio.file, destination, audio.tags, cover)
+        when (audio.codec) {
+            "flac" -> writeFlac(audio.file, destination, audio.tags, cover)
+            "mp3" -> writeMp3(audio.file, destination, audio.tags, cover)
+            else -> writeTaggedCopy(audio, destination, cover)
+        }
+    }
+    private fun writeTaggedCopy(audio: DecodedAudio, destination: File, cover: ByteArray) {
+        audio.file.copyTo(destination, overwrite = true)
+        runCatching {
+            val tagged = org.jaudiotagger.audio.AudioFileIO.read(destination)
+            val tag = tagged.tagOrCreateAndSetDefault
+            if (audio.tags.title.isNotBlank()) tag.setField(org.jaudiotagger.tag.FieldKey.TITLE, audio.tags.title)
+            if (audio.tags.artist.isNotBlank()) tag.setField(org.jaudiotagger.tag.FieldKey.ARTIST, audio.tags.artist)
+            if (audio.tags.album.isNotBlank()) tag.setField(org.jaudiotagger.tag.FieldKey.ALBUM, audio.tags.album)
+            if (audio.tags.track > 0) tag.setField(org.jaudiotagger.tag.FieldKey.TRACK, audio.tags.track.toString())
+            if (audio.tags.year > 0) tag.setField(org.jaudiotagger.tag.FieldKey.YEAR, audio.tags.year.toString())
+            if (cover.isNotEmpty()) {
+                tag.deleteArtworkField()
+                tag.setField(org.jaudiotagger.tag.images.AndroidArtwork().apply {
+                    binaryData = cover
+                    mimeType = coverMime(cover)
+                    pictureType = 3
+                    description = ""
+                })
+            }
+            tagged.commit()
+        }
     }
     private fun syncSafe(size: Int) = byteArrayOf(((size shr 21) and 127).toByte(), ((size shr 14) and 127).toByte(), ((size shr 7) and 127).toByte(), (size and 127).toByte())
     private fun writeMp3(input: File, output: File, tags: MusicTags, cover: ByteArray) {

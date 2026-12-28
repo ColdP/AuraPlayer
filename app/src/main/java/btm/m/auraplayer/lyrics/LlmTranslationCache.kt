@@ -789,8 +789,16 @@ object LlmTranslationCache {
     private const val DIR_NAME = "llm_lyric_translations"
     private const val FILE_EXT = ".json"
     private val fileLock = Any()
+    @Volatile
+    private var maxEntries: Int = DEFAULT_LLM_TRANSLATION_CACHE_LIMIT
 
     fun cacheDirectory(cacheRoot: File): File = File(cacheRoot, DIR_NAME)
+
+    fun updateMaxEntries(limit: Int) {
+        maxEntries = sanitizeLlmTranslationCacheLimit(limit)
+    }
+
+    fun currentMaxEntries(): Int = maxEntries
 
     internal fun shortHash(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
@@ -808,16 +816,30 @@ object LlmTranslationCache {
         decodeFile(file)
     }
 
-    fun write(cacheRoot: File, entry: LlmTranslationCacheEntry): Boolean = synchronized(fileLock) {
-        writeLocked(cacheDirectory(cacheRoot), entry)
+    fun write(
+        cacheRoot: File,
+        entry: LlmTranslationCacheEntry,
+        maxEntries: Int = currentMaxEntries(),
+    ): Boolean = synchronized(fileLock) {
+        val dir = cacheDirectory(cacheRoot)
+        val saved = writeLocked(dir, entry)
+        if (saved) enforceLimitLocked(dir, maxEntries, protectCacheKey = entry.cacheKey)
+        saved
     }
 
-    fun writeAll(cacheRoot: File, entries: List<LlmTranslationCacheEntry>): Int = synchronized(fileLock) {
+    fun writeAll(
+        cacheRoot: File,
+        entries: List<LlmTranslationCacheEntry>,
+        maxEntries: Int = currentMaxEntries(),
+    ): Int = synchronized(fileLock) {
         if (entries.isEmpty()) return 0
         val dir = cacheDirectory(cacheRoot)
         var written = 0
         for (entry in entries) {
-            if (writeLocked(dir, entry)) written++
+            if (writeLocked(dir, entry)) {
+                written++
+                enforceLimitLocked(dir, maxEntries, protectCacheKey = entry.cacheKey)
+            }
         }
         written
     }
@@ -838,12 +860,20 @@ object LlmTranslationCache {
         )
         val dir = cacheDirectory(cacheRoot)
         if (!writeLocked(dir, updatedEntry)) return@synchronized null
+        enforceLimitLocked(dir, currentMaxEntries(), protectCacheKey = updatedEntry.cacheKey)
         val file = File(dir, fileNameForKey(updatedEntry.cacheKey))
         if (file.isFile) {
             updatedEntry.copy(sizeBytes = file.length().coerceAtLeast(0L))
         } else {
             updatedEntry
         }
+    }
+
+    fun enforceLimit(
+        cacheRoot: File,
+        maxEntries: Int = currentMaxEntries(),
+    ): Int = synchronized(fileLock) {
+        enforceLimitLocked(cacheDirectory(cacheRoot), maxEntries)
     }
 
     internal const val ARTIST_SIMILARITY_THRESHOLD = 0.30
@@ -1017,6 +1047,34 @@ object LlmTranslationCache {
 
     private fun normalizeMatchText(raw: String): String =
         raw.trim().lowercase(Locale.ROOT).replace(Regex("[\\s\\u3000]+"), " ")
+
+    /**
+     * Keep the on-disk translation cache within [maxEntries] by deleting the oldest
+     * entry one file at a time. [protectCacheKey] is never removed in the same pass.
+     */
+    private fun enforceLimitLocked(
+        dir: File,
+        maxEntries: Int,
+        protectCacheKey: String? = null,
+    ): Int {
+        val limit = sanitizeLlmTranslationCacheLimit(maxEntries)
+        val protectFileName = protectCacheKey?.let(::fileNameForKey)
+        var deleted = 0
+        while (true) {
+            val files = dir.listFiles { file -> file.isFile && file.name.endsWith(FILE_EXT) } ?: return deleted
+            if (files.size <= limit) return deleted
+            val oldest = files
+                .asSequence()
+                .filter { protectFileName == null || it.name != protectFileName }
+                .minWithOrNull(
+                    compareBy<File> { file -> decodeFile(file)?.updatedAtMs ?: file.lastModified() }
+                        .thenBy { it.lastModified() }
+                        .thenBy { it.name },
+                ) ?: return deleted
+            if (!oldest.delete()) return deleted
+            deleted++
+        }
+    }
 
     private fun writeLocked(dir: File, entry: LlmTranslationCacheEntry): Boolean {
         if (!dir.exists()) dir.mkdirs()

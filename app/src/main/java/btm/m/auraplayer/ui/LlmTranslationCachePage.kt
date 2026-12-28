@@ -985,7 +985,11 @@ fun LlmTranslationCachePage(
                 cacheOperationInProgress = true
                 scope.launch {
                     val importedCount = withContext(Dispatchers.IO) {
-                        LlmTranslationCache.writeAll(context.cacheDir, toWrite)
+                        LlmTranslationCache.writeAll(
+                            context.cacheDir,
+                            toWrite,
+                            maxEntries = config.effectiveCacheLimit(),
+                        )
                     }
                     cacheOperationInProgress = false
                     if (importedCount > 0) {

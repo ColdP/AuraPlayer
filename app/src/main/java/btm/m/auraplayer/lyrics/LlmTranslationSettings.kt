@@ -47,6 +47,78 @@ enum class LlmTargetLanguage(val code: String, val promptName: String) {
     RU("ru", "Russian"),
 }
 
+internal const val LLM_TRANSLATION_CACHE_LIMIT_MIN = 10
+internal const val LLM_TRANSLATION_CACHE_LIMIT_MAX = 2000
+internal const val DEFAULT_LLM_TRANSLATION_CACHE_LIMIT = 100
+internal val LLM_TRANSLATION_CACHE_LIMIT_RANGE =
+    LLM_TRANSLATION_CACHE_LIMIT_MIN..LLM_TRANSLATION_CACHE_LIMIT_MAX
+
+enum class LlmTranslationCacheLimitPreset(val count: Int?) {
+    COUNT_10(10),
+    COUNT_25(25),
+    COUNT_50(50),
+    COUNT_100(DEFAULT_LLM_TRANSLATION_CACHE_LIMIT),
+    COUNT_200(200),
+    COUNT_300(300),
+    COUNT_500(500),
+    CUSTOM(null);
+
+    companion object {
+        fun fromPreference(value: String?): LlmTranslationCacheLimitPreset =
+            entries.firstOrNull { it.name == value } ?: COUNT_100
+    }
+}
+
+internal fun sanitizeLlmTranslationCacheLimit(value: Int): Int =
+    value.coerceIn(LLM_TRANSLATION_CACHE_LIMIT_RANGE)
+
+internal const val DEFAULT_LLM_THINKING_EFFORT = "medium"
+internal val LLM_THINKING_EFFORT_FALLBACK = listOf("low", "medium", "high")
+internal val LLM_THINKING_EFFORT_FULL = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
+private val LLM_THINKING_EFFORT_RANK = mapOf(
+    "none" to 0,
+    "minimal" to 1,
+    "low" to 2,
+    "medium" to 3,
+    "high" to 4,
+    "xhigh" to 5,
+    "max" to 6,
+)
+
+internal data class LlmModelCapability(
+    val id: String,
+    val supportsReasoning: Boolean = false,
+    val efforts: List<String> = emptyList(),
+    val effortsKnown: Boolean = false,
+) {
+    fun resolvedEfforts(): List<String> = when {
+        efforts.isNotEmpty() -> sortThinkingEfforts(efforts)
+        supportsReasoning -> LLM_THINKING_EFFORT_FULL
+        else -> emptyList()
+    }
+}
+
+internal fun normalizeThinkingEffort(value: String?): String =
+    value?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: DEFAULT_LLM_THINKING_EFFORT
+
+internal fun sortThinkingEfforts(efforts: List<String>): List<String> =
+    efforts.map(::normalizeThinkingEffort).distinct().sortedWith(
+        compareBy<String> { LLM_THINKING_EFFORT_RANK[it] ?: Int.MAX_VALUE }.thenBy { it },
+    )
+
+internal fun matchThinkingEffort(desired: String, available: List<String>): String {
+    val wanted = normalizeThinkingEffort(desired)
+    val options = sortThinkingEfforts(available).ifEmpty { LLM_THINKING_EFFORT_FALLBACK }
+    options.firstOrNull { it == wanted }?.let { return it }
+    val wantedRank = LLM_THINKING_EFFORT_RANK[wanted] ?: LLM_THINKING_EFFORT_RANK.getValue(DEFAULT_LLM_THINKING_EFFORT)
+    return options.minWith(
+        compareBy<String> { option ->
+            val rank = LLM_THINKING_EFFORT_RANK[option] ?: wantedRank
+            kotlin.math.abs(rank - wantedRank)
+        }.thenByDescending { LLM_THINKING_EFFORT_RANK[it] ?: 0 },
+    )
+}
+
 data class LlmLanguageRule(
     val id: String = UUID.randomUUID().toString(),
     val source: LlmTargetLanguage = LlmTargetLanguage.ZH_HANS,
@@ -67,7 +139,19 @@ data class LlmTranslationConfig(
     val customStylePrompt: String = "",
     val autoLanguageRulesEnabled: Boolean = false,
     val autoLanguageRules: List<LlmLanguageRule> = emptyList(),
+    val cacheLimitPreset: LlmTranslationCacheLimitPreset = LlmTranslationCacheLimitPreset.COUNT_100,
+    val customCacheLimit: Int = DEFAULT_LLM_TRANSLATION_CACHE_LIMIT,
+    val openAiThinkingEffort: String = DEFAULT_LLM_THINKING_EFFORT,
+    val anthropicThinkingEffort: String = DEFAULT_LLM_THINKING_EFFORT,
+    val openAiModelEfforts: Map<String, List<String>> = emptyMap(),
+    val anthropicModelEfforts: Map<String, List<String>> = emptyMap(),
+    val openAiReasoningCatalogKnown: Boolean = false,
+    val anthropicReasoningCatalogKnown: Boolean = false,
 ) {
+    fun effectiveCacheLimit(): Int = sanitizeLlmTranslationCacheLimit(
+        cacheLimitPreset.count ?: customCacheLimit,
+    )
+
     fun baseUrlFor(targetProvider: LlmApiProvider = provider): String = when (targetProvider) {
         LlmApiProvider.OPENAI_COMPATIBLE -> openAiBaseUrl.trim().ifBlank { targetProvider.defaultBaseUrl }
         LlmApiProvider.ANTHROPIC_COMPATIBLE -> anthropicBaseUrl.trim().ifBlank { targetProvider.defaultBaseUrl }
@@ -78,6 +162,45 @@ data class LlmTranslationConfig(
     fun activeModel(): String = when (provider) {
         LlmApiProvider.OPENAI_COMPATIBLE -> openAiModel.trim()
         LlmApiProvider.ANTHROPIC_COMPATIBLE -> anthropicModel.trim()
+    }
+
+    fun thinkingEffortFor(targetProvider: LlmApiProvider = provider): String = normalizeThinkingEffort(
+        when (targetProvider) {
+            LlmApiProvider.OPENAI_COMPATIBLE -> openAiThinkingEffort
+            LlmApiProvider.ANTHROPIC_COMPATIBLE -> anthropicThinkingEffort
+        },
+    )
+
+    fun modelEffortsFor(targetProvider: LlmApiProvider = provider): Map<String, List<String>> = when (targetProvider) {
+        LlmApiProvider.OPENAI_COMPATIBLE -> openAiModelEfforts
+        LlmApiProvider.ANTHROPIC_COMPATIBLE -> anthropicModelEfforts
+    }
+
+    fun reasoningCatalogKnown(targetProvider: LlmApiProvider = provider): Boolean = when (targetProvider) {
+        LlmApiProvider.OPENAI_COMPATIBLE -> openAiReasoningCatalogKnown
+        LlmApiProvider.ANTHROPIC_COMPATIBLE -> anthropicReasoningCatalogKnown
+    }
+
+    fun activeThinkingEfforts(): List<String> {
+        val model = activeModel()
+        val efforts = modelEffortsFor()
+        if (model.isNotEmpty() && model in efforts) {
+            val resolved = efforts.getValue(model)
+            return resolved.ifEmpty { LLM_THINKING_EFFORT_FALLBACK }
+        }
+        if (!reasoningCatalogKnown()) return LLM_THINKING_EFFORT_FALLBACK
+        val union = sortThinkingEfforts(efforts.values.flatten())
+        return union.ifEmpty { LLM_THINKING_EFFORT_FALLBACK }
+    }
+
+    fun activeThinkingEffort(): String = matchThinkingEffort(thinkingEffortFor(), activeThinkingEfforts())
+
+    fun shouldSendThinkingEffort(): Boolean {
+        val model = activeModel()
+        if (model.isEmpty()) return false
+        if (!reasoningCatalogKnown()) return true
+        val efforts = modelEffortsFor()[model] ?: return false
+        return efforts.isNotEmpty()
     }
 
     fun activeModels(): List<String> {
@@ -93,20 +216,30 @@ data class LlmTranslationConfig(
         }
     }
 
+    fun withProvider(targetProvider: LlmApiProvider): LlmTranslationConfig {
+        if (targetProvider == provider) return this
+        return copy(provider = targetProvider)
+            .resetThinkingEffort(targetProvider, clearCatalog = false)
+            .rematchThinkingEffort(targetProvider)
+    }
+
     fun withBaseUrl(value: String, targetProvider: LlmApiProvider = provider): LlmTranslationConfig {
         val cleaned = value.trim().ifBlank { targetProvider.defaultBaseUrl }
-        return when (targetProvider) {
+        val changed = cleaned != baseUrlFor(targetProvider)
+        val next = when (targetProvider) {
             LlmApiProvider.OPENAI_COMPATIBLE -> copy(openAiBaseUrl = cleaned)
             LlmApiProvider.ANTHROPIC_COMPATIBLE -> copy(anthropicBaseUrl = cleaned)
         }
+        return if (changed) next.resetThinkingEffort(targetProvider, clearCatalog = true) else next
     }
 
     fun withSelectedModel(model: String, targetProvider: LlmApiProvider = provider): LlmTranslationConfig {
         val trimmed = model.trim()
-        return when (targetProvider) {
+        val next = when (targetProvider) {
             LlmApiProvider.OPENAI_COMPATIBLE -> copy(openAiModel = trimmed)
             LlmApiProvider.ANTHROPIC_COMPATIBLE -> copy(anthropicModel = trimmed)
         }
+        return next.rematchThinkingEffort(targetProvider)
     }
 
     fun withModels(models: List<String>, targetProvider: LlmApiProvider = provider): LlmTranslationConfig {
@@ -120,9 +253,81 @@ data class LlmTranslationConfig(
             cleaned.isNotEmpty() -> cleaned.first()
             else -> current
         }
-        return when (targetProvider) {
+        val next = when (targetProvider) {
             LlmApiProvider.OPENAI_COMPATIBLE -> copy(openAiModels = cleaned, openAiModel = nextSelected)
             LlmApiProvider.ANTHROPIC_COMPATIBLE -> copy(anthropicModels = cleaned, anthropicModel = nextSelected)
+        }
+        return next.rematchThinkingEffort(targetProvider)
+    }
+
+    internal fun withModelCatalog(
+        catalog: List<LlmModelCapability>,
+        targetProvider: LlmApiProvider = provider,
+    ): LlmTranslationConfig {
+        val efforts = LinkedHashMap<String, List<String>>()
+        for (model in catalog) {
+            val id = model.id.trim()
+            if (id.isEmpty()) continue
+            efforts[id] = model.resolvedEfforts()
+        }
+        val known = catalog.any { it.supportsReasoning || it.efforts.isNotEmpty() || it.effortsKnown }
+        val cleaned = catalog.map { it.id.trim() }.filter(String::isNotEmpty).distinct()
+        val current = when (targetProvider) {
+            LlmApiProvider.OPENAI_COMPATIBLE -> openAiModel.trim()
+            LlmApiProvider.ANTHROPIC_COMPATIBLE -> anthropicModel.trim()
+        }
+        val nextSelected = when {
+            current.isNotEmpty() && current in cleaned -> current
+            cleaned.isNotEmpty() -> cleaned.first()
+            else -> current
+        }
+        val withCatalog = when (targetProvider) {
+            LlmApiProvider.OPENAI_COMPATIBLE -> copy(
+                openAiModels = cleaned,
+                openAiModel = nextSelected,
+                openAiModelEfforts = efforts,
+                openAiReasoningCatalogKnown = known,
+            )
+            LlmApiProvider.ANTHROPIC_COMPATIBLE -> copy(
+                anthropicModels = cleaned,
+                anthropicModel = nextSelected,
+                anthropicModelEfforts = efforts,
+                anthropicReasoningCatalogKnown = known,
+            )
+        }
+        return withCatalog.rematchThinkingEffort(targetProvider)
+    }
+
+    fun withThinkingEffort(effort: String, targetProvider: LlmApiProvider = provider): LlmTranslationConfig {
+        val matched = matchThinkingEffort(effort, if (targetProvider == provider) activeThinkingEfforts() else LLM_THINKING_EFFORT_FALLBACK)
+        return when (targetProvider) {
+            LlmApiProvider.OPENAI_COMPATIBLE -> copy(openAiThinkingEffort = matched)
+            LlmApiProvider.ANTHROPIC_COMPATIBLE -> copy(anthropicThinkingEffort = matched)
+        }
+    }
+
+    private fun resetThinkingEffort(
+        targetProvider: LlmApiProvider,
+        clearCatalog: Boolean,
+    ): LlmTranslationConfig = when (targetProvider) {
+        LlmApiProvider.OPENAI_COMPATIBLE -> copy(
+            openAiThinkingEffort = DEFAULT_LLM_THINKING_EFFORT,
+            openAiModelEfforts = if (clearCatalog) emptyMap() else openAiModelEfforts,
+            openAiReasoningCatalogKnown = if (clearCatalog) false else openAiReasoningCatalogKnown,
+        )
+        LlmApiProvider.ANTHROPIC_COMPATIBLE -> copy(
+            anthropicThinkingEffort = DEFAULT_LLM_THINKING_EFFORT,
+            anthropicModelEfforts = if (clearCatalog) emptyMap() else anthropicModelEfforts,
+            anthropicReasoningCatalogKnown = if (clearCatalog) false else anthropicReasoningCatalogKnown,
+        )
+    }
+
+    private fun rematchThinkingEffort(targetProvider: LlmApiProvider): LlmTranslationConfig {
+        val available = copy(provider = targetProvider).activeThinkingEfforts()
+        val matched = matchThinkingEffort(thinkingEffortFor(targetProvider), available)
+        return when (targetProvider) {
+            LlmApiProvider.OPENAI_COMPATIBLE -> copy(openAiThinkingEffort = matched)
+            LlmApiProvider.ANTHROPIC_COMPATIBLE -> copy(anthropicThinkingEffort = matched)
         }
     }
 
@@ -166,6 +371,14 @@ internal object LlmTranslationCodec {
                 )
             }
         })
+        .put("cacheLimitPreset", config.cacheLimitPreset.name)
+        .put("customCacheLimit", sanitizeLlmTranslationCacheLimit(config.customCacheLimit))
+        .put("openAiThinkingEffort", normalizeThinkingEffort(config.openAiThinkingEffort))
+        .put("anthropicThinkingEffort", normalizeThinkingEffort(config.anthropicThinkingEffort))
+        .put("openAiModelEfforts", encodeEffortMap(config.openAiModelEfforts))
+        .put("anthropicModelEfforts", encodeEffortMap(config.anthropicModelEfforts))
+        .put("openAiReasoningCatalogKnown", config.openAiReasoningCatalogKnown)
+        .put("anthropicReasoningCatalogKnown", config.anthropicReasoningCatalogKnown)
         .toString()
 
     fun decode(raw: String?): LlmTranslationConfig {
@@ -190,6 +403,22 @@ internal object LlmTranslationCodec {
                 customStylePrompt = json.optString("customStylePrompt").take(MAX_PROMPT_LENGTH),
                 autoLanguageRulesEnabled = json.optBoolean("autoLanguageRulesEnabled", false),
                 autoLanguageRules = readRules(json.optJSONArray("autoLanguageRules")),
+                cacheLimitPreset = LlmTranslationCacheLimitPreset.fromPreference(
+                    json.optString("cacheLimitPreset").takeIf { it.isNotBlank() },
+                ),
+                customCacheLimit = sanitizeLlmTranslationCacheLimit(
+                    json.optInt("customCacheLimit", defaults.customCacheLimit),
+                ),
+                openAiThinkingEffort = normalizeThinkingEffort(
+                    json.optString("openAiThinkingEffort").takeIf { it.isNotBlank() },
+                ),
+                anthropicThinkingEffort = normalizeThinkingEffort(
+                    json.optString("anthropicThinkingEffort").takeIf { it.isNotBlank() },
+                ),
+                openAiModelEfforts = decodeEffortMap(json.optJSONObject("openAiModelEfforts")),
+                anthropicModelEfforts = decodeEffortMap(json.optJSONObject("anthropicModelEfforts")),
+                openAiReasoningCatalogKnown = json.optBoolean("openAiReasoningCatalogKnown", false),
+                anthropicReasoningCatalogKnown = json.optBoolean("anthropicReasoningCatalogKnown", false),
             )
         }.getOrDefault(defaults)
     }
@@ -205,6 +434,24 @@ internal object LlmTranslationCodec {
             list.add(LlmLanguageRule(id = id, source = source, target = target))
         }
         return list
+    }
+
+    private fun encodeEffortMap(map: Map<String, List<String>>): JSONObject = JSONObject().apply {
+        for ((model, efforts) in map) {
+            put(model, JSONArray(sortThinkingEfforts(efforts)))
+        }
+    }
+
+    private fun decodeEffortMap(obj: JSONObject?): Map<String, List<String>> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, List<String>>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val model = keys.next().trim()
+            if (model.isEmpty()) continue
+            out[model] = sortThinkingEfforts(readStringList(obj.optJSONArray(model)))
+        }
+        return out
     }
 
     private fun readStringList(array: JSONArray?): List<String> {
@@ -291,6 +538,10 @@ class LlmTranslationSettings(context: Context) {
     private val activeKeyMutable = MutableStateFlow(keyStore.read(mutable.value.provider))
     private val revisionMutable = MutableStateFlow(0L)
 
+    init {
+        LlmTranslationCache.updateMaxEntries(mutable.value.effectiveCacheLimit())
+    }
+
     val state: StateFlow<LlmTranslationConfig> = mutable.asStateFlow()
     val activeApiKey: StateFlow<String> = activeKeyMutable.asStateFlow()
     val revision: StateFlow<Long> = revisionMutable.asStateFlow()
@@ -314,6 +565,7 @@ class LlmTranslationSettings(context: Context) {
         val next = transform(before)
         mutable.value = next
         prefs.edit().putString(KEY_CONFIG, LlmTranslationCodec.encode(next)).apply()
+        LlmTranslationCache.updateMaxEntries(next.effectiveCacheLimit())
         if (next.provider != before.provider) {
             activeKeyMutable.value = keyStore.read(next.provider)
         }
@@ -331,7 +583,8 @@ class LlmTranslationSettings(context: Context) {
             before.targetLanguage != after.targetLanguage ||
             before.customStylePrompt != after.customStylePrompt ||
             before.autoLanguageRulesEnabled != after.autoLanguageRulesEnabled ||
-            before.autoLanguageRules != after.autoLanguageRules
+            before.autoLanguageRules != after.autoLanguageRules ||
+            before.activeThinkingEffort() != after.activeThinkingEffort()
 
     private companion object {
         const val KEY_CONFIG = "config"

@@ -33,7 +33,11 @@ internal class GlobalMaterialStore(context: Context) {
         runCatching { JSONObject(prefs.getString("materials", "{}").orEmpty()) }
             .getOrNull().let { json ->
                 GlobalMaterialStyle.entries.associateWith { style ->
-                    NavigationMaterialCodec.decodeMaterial(json?.optJSONObject(style.key), NavigationMaterial())
+                    NavigationMaterialCodec.decodeMaterial(
+                        json?.optJSONObject(style.key),
+                        NavigationMaterial(),
+                        softGlass = style == GlobalMaterialStyle.SOFT,
+                    )
                 }
             },
     )

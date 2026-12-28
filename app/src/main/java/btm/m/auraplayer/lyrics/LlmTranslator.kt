@@ -243,35 +243,74 @@ internal object LlmTranslationParser {
     private val LEADING_TIMESTAMP = Regex("^(?:\\[\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?])+\\s*")
     private val LEADING_INDEX = Regex("^\\[\\d+]\\s*")
 
-    fun parseModelsResponse(body: String): List<String> {
+    fun parseModelsResponse(body: String): List<String> =
+        parseModelCatalog(body).map { it.id }
+
+    internal fun parseModelCatalog(body: String): List<LlmModelCapability> {
         val json = JSONObject(body)
-        val out = LinkedHashSet<String>()
-        val data = json.optJSONArray("data")
-        if (data != null) {
-            for (i in 0 until data.length()) {
-                val entry = data.opt(i)
-                val id = when (entry) {
-                    is JSONObject -> entry.optString("id").ifBlank { entry.optString("name") }
-                    is String -> entry
-                    else -> ""
-                }.trim()
-                if (id.isNotEmpty()) out.add(id)
-            }
-        } else {
-            val models = json.optJSONArray("models")
-            if (models != null) {
-                for (i in 0 until models.length()) {
-                    val entry = models.opt(i)
-                    val id = when (entry) {
-                        is JSONObject -> entry.optString("id").ifBlank { entry.optString("name") }
-                        is String -> entry
-                        else -> ""
-                    }.trim()
-                    if (id.isNotEmpty()) out.add(id)
-                }
+        val out = LinkedHashMap<String, LlmModelCapability>()
+        val array = json.optJSONArray("data") ?: json.optJSONArray("models")
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val capability = parseModelCapability(array.opt(i)) ?: continue
+                out.putIfAbsent(capability.id, capability)
             }
         }
-        return out.toList()
+        return out.values.toList()
+    }
+
+    private fun parseModelCapability(entry: Any?): LlmModelCapability? {
+        val id = when (entry) {
+            is JSONObject -> entry.optString("id").ifBlank { entry.optString("name") }
+            is String -> entry
+            else -> ""
+        }.trim()
+        if (id.isEmpty()) return null
+        if (entry !is JSONObject) return LlmModelCapability(id = id)
+        val reasoning = entry.optJSONObject("reasoning")
+            ?: entry.optJSONObject("thinking")
+            ?: entry.optJSONObject("capabilities")?.optJSONObject("reasoning")
+        val efforts = readEffortList(
+            reasoning?.optJSONArray("supported_efforts")
+                ?: reasoning?.optJSONArray("supportedEfforts")
+                ?: reasoning?.optJSONArray("efforts")
+                ?: entry.optJSONArray("supported_efforts")
+                ?: entry.optJSONArray("reasoning_efforts")
+                ?: entry.optJSONObject("capabilities")?.optJSONArray("reasoning_effort")
+                ?: entry.optJSONObject("capabilities")?.optJSONArray("effort"),
+        )
+        val supportedParameters = readEffortList(entry.optJSONArray("supported_parameters"))
+            .map { it.lowercase() }
+        val supportsReasoning = efforts.isNotEmpty() ||
+            reasoning != null ||
+            supportedParameters.any { it == "reasoning" || it == "reasoning_effort" || it == "thinking" } ||
+            entry.optBoolean("reasoning", false) ||
+            entry.optJSONObject("capabilities")?.optBoolean("reasoning", false) == true
+        val effortsKnown = efforts.isNotEmpty() ||
+            reasoning?.has("supported_efforts") == true ||
+            reasoning?.has("supportedEfforts") == true
+        val resolvedEfforts = when {
+            efforts.isNotEmpty() -> efforts
+            effortsKnown && reasoning != null && (reasoning.isNull("supported_efforts") || reasoning.isNull("supportedEfforts")) ->
+                LLM_THINKING_EFFORT_FULL
+            else -> efforts
+        }
+        return LlmModelCapability(
+            id = id,
+            supportsReasoning = supportsReasoning,
+            efforts = resolvedEfforts,
+            effortsKnown = effortsKnown || resolvedEfforts.isNotEmpty(),
+        )
+    }
+
+    private fun readEffortList(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        val out = ArrayList<String>(array.length())
+        for (i in 0 until array.length()) {
+            val value = array.optString(i).trim()
+            if (value.isNotEmpty()) out += value
+        }
+        return sortThinkingEfforts(out)
     }
 
     fun extractMessageText(provider: LlmApiProvider, responseBody: String): String {
@@ -374,7 +413,16 @@ object LlmTranslator {
         baseUrl: String,
         apiKey: String,
         httpClient: OkHttpClient = client,
-    ): Result<List<String>> = withContext(Dispatchers.IO) {
+    ): Result<List<String>> = fetchModelCatalog(provider, baseUrl, apiKey, httpClient).map { catalog ->
+        catalog.map { it.id }
+    }
+
+    internal suspend fun fetchModelCatalog(
+        provider: LlmApiProvider,
+        baseUrl: String,
+        apiKey: String,
+        httpClient: OkHttpClient = client,
+    ): Result<List<LlmModelCapability>> = withContext(Dispatchers.IO) {
         runCatching {
             val trimmedKey = apiKey.trim()
             require(trimmedKey.isNotEmpty()) { "API key is required" }
@@ -389,7 +437,7 @@ object LlmTranslator {
                 if (!resp.isSuccessful) {
                     throw IOException(extractHttpError(resp.code, body))
                 }
-                val models = LlmTranslationParser.parseModelsResponse(body)
+                val models = LlmTranslationParser.parseModelCatalog(body)
                 if (models.isEmpty()) {
                     throw IOException("No models returned by endpoint")
                 }
@@ -668,52 +716,70 @@ object LlmTranslator {
             ensureActive()
             val userPrompt = buildUserPrompt(lines, chunk, config.customStylePrompt, additionalStylePrompt)
             val url = LlmEndpointSupport.completionUrl(config.activeBaseUrl(), config.provider)
-            val payload = buildRequestJson(config.provider, model, systemPrompt, userPrompt)
-            val request = Request.Builder()
-                .url(url)
-                .post(payload.toString().toRequestBody(LlmEndpointSupport.jsonMediaType()))
-                .applyProviderHeaders(config.provider, trimmedKey)
-                .build()
-
             val parsedChunk = runCatching {
-                httpClient.newCall(request).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    val extracted = if (resp.isSuccessful) {
-                        runCatching { LlmTranslationParser.extractMessageText(config.provider, body) }.getOrDefault("")
-                    } else {
-                        ""
+                fun execute(includeThinking: Boolean): Pair<Int, String> {
+                    val payload = buildRequestJson(
+                        provider = config.provider,
+                        model = model,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        thinkingEffort = config.activeThinkingEffort(),
+                        includeThinking = includeThinking && config.shouldSendThinkingEffort(),
+                    )
+                    val request = Request.Builder()
+                        .url(url)
+                        .post(payload.toString().toRequestBody(LlmEndpointSupport.jsonMediaType()))
+                        .applyProviderHeaders(config.provider, trimmedKey)
+                        .build()
+                    return httpClient.newCall(request).execute().use { resp ->
+                        resp.code to resp.body?.string().orEmpty()
                     }
-                    val parsed = if (resp.isSuccessful && extracted.isNotEmpty()) {
-                        runCatching { LlmTranslationParser.parseAlignedTranslations(extracted, chunk.toSet()) }.getOrDefault(emptyMap())
-                    } else {
-                        emptyMap()
-                    }
-                    if (cacheRoot != null) {
-                        val now = System.currentTimeMillis()
-                        LlmRawOutputHistoryStore.record(
-                            cacheRoot = cacheRoot,
-                            entry = LlmRawOutputRecord(
-                                id = LlmRawOutputHistoryStore.buildId(now, songKey, model, chunkIdx, body),
-                                createdAtMs = now,
-                                songKey = songKey,
-                                songTitle = songTitle,
-                                artist = artist,
-                                albumTitle = albumTitle,
-                                provider = config.provider,
-                                modelName = model,
-                                sourceLanguage = effectiveSource.code,
-                                targetLanguage = resolvedTarget.code,
-                                httpStatus = resp.code,
-                                succeeded = resp.isSuccessful && parsed.isNotEmpty(),
-                                chunkIndex = chunkIdx,
-                                totalChunks = chunks.size,
-                                rawContent = extracted,
-                                rawResponseBody = body,
-                            ),
-                        )
-                    }
-                    parsed
                 }
+
+                var includeThinking = config.shouldSendThinkingEffort()
+                var (status, body) = execute(includeThinking)
+                if (includeThinking && status == 400 && shouldRetryWithoutThinking(body)) {
+                    includeThinking = false
+                    val retry = execute(false)
+                    status = retry.first
+                    body = retry.second
+                }
+                val successful = status in 200..299
+                val extracted = if (successful) {
+                    runCatching { LlmTranslationParser.extractMessageText(config.provider, body) }.getOrDefault("")
+                } else {
+                    ""
+                }
+                val parsed = if (successful && extracted.isNotEmpty()) {
+                    runCatching { LlmTranslationParser.parseAlignedTranslations(extracted, chunk.toSet()) }.getOrDefault(emptyMap())
+                } else {
+                    emptyMap()
+                }
+                if (cacheRoot != null) {
+                    val now = System.currentTimeMillis()
+                    LlmRawOutputHistoryStore.record(
+                        cacheRoot = cacheRoot,
+                        entry = LlmRawOutputRecord(
+                            id = LlmRawOutputHistoryStore.buildId(now, songKey, model, chunkIdx, body),
+                            createdAtMs = now,
+                            songKey = songKey,
+                            songTitle = songTitle,
+                            artist = artist,
+                            albumTitle = albumTitle,
+                            provider = config.provider,
+                            modelName = model,
+                            sourceLanguage = effectiveSource.code,
+                            targetLanguage = resolvedTarget.code,
+                            httpStatus = status,
+                            succeeded = successful && parsed.isNotEmpty(),
+                            chunkIndex = chunkIdx,
+                            totalChunks = chunks.size,
+                            rawContent = extracted,
+                            rawResponseBody = body,
+                        ),
+                    )
+                }
+                parsed
             }.getOrDefault(emptyMap())
 
             mergedByIndex.putAll(parsedChunk)
@@ -761,6 +827,7 @@ object LlmTranslator {
                     },
                     updatedAtMs = System.currentTimeMillis(),
                 ),
+                maxEntries = config.effectiveCacheLimit(),
             )
             if (forceRefresh && !saved) return@withContext null
         }
@@ -872,10 +939,20 @@ object LlmTranslator {
         model: String,
         systemPrompt: String,
         userPrompt: String,
+        thinkingEffort: String = DEFAULT_LLM_THINKING_EFFORT,
+        includeThinking: Boolean = false,
     ): JSONObject = when (provider) {
         LlmApiProvider.OPENAI_COMPATIBLE -> JSONObject()
             .put("model", model)
-            .put("temperature", 0.2)
+            .apply {
+                val effort = normalizeThinkingEffort(thinkingEffort)
+                if (includeThinking) {
+                    put("reasoning_effort", effort)
+                    if (effort == "none") put("temperature", 0.2)
+                } else {
+                    put("temperature", 0.2)
+                }
+            }
             .put(
                 "messages",
                 JSONArray()
@@ -884,14 +961,36 @@ object LlmTranslator {
             )
         LlmApiProvider.ANTHROPIC_COMPATIBLE -> JSONObject()
             .put("model", model)
-            .put("max_tokens", 4096)
-            .put("temperature", 0.2)
+            .put("max_tokens", if (includeThinking) 8192 else 4096)
+            .apply {
+                if (includeThinking) {
+                    val effort = anthropicEffort(thinkingEffort)
+                    put("thinking", JSONObject().put("type", "adaptive"))
+                    put("output_config", JSONObject().put("effort", effort))
+                } else {
+                    put("temperature", 0.2)
+                }
+            }
             .put("system", systemPrompt)
             .put(
                 "messages",
                 JSONArray()
                     .put(JSONObject().put("role", "user").put("content", userPrompt)),
             )
+    }
+
+    private fun anthropicEffort(thinkingEffort: String): String = when (normalizeThinkingEffort(thinkingEffort)) {
+        "none", "minimal", "low" -> "low"
+        "medium" -> "medium"
+        "high" -> "high"
+        "xhigh" -> "xhigh"
+        "max" -> "max"
+        else -> "medium"
+    }
+
+    private fun shouldRetryWithoutThinking(body: String): Boolean {
+        val text = body.lowercase()
+        return listOf("reasoning", "thinking", "effort", "output_config", "temperature").any { it in text }
     }
 
     private fun Request.Builder.applyProviderHeaders(provider: LlmApiProvider, apiKey: String): Request.Builder =
@@ -925,6 +1024,7 @@ object LlmTranslator {
             config.sourceLanguage.code,
             resolvedTarget.code,
             config.customStylePrompt.hashCode(),
+            config.activeThinkingEffort(),
         ).joinToString("|")
     }
 

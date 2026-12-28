@@ -482,7 +482,7 @@ internal fun buildSettingsSearchEntries(
                 title = tr("global_material_title", "全局材质参数调整"),
                 summary = glassMaterialSummary,
                 path = listOf(appearance, tr("appearance_theme_and_material", "主题与材质")),
-                keywords = listOf("glass", "blur", "refraction", "通透度", "模糊", "折射"),
+                keywords = listOf("glass", "blur", "refraction", "通透度", "模糊", "折射", "柔光玻璃", "折射率", "明度"),
                 target = SettingsSearchTarget.Route("global_material"),
             ),
         )
@@ -972,7 +972,9 @@ internal fun buildSettingsSearchEntries(
                     tr("llm_language_group", "语言"),
                     tr("llm_prompt_group", "提示词"),
                     tr("llm_cache_group", "缓存"),
-                    "ai", "llm", "openai", "gemini", "translate", "歌词翻译", "模型", "prompt",
+                    tr("llm_cache_limit", "数量上限"),
+                    tr("llm_thinking_effort", "思考强度"),
+                    "ai", "llm", "openai", "gemini", "translate", "歌词翻译", "模型", "prompt", "缓存上限", "思考",
                 ),
                 target = SettingsSearchTarget.Route("llm_translation"),
             ),
@@ -1246,6 +1248,7 @@ internal fun buildSettingsSearchEntries(
                     playback,
                     tr("rescan", "重新扫描"),
                     tr("manual_import_songs", "手动导入歌曲"),
+                    tr("missing_covers", "补全歌曲标签"),
                     tr("whitelist", "白名单"),
                     tr("whitelist_folders", "白名单文件夹"),
                     tr("blacklist", "黑名单"),
@@ -1255,6 +1258,16 @@ internal fun buildSettingsSearchEntries(
                     "scan", "folder", "whitelist", "blacklist", "duration", "import", "扫描", "白名单", "黑名单", "手动导入", "时长过滤", "文件名屏蔽", "已屏蔽歌曲",
                 ),
                 target = SettingsSearchTarget.Route("scan_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "missing_covers",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("missing_covers", "补全歌曲标签"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, "cover", "artwork", "tags", "封面", "标签", "补全", "缺失封面", "补全歌曲标签"),
+                target = SettingsSearchTarget.Route("missing_covers"),
             ),
         )
         add(
@@ -1423,6 +1436,16 @@ internal fun buildSettingsSearchEntries(
                     "リズム", "ゲーム", "おみくじ", "環境音",
                 ),
                 target = SettingsSearchTarget.Route("aura_beat_lab"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "listenbrainz",
+                category = SettingsSearchCategory.INFORMATION,
+                title = tr("listenbrainz", "ListenBrainz"),
+                path = listOf(otherTitle, tr("other_general", "常规")),
+                keywords = listOf(information, "listenbrainz", "scrobble", "token", "听歌记录", "上报"),
+                target = SettingsSearchTarget.Route("listenbrainz"),
             ),
         )
         add(

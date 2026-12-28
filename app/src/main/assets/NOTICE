@@ -34,10 +34,10 @@ Upstream notices: https://github.com/feice11/mochi-compose/blob/v0.3.0/THIRD_PAR
 Mochi Icons 0.3.0 — feice11 and contributors (Apache-2.0).
 Includes Ionicons 8.1.0 (MIT). Its license is at mochi-icons/LICENSE-ionicons.txt.
 
-SoftGlass 0.1.7 — Haooz and contributors (Apache-2.0).
+SoftGlass 1.0.0 — ColdP and contributors (MIT).
 Renders Aura Player's Soft Glass material and navigation capsule.
-Full license: licenses/Apache-2.0.txt.
-Source: https://github.com/HaoZai000/SoftGlass/tree/0.1.7
+Full license: licenses/SoftGlass-MIT.txt.
+Source: https://github.com/ColdP/SoftGlass/tree/v1.0.0
 
 MIUIX — https://github.com/miuix-kotlin-multiplatform/miuix
 Copyright Yukonga and contributors, Apache-2.0.

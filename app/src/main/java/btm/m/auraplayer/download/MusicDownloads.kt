@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.*
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.Song
+import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.netease
 import btm.m.auraplayer.data.workshopPluginId
 import btm.m.auraplayer.playback.DownloadSource
@@ -32,7 +33,7 @@ object MusicDownloads {
     internal fun completedPreferences(context: Context) = context.getSharedPreferences("aura.downloaded", Context.MODE_PRIVATE)
 
     private fun downloadKey(song: Song, quality: String): String =
-        if (song.workshopPluginId != null) "${song.key}:$quality" else "${song.id}:$quality"
+        if (song.workshopPluginId != null || song.isQq) "${song.key}:$quality" else "${song.id}:$quality"
 
     fun isDownloaded(context: Context, song: Song, quality: btm.m.auraplayer.playback.StreamQuality): Boolean =
         completedPreferences(context).contains(downloadKey(song, quality.level))
@@ -59,6 +60,7 @@ object MusicDownloads {
         markDownloaded(context, Song(info.getLong("id"), info.optString("title"), info.optString("artist"), info.optString("album"),
             info.optLong("albumId"), info.optLong("artistId"), info.optLong("duration"),
             info.optString("sourceUri").ifBlank { publishedUri }, info.optString("artwork"),
+            cloud = info.optString("provider") == btm.m.auraplayer.data.PROVIDER_QQ || info.optString("songKey").startsWith("cloud:"),
             provider = info.optString("provider"), artists = btm.m.auraplayer.data.decodeSongArtists(info.optString("artists"))), info.optString("quality"), publishedUri)
     }
     fun enqueue(context: Context, song: Song, source: DownloadSource): Long {
@@ -75,7 +77,10 @@ object MusicDownloads {
         val manager = context.getSystemService(DownloadManager::class.java)
         val request = DownloadManager.Request(Uri.parse(source.url))
             .setTitle(song.title).setDescription(song.artist)
-            .apply { if (song.netease) addRequestHeader("Referer", "https://music.163.com/") }
+            .apply {
+                if (song.netease) addRequestHeader("Referer", "https://music.163.com/")
+                if (song.isQq) addRequestHeader("Referer", "https://y.qq.com/")
+            }
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, name)
         val id = manager.enqueue(request)
@@ -101,7 +106,7 @@ object MusicDownloads {
         JSONObject().put("id", song.id).put("title", song.title).put("artist", song.artist)
             .put("album", song.album).put("albumId", song.albumId).put("artistId", song.artistId).put("duration", song.duration)
             .put("artwork", song.artwork).put("track", song.track).put("year", song.year)
-            .put("provider", song.provider).put("sourceUri", song.uri)
+            .put("provider", song.provider).put("sourceUri", song.uri).put("songKey", song.key)
             .put("artists", btm.m.auraplayer.data.encodeSongArtists(song.artists))
             .put("quality", source.quality.level).put("codec", source.codec).put("name", name)
             .put("cachedSource", cachedSource ?: "").put("started", System.currentTimeMillis())
@@ -126,7 +131,7 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
         if (status in setOf(DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED)) return@withContext Result.retry()
         val source = cachedSource?.let(::File) ?: File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), info.getString("name"))
         val decoded = File(context.cacheDir, "download-$id.decoded")
-        val tagged = File(context.cacheDir, "download-$id.tagged")
+        var tagged = File(context.cacheDir, "download-$id.tagged")
         var published = info.optString("published").takeIf { it.isNotBlank() }?.let(Uri::parse)
         try {
             // If the process died after publishing, the persisted URI makes completion idempotent.
@@ -143,12 +148,14 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
             }
             check(status == DownloadManager.STATUS_SUCCESSFUL && source.isFile) { "DOWNLOAD_FAILED" }
             val audio = AudioFileTools.decode(source, decoded, MusicTags(info.optString("title"), info.optString("artist"), info.optString("album"), info.optInt("track"), info.optInt("year")))
-            val cover = audio.cover.takeIf { it.isNotEmpty() } ?: loadCover(info.optString("artwork"))
+            tagged = File(context.cacheDir, "download-$id.${audio.codec}")
+            val cover = audio.cover.takeIf { it.isNotEmpty() } ?: loadCover(info.optString("artwork"), info.optString("provider"))
             AudioFileTools.writeTags(audio, tagged, cover)
             val title = "${audio.tags.artist} - ${audio.tags.title}".replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(150)
+            val mime = AudioFileTools.mimeType(audio.codec)
             val values = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, "$title.${audio.codec}")
-                put(MediaStore.Audio.Media.MIME_TYPE, if (audio.codec == "flac") "audio/flac" else "audio/mpeg")
+                put(MediaStore.Audio.Media.MIME_TYPE, mime)
                 put(MediaStore.Audio.Media.TITLE, audio.tags.title); put(MediaStore.Audio.Media.ARTIST, audio.tags.artist)
                 put(MediaStore.Audio.Media.ALBUM, audio.tags.album)
                 put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/Aura Player/"); put(MediaStore.Audio.Media.IS_PENDING, 1)
@@ -160,8 +167,7 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
             context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
             published = null // The completed library entry must survive later cleanup/notification failures.
             MusicDownloads.markDownloaded(context, info, uri.toString())
-            notify(context, id, info.optString("title"), tr("download_complete", "下载完成，已保存到 Music/Aura Player"), uri,
-                if (audio.codec == "flac") "audio/flac" else "audio/mpeg")
+            notify(context, id, info.optString("title"), tr("download_complete", "下载完成，已保存到 Music/Aura Player"), uri, mime)
             source.delete(); MusicDownloads.remove(context, id)
             Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -173,10 +179,17 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
             Result.failure()
         } finally { decoded.delete(); tagged.delete() }
     }
-    private fun loadCover(url: String): ByteArray {
-        if (!url.startsWith("https://")) return byteArrayOf()
+    private fun loadCover(url: String, provider: String = ""): ByteArray {
+        val https = when {
+            url.startsWith("https://") -> url
+            url.startsWith("http://") -> "https://" + url.removePrefix("http://")
+            else -> return byteArrayOf()
+        }
         return runCatching {
-            OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build().newCall(Request.Builder().url(url).build()).execute().use { response ->
+            val request = Request.Builder().url(https).apply {
+                if (provider == btm.m.auraplayer.data.PROVIDER_QQ) header("Referer", "https://y.qq.com/")
+            }.build()
+            OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use byteArrayOf()
                 val input = response.body?.byteStream() ?: return@use byteArrayOf()
                 input.use { it.readNBytes(8 * 1024 * 1024 + 1).takeIf { bytes -> bytes.size <= 8 * 1024 * 1024 } ?: byteArrayOf() }

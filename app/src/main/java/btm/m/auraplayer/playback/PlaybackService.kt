@@ -106,6 +106,7 @@ class PlaybackService : MediaSessionService() {
     private var auraMixEngine: AuraMixAudioEngine? = null
     private var neteaseScrobble: NeteaseScrobbleTracker? = null
     private var listeningProfile: ListeningProfileTracker? = null
+    private var listenBrainz: ListenBrainzTracker? = null
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
@@ -388,6 +389,7 @@ class PlaybackService : MediaSessionService() {
                 if (currentPlayer != null) {
                     neteaseScrobble?.onTick(currentPlayer)
                     listeningProfile?.onTick(currentPlayer)
+                    listenBrainz?.onTick(currentPlayer)
                     elapsedTicks++
                     if (elapsedTicks >= 4 && currentPlayer.isPlaying) {
                         elapsedTicks = 0
@@ -719,6 +721,7 @@ class PlaybackService : MediaSessionService() {
         if (session?.player?.playWhenReady != true) {
             neteaseScrobble?.flushOnStop()
             listeningProfile?.flushOnStop()
+            listenBrainz?.flushOnStop()
             stopSelf()
         }
     }
@@ -734,6 +737,8 @@ class PlaybackService : MediaSessionService() {
         neteaseScrobble = null
         listeningProfile?.flushOnStop()
         listeningProfile = null
+        listenBrainz?.flushOnStop()
+        listenBrainz = null
         if (activeInstance === this) activeInstance = null
         usbReceiver?.let { runCatching { unregisterReceiver(it) } }
         usbReceiver = null
@@ -907,6 +912,10 @@ class PlaybackService : MediaSessionService() {
             listeningProfile = it
             it.syncInitial(player)
         }
+        val listenBrainzTracker = ListenBrainzTracker(app).also {
+            listenBrainz = it
+            it.syncInitial(player)
+        }
         auraMix = AuraMixManager(
             context = this,
             engine = engine,
@@ -918,6 +927,7 @@ class PlaybackService : MediaSessionService() {
             onAutoMixTransition = {
                 scrobbleTracker.onAutoTransition(player)
                 profileTracker.onAutoTransition(player)
+                listenBrainzTracker.onAutoTransition(player)
             },
         )
         player.addListener(object : androidx.media3.common.Player.Listener {
@@ -930,6 +940,7 @@ class PlaybackService : MediaSessionService() {
                 if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                     scrobbleTracker.onAutoTransition(player)
                     profileTracker.onAutoTransition(player)
+                    listenBrainzTracker.onAutoTransition(player)
                     mixEngine.notifyTrackPosition(newPosition.positionMs.coerceAtLeast(0L))
                 } else {
                     app.auraSing.notifyPositionDiscontinuity(newPosition.positionMs.coerceAtLeast(0L))
@@ -945,6 +956,7 @@ class PlaybackService : MediaSessionService() {
                     mixEngine.notifyTrackPosition(player.currentPosition.coerceAtLeast(0L))
                     scrobbleTracker.onMediaItemTransition(player)
                     profileTracker.onMediaItemTransition(player)
+                    listenBrainzTracker.onMediaItemTransition(player)
                     updateSessionLyrics(player)
                     prefetchCurrentSongFavoriteState(player)
                     syncMediaButtonPreferences()
@@ -961,6 +973,7 @@ class PlaybackService : MediaSessionService() {
                     )) {
                     scrobbleTracker.onPlaybackStateChanged(player)
                     profileTracker.onPlaybackStateChanged(player)
+                    listenBrainzTracker.onPlaybackStateChanged(player)
                 }
                 if (events.containsAny(
                         androidx.media3.common.Player.EVENT_TIMELINE_CHANGED,
@@ -1101,6 +1114,7 @@ class PlaybackService : MediaSessionService() {
             bluetoothLyrics = null
             neteaseScrobble?.flushOnStop()
             listeningProfile?.flushOnStop()
+            listenBrainz?.flushOnStop()
             runCatching { oldPlayer.pause() }
             saveState(oldPlayer)
             engineInstance = null

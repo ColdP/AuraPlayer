@@ -47,9 +47,11 @@ internal fun GlobalMaterialPage(model: AuraViewModel, padding: PaddingValues) {
             store.save()
         },
         preview = { GlobalMaterialPreview(cover) },
-        refraction = style == GlobalMaterialStyle.LIQUID_26 || style == GlobalMaterialStyle.SOFT,
+        refraction = style == GlobalMaterialStyle.LIQUID_26,
         lens = style == GlobalMaterialStyle.LIQUID_26,
-        highlight = style != GlobalMaterialStyle.LIQUID_27 || LocalHdrControlPeakGain.current > 1f,
+        highlight = style != GlobalMaterialStyle.SOFT &&
+            (style != GlobalMaterialStyle.LIQUID_27 || LocalHdrControlPeakGain.current > 1f),
+        softGlass = style == GlobalMaterialStyle.SOFT,
     )
 }
 

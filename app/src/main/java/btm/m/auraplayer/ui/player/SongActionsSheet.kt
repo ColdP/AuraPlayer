@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
@@ -13,6 +14,7 @@ import com.kyant.backdrop.Backdrop
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AddFolder
+import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Album2
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.Delete
@@ -49,6 +51,8 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
     var playlistMounted by remember(song.key) { mutableStateOf(false) }
     var audioInfoOpen by remember(song.key) { mutableStateOf(false) }
     var blockConfirmOpen by remember(song.key) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val (copyAllLyrics, copyAllSheet) = rememberCopyAllLyricsAction(model, song)
     LaunchedEffect(show) {
         if (!show) {
             audioInfoOpen = false
@@ -81,13 +85,18 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                 )
             }
             SheetActionCard(expressive) {
-                if (song.netease || model.canDownloadKugou(song)) SongDownloadPreference(model, song, show, expressive = expressive)
+                if (model.canDownloadSong(song)) SongDownloadPreference(model, song, show, expressive = expressive)
                 SheetActionRow(MiuixIcons.Symbol.Layers.toImageVector(), tr("play_next", "下一首播放"),
                     expressive = expressive) { model.enqueueNext(song); dismiss() }
                 SheetActionRow(MiuixIcons.Symbol.Playlist.toImageVector(), tr("add_to_queue", "添加到播放队列"),
                     expressive = expressive) { model.enqueue(song); dismiss() }
                 SheetActionRow(MiuixIcons.Symbol.AddFolder.toImageVector(), tr("add_to_playlist", "收藏到歌单"),
                     expressive = expressive) { playlistMounted = true; playlistOpen = true }
+                MochiSheetListRow(
+                    title = tr("share_song", "分享歌曲"),
+                    leading = { ui.feice.mochi.icons.MochiIonicon("share-social", style = ui.feice.mochi.icons.MochiIconStyle.Filled, tint = expressive?.onSurface ?: sheetForeground()) },
+                    onClick = { shareSong(context, song); dismiss() },
+                )
                 if (showCloudUpload) {
                     SheetActionRow(
                         MiuixIcons.Symbol.UploadCloud.toImageVector(),
@@ -153,9 +162,12 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                         openPage(btm.m.auraplayer.ui.lyricReaderRoute(song))
                     },
                 )
+                SheetActionRow(MiuixIcons.Symbol.Copy.toImageVector(), tr("copy_all_lyrics", "复制全部歌词"),
+                    expressive = expressive) { copyAllLyrics() }
             }
         }
     }
+    copyAllSheet()
     if (playlistMounted) SongPlaylistPicker(model, song, playlistOpen,
         dismiss = { playlistOpen = false }, onDismissFinished = { playlistMounted = false })
     if (!song.cloud) {

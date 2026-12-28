@@ -55,6 +55,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var lyricOffsets: btm.m.auraplayer.lyrics.LyricOffsetStore; private set
     lateinit var neteaseListenStore: NeteaseListenStore; private set
     lateinit var listeningProfileStore: ListeningProfileStore; private set
+    internal lateinit var listenBrainz: ListenBrainzSettings; private set
     lateinit var session: SecureSession; private set
     lateinit var api: NeteaseApi; private set
     lateinit var qq: QqMusicApi; private set
@@ -86,6 +87,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         lyricOffsets = btm.m.auraplayer.lyrics.LyricOffsetStore(this)
         neteaseListenStore = NeteaseListenStore(this)
         listeningProfileStore = ListeningProfileStore(this)
+        listenBrainz = ListenBrainzSettings(this)
         session = SecureSession(this)
         accountsState = MultiAccountStateCodec.decode(session.read())
         cookie = accountsState.activeCookie

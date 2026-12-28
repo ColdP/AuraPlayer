@@ -47,7 +47,9 @@ import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.CloudPlaylistContent
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.SongSort
+import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.netease
+import btm.m.auraplayer.data.qqMid
 import btm.m.auraplayer.download.MusicDownloads
 import btm.m.auraplayer.playback.CloudQuality
 import btm.m.auraplayer.playback.StreamQuality
@@ -258,7 +260,7 @@ internal fun BatchDownloadQualitySheet(
     val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
         LocalAuraExpressiveScheme.current?.toPlayerExpressiveColors()
     } else null
-    val neteaseSongs = remember(songs) { songs.filter { it.netease } }
+    val neteaseSongs = remember(songs) { songs.filter { it.netease || it.isQq } }
     val singleSong = neteaseSongs.singleOrNull()
     var singleLevels by remember(singleSong?.key) { mutableStateOf<List<CloudQuality>>(emptyList()) }
     var loading by remember(singleSong?.key) { mutableStateOf(singleSong != null) }
@@ -275,7 +277,8 @@ internal fun BatchDownloadQualitySheet(
         loading = true
         failed = false
         try {
-            singleLevels = model.app.api.qualityDetails(target.id)
+            singleLevels = if (target.isQq) model.app.qq.qualityDetails(target.qqMid())
+            else model.app.api.qualityDetails(target.id)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

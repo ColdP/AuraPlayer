@@ -29,6 +29,7 @@ internal fun OtherSettingsPage(
     val listState = rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
+            "listenbrainz" -> 0
             "aura_beat_lab" -> 1
             "enter_oobe" -> 2
             else -> null
@@ -44,6 +45,12 @@ internal fun OtherSettingsPage(
         item("general") {
             Group(tr("other_general", "常规")) {
                 Preference(launcherShortcutSettingsTitle()) { open(LAUNCHER_SHORTCUT_SETTINGS_ROUTE) }
+                SettingsHighlightItem("listenbrainz") {
+                    Preference(
+                        title = tr("listenbrainz", "ListenBrainz"),
+                        summary = tr("listenbrainz_summary", "将本地、网易云、QQ 音乐等播放记录提交到 ListenBrainz，不影响网易云官方上报"),
+                    ) { open("listenbrainz") }
+                }
                 Preference(tr("performance_monitor", "性能监控")) { open("performance_monitor") }
                 SettingsHighlightItem("app_logs") {
                     Preference(tr("app_logs", "运行日志")) { open("app_logs") }

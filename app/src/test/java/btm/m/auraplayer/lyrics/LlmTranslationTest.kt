@@ -42,15 +42,64 @@ class LlmTranslationTest {
                     target = LlmTargetLanguage.EN,
                 ),
             ),
+            cacheLimitPreset = LlmTranslationCacheLimitPreset.CUSTOM,
+            customCacheLimit = 80,
         )
         val decoded = LlmTranslationCodec.decode(LlmTranslationCodec.encode(original))
         assertEquals(original, decoded)
         assertEquals("https://claude.example.com/v1", decoded.activeBaseUrl())
         assertEquals("claude-sonnet-4-20250514", decoded.activeModel())
+        assertEquals(80, decoded.effectiveCacheLimit())
 
         val broken = LlmTranslationCodec.decode("{invalid json")
         assertFalse(broken.enabled)
         assertEquals(LlmApiProvider.OPENAI_COMPATIBLE, broken.provider)
+
+        val legacy = LlmTranslationCodec.decode("""{"enabled":true}""")
+        assertEquals(LlmTranslationCacheLimitPreset.COUNT_100, legacy.cacheLimitPreset)
+        assertEquals(DEFAULT_LLM_TRANSLATION_CACHE_LIMIT, legacy.customCacheLimit)
+        assertEquals(DEFAULT_LLM_TRANSLATION_CACHE_LIMIT, legacy.effectiveCacheLimit())
+        assertEquals(DEFAULT_LLM_THINKING_EFFORT, legacy.activeThinkingEffort())
+    }
+
+    @Test
+    fun thinkingEffortDefaultsToMediumAndRematchesApiProvidedLevels() {
+        assertEquals("high", matchThinkingEffort("medium", listOf("high", "low")))
+        assertEquals("medium", matchThinkingEffort("xhigh", listOf("low", "medium", "high")))
+
+        val catalog = LlmTranslationParser.parseModelCatalog(
+            """
+            {
+              "data": [
+                {
+                  "id": "reasoner",
+                  "reasoning": {
+                    "supported_efforts": ["high", "medium", "low"],
+                    "default_effort": "high"
+                  }
+                },
+                { "id": "plain-chat" }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(listOf("low", "medium", "high"), catalog.first().resolvedEfforts())
+
+        val refreshed = LlmTranslationConfig(
+            enabled = true,
+            openAiModel = "reasoner",
+            openAiThinkingEffort = "high",
+        ).withModelCatalog(catalog)
+        assertEquals("high", refreshed.openAiThinkingEffort)
+        assertEquals(listOf("low", "medium", "high"), refreshed.activeThinkingEfforts())
+
+        val apiChanged = refreshed.withBaseUrl("https://other.example.com/v1")
+        assertEquals(DEFAULT_LLM_THINKING_EFFORT, apiChanged.openAiThinkingEffort)
+        assertTrue(apiChanged.openAiModelEfforts.isEmpty())
+
+        val switched = refreshed.withProvider(LlmApiProvider.ANTHROPIC_COMPATIBLE)
+        assertEquals(DEFAULT_LLM_THINKING_EFFORT, switched.anthropicThinkingEffort)
+        assertEquals("high", switched.openAiThinkingEffort)
     }
 
     @Test
@@ -697,6 +746,46 @@ class LlmTranslationTest {
             assertFalse(unsupported.supported)
         } finally {
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun translationCacheEvictsOldestEntriesOneAtATimeWhenLimitIsReached() {
+        val tempRoot = Files.createTempDirectory("llm-cache-limit").toFile()
+        try {
+            fun cacheEntry(index: Int, updatedAtMs: Long) = LlmTranslationCacheEntry(
+                cacheKey = "song-$index",
+                songKey = "song-$index",
+                songTitle = "Song $index",
+                artist = "Artist",
+                albumTitle = "Album",
+                modelName = "test-model",
+                provider = LlmApiProvider.OPENAI_COMPATIBLE,
+                sourceLanguage = "en",
+                targetLanguage = "zh-Hans",
+                customStylePrompt = "",
+                lines = listOf(LlmCachedLine(startMs = 1000, text = "Hello $index", translation = "你好 $index")),
+                updatedAtMs = updatedAtMs,
+            )
+
+            repeat(10) { index ->
+                assertTrue(LlmTranslationCache.write(tempRoot, cacheEntry(index, 1_000L + index), maxEntries = 10))
+            }
+            assertEquals(10, LlmTranslationCache.listEntries(tempRoot).size)
+
+            assertTrue(LlmTranslationCache.write(tempRoot, cacheEntry(10, 2_000L), maxEntries = 10))
+            val afterOne = LlmTranslationCache.listEntries(tempRoot)
+            assertEquals(10, afterOne.size)
+            assertTrue(afterOne.none { it.cacheKey == "song-0" })
+            assertTrue(afterOne.any { it.cacheKey == "song-10" })
+
+            assertEquals(3, LlmTranslationCache.enforceLimit(tempRoot, maxEntries = 7))
+            val trimmed = LlmTranslationCache.listEntries(tempRoot)
+            assertEquals(7, trimmed.size)
+            assertTrue(trimmed.none { it.cacheKey == "song-1" || it.cacheKey == "song-2" || it.cacheKey == "song-3" })
+            assertTrue(trimmed.any { it.cacheKey == "song-10" })
+        } finally {
+            tempRoot.deleteRecursively()
         }
     }
 }

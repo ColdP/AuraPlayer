@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
@@ -53,8 +54,12 @@ import btm.m.auraplayer.lyrics.LlmRawOutputHistoryStore
 import btm.m.auraplayer.lyrics.LlmSourceLanguage
 import btm.m.auraplayer.lyrics.LlmSystemPrompt
 import btm.m.auraplayer.lyrics.LlmTargetLanguage
+import btm.m.auraplayer.lyrics.DEFAULT_LLM_TRANSLATION_CACHE_LIMIT
+import btm.m.auraplayer.lyrics.LLM_TRANSLATION_CACHE_LIMIT_RANGE
 import btm.m.auraplayer.lyrics.LlmTranslationCache
+import btm.m.auraplayer.lyrics.LlmTranslationCacheLimitPreset
 import btm.m.auraplayer.lyrics.LlmTranslationExportFormat
+import btm.m.auraplayer.lyrics.sanitizeLlmTranslationCacheLimit
 import btm.m.auraplayer.lyrics.LlmTranslator
 import btm.m.auraplayer.lyrics.formatLlmCacheBytes
 import btm.m.auraplayer.lyrics.maskLlmApiKey
@@ -306,7 +311,7 @@ fun LlmTranslationSettingsPage(model: AuraViewModel, padding: PaddingValues, ope
                             val picked = LlmApiProvider.entries[index]
                             if (picked != state.provider) {
                                 refreshSummary = null
-                                store.update { it.copy(provider = picked) }
+                                store.update { it.withProvider(picked) }
                             }
                         }
                         Preference(
@@ -352,6 +357,19 @@ fun LlmTranslationSettingsPage(model: AuraViewModel, padding: PaddingValues, ope
                                 store.update { it.withSelectedModel(chosen) }
                             }
                         }
+                        val thinkingEfforts = state.activeThinkingEfforts()
+                        val thinkingEffortLabels = thinkingEfforts.map(::thinkingEffortLabel)
+                        val selectedThinkingIndex = thinkingEfforts.indexOf(state.activeThinkingEffort()).coerceAtLeast(0)
+                        GlassDropdownPreference(
+                            title = tr("llm_thinking_effort", "思考强度"),
+                            items = thinkingEffortLabels,
+                            selectedIndex = selectedThinkingIndex,
+                            backdrop = backdrop,
+                        ) { index ->
+                            thinkingEfforts.getOrNull(index)?.let { chosen ->
+                                store.update { it.withThinkingEffort(chosen) }
+                            }
+                        }
                         Preference(
                             title = tr("llm_refresh_models", "刷新模型列表"),
                             summary = when {
@@ -374,14 +392,14 @@ fun LlmTranslationSettingsPage(model: AuraViewModel, padding: PaddingValues, ope
                             refreshingModels = true
                             refreshSummary = null
                             scope.launch {
-                                val result = LlmTranslator.fetchModels(
+                                val result = LlmTranslator.fetchModelCatalog(
                                     provider = currentProvider,
                                     baseUrl = currentUrl,
                                     apiKey = currentKey,
                                 )
                                 refreshingModels = false
                                 result.onSuccess { fetched ->
-                                    store.update { it.withModels(fetched, currentProvider) }
+                                    store.update { it.withModelCatalog(fetched, currentProvider) }
                                     val msg = tr("llm_models_refreshed", "已加载 %d 个模型").format(fetched.size)
                                     refreshSummary = msg
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -527,6 +545,74 @@ fun LlmTranslationSettingsPage(model: AuraViewModel, padding: PaddingValues, ope
                     }
 
                     Group(tr("llm_cache_group", "缓存")) {
+                        val cacheLimitPresets = LlmTranslationCacheLimitPreset.entries
+                        val cacheLimitItems = cacheLimitPresets.map { preset ->
+                            preset.count?.let { tr("llm_cache_limit_option", "%d 首").format(it) }
+                                ?: tr("custom", "自定义")
+                        }
+                        GlassDropdownPreference(
+                            title = tr("llm_cache_limit", "数量上限"),
+                            items = cacheLimitItems,
+                            selectedIndex = state.cacheLimitPreset.ordinal,
+                            backdrop = backdrop,
+                        ) { index ->
+                            val picked = cacheLimitPresets[index]
+                            if (picked != state.cacheLimitPreset) {
+                                val nextCustom = if (picked == LlmTranslationCacheLimitPreset.CUSTOM) {
+                                    sanitizeLlmTranslationCacheLimit(state.effectiveCacheLimit())
+                                } else {
+                                    state.customCacheLimit
+                                }
+                                store.update {
+                                    it.copy(
+                                        cacheLimitPreset = picked,
+                                        customCacheLimit = nextCustom,
+                                    )
+                                }
+                                scope.launch {
+                                    val deleted = withContext(Dispatchers.IO) {
+                                        LlmTranslationCache.enforceLimit(
+                                            context.cacheDir,
+                                            store.current.effectiveCacheLimit(),
+                                        )
+                                    }
+                                    cacheRefreshTick++
+                                    if (deleted > 0) model.notifyLlmTranslationCacheChanged(null)
+                                }
+                            }
+                        }
+                        BlurAnimatedVisibility(
+                            visible = state.cacheLimitPreset == LlmTranslationCacheLimitPreset.CUSTOM,
+                            label = "llm-cache-limit-custom-slider",
+                        ) {
+                            val savedLimit = sanitizeLlmTranslationCacheLimit(state.customCacheLimit)
+                            var draftLimit by remember(savedLimit) { mutableIntStateOf(savedLimit) }
+                            val range = LLM_TRANSLATION_CACHE_LIMIT_RANGE
+                            EditableSliderPreference(
+                                title = tr("llm_cache_limit_custom", "自定义数量上限"),
+                                value = draftLimit.toFloat(),
+                                valueText = tr("llm_cache_limit_option", "%d 首").format(draftLimit),
+                                valueRange = range.first.toFloat()..range.last.toFloat(),
+                                steps = range.last - range.first - 1,
+                                defaultValue = DEFAULT_LLM_TRANSLATION_CACHE_LIMIT.toFloat(),
+                                onValueChange = { draftLimit = it.roundToInt().coerceIn(range) },
+                                onValueChangeFinished = {
+                                    if (draftLimit != savedLimit) {
+                                        store.update { it.copy(customCacheLimit = draftLimit) }
+                                        scope.launch {
+                                            val deleted = withContext(Dispatchers.IO) {
+                                                LlmTranslationCache.enforceLimit(
+                                                    context.cacheDir,
+                                                    store.current.effectiveCacheLimit(),
+                                                )
+                                            }
+                                            cacheRefreshTick++
+                                            if (deleted > 0) model.notifyLlmTranslationCacheChanged(null)
+                                        }
+                                    }
+                                },
+                            )
+                        }
                         Preference(
                             title = tr("llm_translation_cache", "翻译缓存"),
                             summary = tr("llm_translation_cache_entry_summary", "已缓存 %d 首 · %s")
@@ -930,6 +1016,17 @@ private fun LlmSystemPromptSheet(
             }
         }
     }
+}
+
+private fun thinkingEffortLabel(effort: String): String = when (effort.trim().lowercase()) {
+    "none" -> tr("llm_thinking_effort_none", "关闭")
+    "minimal" -> tr("llm_thinking_effort_minimal", "最低")
+    "low" -> tr("llm_thinking_effort_low", "低")
+    "medium" -> tr("llm_thinking_effort_medium", "中等")
+    "high" -> tr("llm_thinking_effort_high", "高")
+    "xhigh" -> tr("llm_thinking_effort_xhigh", "极高")
+    "max" -> tr("llm_thinking_effort_max", "最高")
+    else -> effort
 }
 
 private fun sourceLanguageLabel(language: LlmSourceLanguage): String = when (language) {

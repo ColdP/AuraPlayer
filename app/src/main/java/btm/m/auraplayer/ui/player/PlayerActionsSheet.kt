@@ -28,6 +28,7 @@ import btm.m.auraplayer.ui.*
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Album2
+import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.AppRecording
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.EditSubtitle
@@ -78,6 +79,8 @@ internal fun PlayerActionsSheet(
     val levels = model.qualityDetails.ifEmpty { streamQuality(model.streamInfo)?.let(::listOf).orEmpty() }
     var artists by remember(song.key) { mutableStateOf(song.creditedArtists()) }
     var audioInfoOpen by remember(song.key) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val (copyAllLyrics, copyAllSheet) = rememberCopyAllLyricsAction(model, song)
     LaunchedEffect(show, song.key) { if (show) artists = model.resolveSongArtists(song) }
     LaunchedEffect(show, song.key) { if (show && song.cloud) model.refreshQualities() }
     LaunchedEffect(show) { onBusy(show); if (!show) audioInfoOpen = false }
@@ -156,7 +159,7 @@ internal fun PlayerActionsSheet(
                 }
             }
             SheetActionCard(effectiveExpressive) {
-                if (song.netease || model.canDownloadKugou(song)) {
+                if (model.canDownloadSong(song)) {
                     SongDownloadPreference(model, song, show, expressive = effectiveExpressive)
                 }
                 if (song.cloud) {
@@ -435,6 +438,13 @@ internal fun PlayerActionsSheet(
                         closePlayer()
                         openPage(btm.m.auraplayer.ui.lyricReaderRoute(song))
                     },
+                )
+                SheetActionRow(MiuixIcons.Symbol.Copy.toImageVector(), tr("copy_all_lyrics", "复制全部歌词"),
+                    expressive = effectiveExpressive) { copyAllLyrics() }
+                MochiSheetListRow(
+                    title = tr("share_song", "分享歌曲"),
+                    leading = { ui.feice.mochi.icons.MochiIonicon("share-social", style = ui.feice.mochi.icons.MochiIconStyle.Filled, tint = effectiveExpressive?.onSurface ?: sheetForeground()) },
+                    onClick = { shareSong(context, song); dismiss() },
                 )
             }
             SheetActionCard(effectiveExpressive) {
@@ -749,6 +759,7 @@ internal fun PlayerActionsSheet(
             }
         }
     }
+    copyAllSheet()
     if (!song.cloud) {
         AudioInfoDialog(
             song = song,

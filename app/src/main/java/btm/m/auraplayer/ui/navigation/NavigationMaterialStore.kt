@@ -35,13 +35,13 @@ internal object NavigationMaterialCodec {
         val json = runCatching { JSONObject(raw) }.getOrNull()
         return NavigationMaterialSettings.styles.associateWith { style ->
             val defaults = NavigationMaterialSettings.defaults(style)
-            decodeMaterial(json?.optJSONObject(style.preferenceValue), defaults)
+            decodeMaterial(json?.optJSONObject(style.preferenceValue), defaults, softGlass = style == NavigationStyle.SOFT_GLASS)
         }
     }
 
-    fun decodeMaterial(item: JSONObject?, defaults: NavigationMaterial): NavigationMaterial {
+    fun decodeMaterial(item: JSONObject?, defaults: NavigationMaterial, softGlass: Boolean = false): NavigationMaterial {
         if (item == null) return defaults
-        return defaults.copy(
+        val decoded = defaults.copy(
                 blur = item.optInt("blur", defaults.blur),
                 opacity = item.optInt("opacity", defaults.opacity),
                 refraction = item.optInt("refraction", defaults.refraction),
@@ -54,7 +54,20 @@ internal object NavigationMaterialCodec {
                 shadowOpacity = item.optInt("shadowOpacity", defaults.shadowOpacity),
                 shadowRadius = item.optInt("shadowRadius", defaults.shadowRadius),
                 shadowOffset = item.optInt("shadowOffset", defaults.shadowOffset),
-        ).normalized()
+        )
+        val glass = item.optJSONObject("softGlass")
+        val tuned = if (glass != null) {
+            var next = decoded
+            for (control in softGlassControls) {
+                if (glass.has(control.key)) next = next.assignSoftGlassValue(control.key, glass.optInt(control.key))
+            }
+            next
+        } else if (softGlass) {
+            decoded.migrateLegacySoftGlass()
+        } else {
+            decoded
+        }
+        return tuned.normalized()
     }
 
     fun encode(materials: Map<NavigationStyle, NavigationMaterial>): String = JSONObject().apply {
@@ -74,6 +87,9 @@ internal object NavigationMaterialCodec {
                 put("shadowOpacity", material.shadowOpacity)
                 put("shadowRadius", material.shadowRadius)
                 put("shadowOffset", material.shadowOffset)
+                put("softGlass", JSONObject().apply {
+                    for (control in softGlassControls) put(control.key, material.softGlassValue(control.key))
+                })
         }
     }
 }

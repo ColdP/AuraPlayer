@@ -1189,10 +1189,10 @@ internal fun resolvePlaylistCoverUri(
 ): String {
     if (collection.artwork.isNotBlank()) return collection.artwork
     val localPlaylist = model.history.playlists().find { "playlist:${it.id}" == collection.key }
-    val tracks = if (localPlaylist != null) {
-        model.localPlaylistTracks(localPlaylist)
-    } else {
-        cloud?.songs ?: collection.songs
+    val tracks = when {
+        localPlaylist != null -> model.localPlaylistTracks(localPlaylist)
+        SmartPlaylists.isSmartKey(collection.key) -> model.smartPlaylistSongs(collection.key)
+        else -> cloud?.songs ?: collection.songs
     }
     return tracks.firstOrNull { it.artwork.isNotBlank() }?.artwork.orEmpty()
 }
@@ -1486,11 +1486,11 @@ internal fun CollectionPage(
     val localPlaylist = remember(collection.key, revision) { model.history.playlists().find { "playlist:${it.id}" == collection.key } }
     val workshopState by model.app.workshop.state.collectAsState()
     val visibleByKey = remember(model.songs) { model.songs.associateBy { it.key } }
-    val rawTracks = remember(localPlaylist, model.songs, cloud?.songs, collection.songs, visibleByKey, workshopState.installed) {
-        if (localPlaylist != null) {
-            model.localPlaylistTracks(localPlaylist)
-        } else {
-            (cloud?.songs ?: collection.songs.filter { it.cloud || it.workshopPluginId != null || it.key in visibleByKey }).distinctBy { it.key }
+    val rawTracks = remember(localPlaylist, model.songs, cloud?.songs, collection.songs, collection.key, visibleByKey, workshopState.installed, revision) {
+        when {
+            localPlaylist != null -> model.localPlaylistTracks(localPlaylist)
+            SmartPlaylists.isSmartKey(collection.key) -> model.smartPlaylistSongs(collection.key)
+            else -> (cloud?.songs ?: collection.songs.filter { it.cloud || it.workshopPluginId != null || it.key in visibleByKey }).distinctBy { it.key }
         }
     }
     val tracks = remember(rawTracks, sortOrder) { sortOrder.applyToPlaylist(rawTracks) }
@@ -2158,7 +2158,49 @@ fun LocalPlaylistsPage(model: AuraViewModel, padding: PaddingValues) {
     var name by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<LocalPlaylist?>(null) }
     var deletion by remember { mutableStateOf<LocalPlaylist?>(null) }
+    val smartPlaylists = remember(revision, model.songs) {
+        listOf(
+            Triple(SmartPlaylists.NEVER_PLAYED, tr("smart_never_played", "从未播放"), tr("smart_never_played_summary", "还没有播放记录的歌曲")),
+            Triple(SmartPlaylists.WEEK_FREQUENT, tr("smart_week_frequent", "本周常听"), tr("smart_week_frequent_summary", "最近 7 天播放过的歌曲，按次数排序")),
+            Triple(SmartPlaylists.HIGH_PLAY, tr("smart_high_play", "高播放次数"), tr("smart_high_play_summary", "播放次数达到 5 次及以上的歌曲")),
+        ).map { (key, title, summary) ->
+            Triple(key, title, summary) to model.smartPlaylistSongs(key)
+        }
+    }
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item("smart_header") {
+            Text(
+                tr("smart_playlists", "智能歌单"),
+                modifier = Modifier.padding(horizontal = 8.dp),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        items(smartPlaylists, key = { it.first.first }) { (meta, tracks) ->
+            val (key, title, summary) = meta
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+                    cornerRadius = 26.dp,
+                    useAmbientCard = true,
+                ) { model.openCollection(MusicCollection(key, title, summary, tracks, tracks.firstOrNull()?.artwork.orEmpty())) }
+                Row(Modifier.fillMaxWidth().then(sourceModifier).clickable(onClick = seamlessClick)
+                    .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Artwork(tracks.firstOrNull()?.artwork.orEmpty(), Modifier.size(50.dp), cornerRadius = ListArtworkCornerRadius)
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(title, fontWeight = FontWeight.SemiBold)
+                        Text("${tracks.size} ${tr("song_count", "首歌曲")} · $summary", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        item("local_header") {
+            Text(
+                tr("local_playlists", "本地歌单"),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
         run {
             items(playlists, key = { it.id }) { playlist ->
                 val tracks = remember(playlist, model.songs, workshopState.installed) { model.localPlaylistTracks(playlist) }

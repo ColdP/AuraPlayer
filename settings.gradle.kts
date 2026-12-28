@@ -13,7 +13,7 @@ dependencyResolutionManagement {
         maven("https://jitpack.io") {
             content {
                 includeGroup("com.github.Adonai")
-                includeGroup("com.github.HaoZai000.SoftGlass")
+                includeGroup("com.github.ColdP")
             }
         }
         google()

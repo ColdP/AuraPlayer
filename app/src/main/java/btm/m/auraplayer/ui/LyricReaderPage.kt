@@ -166,6 +166,8 @@ private fun LyricReaderContent(
         }
     }
     val lines = resolved?.select(source).orEmpty()
+    val context = LocalContext.current
+    val (copyAllLyrics, copyAllSheet) = rememberCopyAllLyricsAction(model, song)
     val fontScale = size.scale / LyricSize.REGULAR.scale
     val lyricFontConfig by model.app.lyricFonts.configState.collectAsState()
     val lyricFontRevision by model.app.lyricFonts.revision.collectAsState()
@@ -198,6 +200,17 @@ private fun LyricReaderContent(
                     ) {
                         showPronunciation = !showPronunciation
                         prefs.showPronunciation = showPronunciation
+                    },
+                    ToolbarMenuItem(
+                        label = tr("copy_all_lyrics", "复制全部歌词"),
+                    ) {
+                        if (lines.isNotEmpty()) {
+                            val saved = model.app.nowPlaying.state.value.lyricCopyMode
+                            if (saved == btm.m.auraplayer.playback.LyricCopyMode.ASK_EVERY_TIME) copyAllLyrics()
+                            else copyLyricsText(context, song, lines, saved)
+                        } else {
+                            copyAllLyrics()
+                        }
                     },
                 ),
                 selections = buildList {
@@ -261,6 +274,7 @@ private fun LyricReaderContent(
             }
         }
     }
+    copyAllSheet()
 }
 
 @Composable

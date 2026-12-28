@@ -1704,8 +1704,26 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         return creds.baseUrl.isNotBlank() && app.workshop.getKugouSession(pluginId, creds.baseUrl) != null
     }
 
+    internal fun canDownloadSong(song: Song): Boolean =
+        song.netease || song.isQq || canDownloadKugou(song)
+
+    internal fun smartPlaylistSongs(key: String): List<Song> {
+        val lastPlayed: (Song) -> Long = { history.recent(it) }
+        val playCount: (Song) -> Int = { history.count(it) }
+        return when (key) {
+            btm.m.auraplayer.data.SmartPlaylists.NEVER_PLAYED ->
+                btm.m.auraplayer.data.SmartPlaylists.neverPlayed(songs, lastPlayed, playCount)
+            btm.m.auraplayer.data.SmartPlaylists.WEEK_FREQUENT ->
+                btm.m.auraplayer.data.SmartPlaylists.weekFrequent(songs, lastPlayed, playCount)
+            btm.m.auraplayer.data.SmartPlaylists.HIGH_PLAY ->
+                btm.m.auraplayer.data.SmartPlaylists.highPlay(songs, playCount)
+            else -> emptyList()
+        }
+    }
+
     private suspend fun musicDownloadSource(song: Song, quality: StreamQuality): DownloadSource {
         if (song.netease) return app.api.downloadSource(song.id, quality)
+        if (song.isQq) return app.qq.downloadSource(song.qqMid(), quality)
         val pluginId = song.workshopPluginId ?: error("DOWNLOAD_UNAVAILABLE")
         val creds = app.workshop.getSourceCredentials(pluginId)
         val session = app.workshop.getKugouSession(pluginId, creds.baseUrl) ?: error("KUGOU_LOGIN_REQUIRED")
@@ -1716,7 +1734,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun download(song: Song, quality: btm.m.auraplayer.playback.StreamQuality, complete: (Boolean) -> Unit) {
-        if ((!song.netease && !canDownloadKugou(song)) || downloadBusy) {
+        if (!canDownloadSong(song) || downloadBusy) {
             complete(false)
             return
         }
@@ -1736,7 +1754,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         quality: btm.m.auraplayer.playback.StreamQuality,
         complete: (succeeded: Int, failed: Int) -> Unit,
     ) {
-        val targets = tracks.filter { it.netease }.distinctBy { it.key }
+        val targets = tracks.filter { it.netease || it.isQq }.distinctBy { it.key }
         if (targets.isEmpty() || downloadBusy) {
             complete(0, if (targets.isEmpty()) tracks.size else 0)
             return

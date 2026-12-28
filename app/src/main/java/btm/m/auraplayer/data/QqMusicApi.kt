@@ -698,6 +698,19 @@ class QqMusicApi(
         return resolved
     }
 
+    suspend fun downloadSource(
+        songmid: String,
+        quality: btm.m.auraplayer.playback.StreamQuality,
+    ): btm.m.auraplayer.playback.DownloadSource = withContext(Dispatchers.IO) {
+        if (songmid.isBlank()) throw IOException("DOWNLOAD_UNAVAILABLE")
+        val url = resolveBlocking(songmid, quality.level)
+        val https = url.toHttpUrl().newBuilder().scheme("https").build().toString()
+        val info = btm.m.auraplayer.playback.PlaybackStreams.qqRecords[songmid]
+            ?: streamInfoFromUrl(https, quality.level, official.cachedQualities(songmid))
+        val codec = info.codec.ifBlank { "mp3" }.lowercase()
+        btm.m.auraplayer.playback.DownloadSource(https, codec, quality)
+    }
+
     internal fun parseAlbumTracks(json: JSONObject): List<Song> {
         val data = json.optJSONObject("req_0")?.optJSONObject("data")
             ?: json.optJSONObject("data")

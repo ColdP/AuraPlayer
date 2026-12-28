@@ -67,6 +67,7 @@ import btm.m.auraplayer.data.NETEASE_CLOUD_DRIVE_SOURCE
 import btm.m.auraplayer.data.PROVIDER_QQ
 import btm.m.auraplayer.data.SongSort
 import btm.m.auraplayer.data.workshopPluginId
+import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.netease
 import btm.m.auraplayer.update.AppUpdateManager
 import btm.m.auraplayer.update.UpdateInfo
@@ -1442,6 +1443,8 @@ private fun DetailPage(
         "effect_online" -> tr("online_presets", "在线预设库")
         "audio_settings" -> tr("audio_settings", "音频")
         "scan_settings" -> tr("scan", "扫描")
+        "missing_covers" -> tr("missing_covers", "补全歌曲标签")
+        "listenbrainz" -> tr("listenbrainz", "ListenBrainz")
         "blocked_songs" -> tr("blocked_songs", "已屏蔽的歌曲")
         "artist_album_settings" -> tr("artist_and_album", "艺术家与专辑")
         "llm_translation" -> tr("llm_translation", "大模型翻译")
@@ -1595,9 +1598,12 @@ private fun DetailPage(
         effectiveCollection?.songs,
         playlistVisibleByKey,
         workshopState.installed,
+        playlistRevision,
+        effectiveCollection?.key,
     ) {
         if (!playlistPage || effectiveCollection == null) emptyList()
         else if (localPlaylist != null) model.localPlaylistTracks(localPlaylist)
+        else if (btm.m.auraplayer.data.SmartPlaylists.isSmartKey(effectiveCollection.key)) model.smartPlaylistSongs(effectiveCollection.key)
         else (playlistCloud?.songs ?: effectiveCollection.songs.filter {
             it.cloud || it.workshopPluginId != null || it.key in playlistVisibleByKey
         }).distinctBy { it.key }
@@ -1747,9 +1753,9 @@ private fun DetailPage(
         floatingToolbarPosition = ToolbarPosition.BottomCenter,
         floatingToolbar = {
             if (playlistPage && effectiveCollection != null) {
-                val showDownload = playlistCloud?.playlist?.provider != PROVIDER_QQ &&
-                    (playlistCloud != null || playlistDisplayedTracks.any { it.netease })
-                val downloadEnabled = selectedPlaylistSongs.any { it.netease }
+                val showDownload = playlistCloud != null ||
+                    playlistDisplayedTracks.any { it.netease || it.isQq }
+                val downloadEnabled = selectedPlaylistSongs.any { it.netease || it.isQq }
                 val showDelete = isLocalUserPlaylist || isOwnedCloudPlaylist
                 SongMultiSelectFloatingToolbar(
                     visible = playlistSelectionMode,
@@ -2039,6 +2045,8 @@ private fun DetailPage(
             "effect_custom" -> CustomEffectsPage(contentPadding)
             "audio_settings" -> AudioPreferencesPage(model, contentPadding, open)
             "scan_settings" -> ScanSettingsPage(model, contentPadding, open)
+            "missing_covers" -> MissingCoversPage(model, contentPadding)
+            "listenbrainz" -> ListenBrainzSettingsPage(contentPadding)
             "blocked_songs" -> BlockedSongsPage(model, contentPadding)
             "aura_sing" -> AuraSingPage(contentPadding, isActive, open)
             "aura_sing_downloads" -> AuraSingDownloadsPage(contentPadding)

@@ -14,8 +14,10 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -178,9 +180,7 @@ internal fun CloudHomePage(
                                 HomeSectionHeader(tr("today_for_you", "今日精选"))
                             }
                         }
-                        LazyRow(contentPadding = rowContentPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            spotlightItems(spotlightCards, activeBannerTheme, isBlurBg)
-                        }
+                        SpotlightCardRow(spotlightCards, rowContentPadding, activeBannerTheme, isBlurBg)
                     }
                 }
                 "singles" -> item("singles") {
@@ -432,9 +432,7 @@ internal fun QqHomePage(
                                 HomeSectionHeader(tr("today_for_you", "今日精选"))
                             }
                         }
-                        LazyRow(contentPadding = rowContentPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            spotlightItems(spotlightCards, activeBannerTheme, isBlurBg)
-                        }
+                        SpotlightCardRow(spotlightCards, rowContentPadding, activeBannerTheme, isBlurBg)
                     }
                 }
                 "singles" -> if (singles != null) item("qq_singles") {
@@ -650,6 +648,37 @@ private fun androidx.compose.foundation.lazy.LazyListScope.spotlightItems(
 }
 
 @Composable
+private fun SpotlightCardRow(
+    cards: List<CloudSpotlightCard>,
+    contentPadding: PaddingValues,
+    bannerTheme: HomeBannerTheme?,
+    isBlurBg: Boolean,
+) {
+    val state = rememberLazyListState()
+    KeepLazyRowAtStartOnPrepend(state, cards.firstOrNull()?.key)
+    LazyRow(
+        state = state,
+        contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        spotlightItems(cards, bannerTheme, isBlurBg)
+    }
+}
+
+@Composable
+private fun KeepLazyRowAtStartOnPrepend(state: LazyListState, firstKey: Any?) {
+    val previousFirstKey = remember { arrayOf(firstKey) }
+    if (firstKey != previousFirstKey[0]) {
+        val keepStart = previousFirstKey[0] != null &&
+            state.firstVisibleItemIndex == 0 &&
+            state.firstVisibleItemScrollOffset == 0 &&
+            !state.isScrollInProgress
+        previousFirstKey[0] = firstKey
+        if (keepStart) state.requestScrollToItem(0)
+    }
+}
+
+@Composable
 private fun qqSpotlightCards(model: AuraViewModel, login: () -> Unit): List<CloudSpotlightCard> {
     val provider = tr("qq_music", "QQ音乐")
     val loading = tr("loading", "加载中…")
@@ -703,23 +732,35 @@ private fun rememberSpotlightCards(
     val todayLabel = tr("today_for_you", "今日精选")
     val neteaseLabel = tr("netease", "网易云音乐")
     val dailySongs = model.cloudDailySongs
-    val hasDailyFeature = feature.any { it.section == "daily" }
+    val dailyFeatures = feature.filter { it.section == "daily" }
+    val hasDailyFeature = dailyFeatures.isNotEmpty()
+    val waitingForDaily = loggedIn && !hasDailyFeature && dailySongs.isEmpty() &&
+        !model.cloudHomeFailed && (model.cloudHomeLoading || model.cloudRecommendedPlaylists.isEmpty())
 
     return buildList {
-        if (!hasDailyFeature && loggedIn && dailySongs.isNotEmpty()) {
+        if (!hasDailyFeature && loggedIn && (dailySongs.isNotEmpty() || waitingForDaily)) {
             val artwork = dailySongs.firstOrNull { it.artwork.isNotBlank() }?.artwork.orEmpty()
             add(
                 CloudSpotlightCard(
-                    key = "daily-songs",
+                    key = "daily",
                     eyebrow = todayLabel,
                     title = dailyLabel,
                     artwork = artwork,
-                    onOpen = { model.openCollection(MusicCollection("cloud:daily", dailyLabel, "", dailySongs, artwork)) },
-                    onPlay = { model.play(dailySongs, 0) },
+                    onOpen = {
+                        if (dailySongs.isNotEmpty()) {
+                            model.openCollection(MusicCollection("cloud:daily", dailyLabel, "", dailySongs, artwork))
+                        } else {
+                            model.refreshCloudHome(force = true)
+                        }
+                    },
+                    onPlay = {
+                        if (dailySongs.isNotEmpty()) model.play(dailySongs, 0)
+                        else model.refreshCloudHome(force = true)
+                    },
                 )
             )
         }
-        feature.filter { it.section == "daily" }.take(2).forEach { card ->
+        dailyFeatures.take(2).forEachIndexed { index, card ->
             val normalizedTitle = if (card.title.contains("每日推荐") || card.title.equals("Daily 30", ignoreCase = true)) {
                 dailyLabel
             } else {
@@ -727,7 +768,7 @@ private fun rememberSpotlightCards(
             }
             add(
                 CloudSpotlightCard(
-                    key = "daily-${card.id}",
+                    key = if (index == 0) "daily" else "daily-${card.id}",
                     eyebrow = todayLabel,
                     title = normalizedTitle,
                     artwork = card.artwork,

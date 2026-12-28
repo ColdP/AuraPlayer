@@ -32,6 +32,11 @@ import btm.m.auraplayer.ui.navigation.MAX_NAVIGATION_MATERIAL_BLUR
 import btm.m.auraplayer.ui.navigation.MAX_NAVIGATION_MATERIAL_OPACITY
 import btm.m.auraplayer.ui.navigation.MAX_MATERIAL_SHADOW
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
+import btm.m.auraplayer.ui.navigation.softGlassControls
+import btm.m.auraplayer.ui.navigation.softGlassTranslucencyPosition
+import btm.m.auraplayer.ui.navigation.softGlassValue
+import btm.m.auraplayer.ui.navigation.withSoftGlassTranslucency
+import btm.m.auraplayer.ui.navigation.withSoftGlassValue
 import btm.m.auraplayer.ui.player.PlayerNavigationGeometry
 import btm.m.auraplayer.ui.player.miniPlayerMaterial
 import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
@@ -92,12 +97,13 @@ internal fun NavigationMaterialPage(model: AuraViewModel, padding: PaddingValues
         },
         preview = { NavigationMaterialPreview(model, style, cover) },
         note = if (mochi) tr("nav_material_mochi_scope", "Liquid Glass 27 的标签栏、迷你播放器和搜索按钮共用模糊度和背景不透明度设置。标签栏使用内置阴影，阴影设置应用于迷你播放器和搜索按钮。") else null,
-        refraction = adjustableLens || softGlass,
+        refraction = adjustableLens,
         lens = adjustableLens,
         highlight = !softGlass && (!mochi || hdrHighlights),
         selection = mochi || style == NavigationStyle.HYPER_OS_FLOATING || softGlass,
         press = adjustableLens && style != NavigationStyle.HYPER_OS_FLOATING,
         dispersionDefault = style == NavigationStyle.LIQUID_GLASS,
+        softGlass = softGlass,
     )
 }
 
@@ -118,6 +124,7 @@ internal fun MaterialParameterPage(
     selection: Boolean = false,
     press: Boolean = false,
     dispersionDefault: Boolean = true,
+    softGlass: Boolean = false,
 ) {
     var confirmReset by remember(styleKey) { mutableStateOf(false) }
     var advancedExpanded by rememberSaveable(styleKey) { mutableStateOf(false) }
@@ -140,14 +147,15 @@ internal fun MaterialParameterPage(
             SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                 EditableSliderPreference(
                     title = tr("nav_material_translucency", "通透度"),
-                    value = material.translucencyPosition(defaults).toFloat(),
+                    value = if (softGlass) material.softGlassTranslucencyPosition().toFloat() else material.translucencyPosition(defaults).toFloat(),
                     valueText = null,
                     valueRange = 0f..100f,
                     steps = 99,
                     defaultValue = 50f,
                     editable = false,
                     onValueChange = { position ->
-                        onChange { it.withTranslucencyPosition(position.roundToInt(), defaults) }
+                        val slider = position.roundToInt()
+                        onChange { if (softGlass) it.withSoftGlassTranslucency(slider) else it.withTranslucencyPosition(slider, defaults) }
                     },
                     onValueChangeFinished = onSave,
                 )
@@ -180,10 +188,33 @@ internal fun MaterialParameterPage(
         item(key = styleKey) {
             BlurAnimatedVisibility(advancedExpanded, label = "material-advanced-parameters") {
                 Group(tr("nav_material_parameters", "参数调整")) {
-                    MaterialPercent(tr("nav_material_blur", "模糊度"), material.blur, MAX_NAVIGATION_MATERIAL_BLUR, defaults.blur,
-                        { onChange { value -> value.copy(blur = it) } }, onSave)
-                    MaterialPercent(tr("nav_material_opacity", "背景不透明度"), material.opacity, MAX_NAVIGATION_MATERIAL_OPACITY, defaults.opacity,
-                        { onChange { value -> value.copy(opacity = it) } }, onSave)
+                    if (softGlass) {
+                        Text(
+                            tr(
+                                "soft_glass_translucency_hint",
+                                "通透度联动玻璃模糊、明度混合、混合亮度、内层不透明度、光学厚度、采样背景亮度、背景烧灼和压暗。其余参数保持当前值。0% 为材质原值；边缘羽化越高，反射越弱。负值减弱，正值增强。",
+                            ),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 12.sp,
+                        )
+                        for (control in softGlassControls) {
+                            val range = control.range()
+                            MaterialSigned(
+                                title = tr(control.titleKey, control.fallback),
+                                value = material.softGlassValue(control.key),
+                                range = range,
+                                default = control.defaultValue,
+                                change = { onChange { value -> value.withSoftGlassValue(control.key, it) } },
+                                save = onSave,
+                            )
+                        }
+                    } else {
+                        MaterialPercent(tr("nav_material_blur", "模糊度"), material.blur, MAX_NAVIGATION_MATERIAL_BLUR, defaults.blur,
+                            { onChange { value -> value.copy(blur = it) } }, onSave)
+                        MaterialPercent(tr("nav_material_opacity", "背景不透明度"), material.opacity, MAX_NAVIGATION_MATERIAL_OPACITY, defaults.opacity,
+                            { onChange { value -> value.copy(opacity = it) } }, onSave)
+                    }
                     MaterialPercent(tr("nav_material_shadow_opacity", "阴影不透明度"), material.shadowOpacity, MAX_MATERIAL_SHADOW, defaults.shadowOpacity,
                         { onChange { value -> value.copy(shadowOpacity = it) } }, onSave)
                     MaterialPercent(tr("nav_material_shadow_radius", "阴影模糊半径"), material.shadowRadius, MAX_MATERIAL_SHADOW, defaults.shadowRadius,
@@ -241,6 +272,21 @@ private fun MaterialPercent(title: String, value: Int, max: Int, default: Int, c
     EditableSliderPreference(title = title, value = value.toFloat(), valueText = tr("nav_material_percent", "%d%%").format(value),
         valueRange = 0f..max.toFloat(), steps = max - 1, defaultValue = default.toFloat(),
         onValueChange = { change(it.roundToInt()) }, onValueChangeFinished = save)
+}
+
+@Composable
+private fun MaterialSigned(title: String, value: Int, range: IntRange, default: Int, change: (Int) -> Unit, save: () -> Unit) {
+    EditableSliderPreference(
+        title = title,
+        value = value.toFloat(),
+        valueText = tr("nav_material_percent", "%d%%").format(value),
+        valueRange = range.first.toFloat()..range.last.toFloat(),
+        steps = (range.last - range.first - 1).coerceAtLeast(0),
+        defaultValue = default.toFloat(),
+        centerValue = 0f.takeIf { range.first < 0 && range.last > 0 },
+        onValueChange = { change(it.roundToInt()) },
+        onValueChangeFinished = save,
+    )
 }
 
 internal data class LocalCoverPreview(val song: Song, val image: ImageBitmap)
