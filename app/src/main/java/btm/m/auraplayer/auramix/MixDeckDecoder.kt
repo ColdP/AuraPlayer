@@ -8,11 +8,14 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import btm.m.auraplayer.audio.engine.NativeTrackDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToLong
@@ -39,9 +42,8 @@ data class PreparedMixDeck(
 
 @UnstableApi
 object MixDeckDecoder {
-    private const val BRIDGE_TAIL_MS = 3_500L
-    private const val MAX_DECK_OUTPUT_SECONDS = 22
-    private const val BRIDGE_SEAM_MS = 15L
+    private const val BRIDGE_TAIL_MS = 5_000L
+    private const val MAX_DECK_OUTPUT_SECONDS = 24
 
     suspend fun prepare(
         context: Context,
@@ -52,6 +54,7 @@ object MixDeckDecoder {
         targetSampleRate: Int,
         dataSourceFactory: DataSource.Factory?,
         isMetered: Boolean = false,
+        preferNativeDecoder: Boolean = false,
     ): PreparedMixDeck? = withContext(Dispatchers.Default) {
         runCatching {
             val sr = targetSampleRate.coerceIn(8_000, 192_000)
@@ -69,11 +72,13 @@ object MixDeckDecoder {
 
             val decoded = decodeStereoWindow(
                 context = context,
+                mediaId = nextMediaId,
                 uri = nextUri,
                 startMs = plan.nextStartMs.coerceAtLeast(0L),
                 durationMs = neededSourceMs,
                 dataSourceFactory = dataSourceFactory,
                 isMetered = isMetered,
+                preferNativeDecoder = preferNativeDecoder,
             ) ?: return@runCatching null
 
             val resampled = WsolaTimeStretcher.resampleStereo(decoded.pcmStereo, decoded.sampleRate, sr)
@@ -105,24 +110,18 @@ object MixDeckDecoder {
                 deckPcm = FloatArray(totalFrames * 2)
                 System.arraycopy(stretched.pcm, 0, deckPcm, 0, overlapFrames * 2)
 
-                // Copy unstretched 1.0x bridge tail with a 15 ms equal-power seam crossfade
-                val seamFrames = min(((BRIDGE_SEAM_MS * sr) / 1000L).toInt(), min(overlapFrames, tailFrames))
+                // Exact COLA overlap-add bridge seam between WSOLA falling-Hann tail and 1.0x unstretched Track B.
+                val colaFrames = min(stretched.tailPcm.size / 2, tailFrames)
                 for (i in 0 until tailFrames) {
                     val srcIdx = (consumedSourceFramesAtOverlapEnd + i) * 2
                     val dstIdx = (overlapFrames + i) * 2
-                    deckPcm[dstIdx] = resampled[srcIdx]
-                    deckPcm[dstIdx + 1] = resampled[srcIdx + 1]
-                }
-                if (seamFrames > 1) {
-                    for (i in 0 until seamFrames) {
-                        val p = i.toDouble() / seamFrames
-                        val (gOut, gIn) = CrossfadeCurve.gains(p)
-                        val prevIdx = (overlapFrames - seamFrames + i) * 2
-                        val nextIdx = (overlapFrames + i) * 2
-                        val mixedL = (deckPcm[prevIdx] * gOut + deckPcm[nextIdx] * gIn).toFloat()
-                        val mixedR = (deckPcm[prevIdx + 1] * gOut + deckPcm[nextIdx + 1] * gIn).toFloat()
-                        deckPcm[nextIdx] = mixedL
-                        deckPcm[nextIdx + 1] = mixedR
+                    if (i < colaFrames) {
+                        val wIn = (0.5 * (1.0 - cos(PI * i / colaFrames.coerceAtLeast(1)))).toFloat()
+                        deckPcm[dstIdx] = stretched.tailPcm[i * 2] + resampled[srcIdx] * wIn
+                        deckPcm[dstIdx + 1] = stretched.tailPcm[i * 2 + 1] + resampled[srcIdx + 1] * wIn
+                    } else {
+                        deckPcm[dstIdx] = resampled[srcIdx]
+                        deckPcm[dstIdx + 1] = resampled[srcIdx + 1]
                     }
                 }
             } else {
@@ -163,6 +162,93 @@ object MixDeckDecoder {
     )
 
     private fun decodeStereoWindow(
+        context: Context,
+        mediaId: String,
+        uri: Uri,
+        startMs: Long,
+        durationMs: Long,
+        dataSourceFactory: DataSource.Factory?,
+        isMetered: Boolean,
+        preferNativeDecoder: Boolean = false,
+    ): DecodedWindow? {
+        if (preferNativeDecoder && dataSourceFactory != null) {
+            val nativeDecoded = runCatching {
+                decodeWithNativeDecoder(context, mediaId, uri, startMs, durationMs, dataSourceFactory)
+            }.getOrNull()
+            if (nativeDecoded != null) return nativeDecoded
+        }
+        val codecDecoded = runCatching {
+            decodeWithMediaCodec(context, uri, startMs, durationMs, dataSourceFactory, isMetered)
+        }.getOrNull()
+        if (codecDecoded != null) return codecDecoded
+        if (preferNativeDecoder) return null
+        val factory = dataSourceFactory ?: return null
+        return runCatching {
+            decodeWithNativeDecoder(context, mediaId, uri, startMs, durationMs, factory)
+        }.getOrNull()
+    }
+
+    private fun decodeWithNativeDecoder(
+        context: Context,
+        mediaId: String,
+        uri: Uri,
+        startMs: Long,
+        durationMs: Long,
+        dataSourceFactory: DataSource.Factory,
+    ): DecodedWindow? {
+        val decoder = NativeTrackDecoder(context, mediaId, uri, dataSourceFactory)
+        try {
+            if (!decoder.open()) return null
+            if (startMs > 0L) decoder.seekTo(startMs)
+            val targetStartUs = startMs.coerceAtLeast(0L) * 1000L
+            var sampleRate = decoder.outputSampleRate.coerceIn(8_000, 192_000)
+            var out = FloatArray(min(((durationMs + 1000L) * sampleRate / 1000L).toInt() * 2, sampleRate * 2 * 26).coerceAtLeast(8192))
+            var outLen = 0
+            var actualStartUs = -1L
+
+            while (true) {
+                val chunk = decoder.nextChunk() ?: break
+                val sr = chunk.sampleRate.coerceIn(8_000, 192_000)
+                if (outLen == 0) sampleRate = sr
+                val ch = chunk.channels.coerceAtLeast(1)
+                val enc = chunk.encoding
+                val bps = NativeTrackDecoder.bytesPerSample(enc)
+                val data = chunk.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                val frames = data.remaining() / (bps * ch)
+                if (frames <= 0) continue
+                val chunkUs = chunk.timeUs.takeIf { it != C.TIME_UNSET } ?: (if (actualStartUs >= 0L) actualStartUs + ((outLen / 2).toLong() * 1_000_000L) / sr else targetStartUs)
+                val chunkEndUs = chunkUs + (frames.toLong() * 1_000_000L) / sr
+                val skipFrames = if (actualStartUs < 0L && chunkEndUs <= targetStartUs) {
+                    frames
+                } else if (actualStartUs < 0L && chunkUs < targetStartUs) {
+                    (((targetStartUs - chunkUs) * sr) / 1_000_000L).toInt().coerceIn(0, frames)
+                } else {
+                    0
+                }
+                if (skipFrames >= frames) continue
+                if (actualStartUs < 0L) {
+                    actualStartUs = chunkUs + (skipFrames.toLong() * 1_000_000L) / sr
+                }
+                val keepFrames = frames - skipFrames
+                val needed = outLen + keepFrames * 2
+                if (needed > out.size) {
+                    out = out.copyOf(maxOf(needed, out.size + sr * 2 * 4))
+                }
+                if (skipFrames > 0) {
+                    data.position(data.position() + skipFrames * bps * ch)
+                }
+                outLen = appendStereoFloats(data, enc, ch, keepFrames, out, outLen)
+                val accumulatedMs = (outLen / 2) * 1000L / sampleRate
+                if (accumulatedMs >= durationMs) break
+            }
+            if (outLen <= 0) return null
+            return DecodedWindow(out.copyOf(outLen), sampleRate, actualStartUs.coerceAtLeast(0L))
+        } finally {
+            decoder.close()
+        }
+    }
+
+    private fun decodeWithMediaCodec(
         context: Context,
         uri: Uri,
         startMs: Long,

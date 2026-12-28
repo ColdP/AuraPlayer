@@ -152,7 +152,7 @@ data class TransitionPlan(
     val nextStartMs: Long = 0L,
     val eqProfile: MixEqProfile = MixEqProfile.EQUAL_POWER,
     val tempoRatio: Double = 1.0,
-    val tempoGlideStartProgress: Double = 0.76,
+    val tempoGlideStartProgress: Double = 0.58,
     val nextLoudnessGainDb: Double = 0.0,
     val bassSwapProgress: Double = 0.50,
     val fromBpm: Double? = null,
@@ -193,8 +193,8 @@ object CrossfadeCurve {
 object TransitionPlanner {
     private const val MIN_BPM = 65.0
     private const val MAX_BPM = 175.0
-    private const val MIN_TEMPO_RATIO = 0.88
-    private const val MAX_TEMPO_RATIO = 1.136
+    private const val MIN_TEMPO_RATIO = 0.91
+    private const val MAX_TEMPO_RATIO = 1.095
 
     /** Legacy Phase-1 planner overload retained for backward compatibility. */
     fun plan(mode: AuraMixMode, configuredMs: Long, current: AudioFeatures?, next: AudioFeatures?): TransitionPlan {
@@ -381,7 +381,7 @@ object TransitionPlanner {
                             nextStartMs = snappedBStart,
                             eqProfile = eqProfile,
                             tempoRatio = ratio,
-                            tempoGlideStartProgress = 0.76,
+                            tempoGlideStartProgress = 0.58,
                             nextLoudnessGainDb = nextGainDb,
                             bassSwapProgress = 0.50,
                             fromBpm = current.bpm,
@@ -399,21 +399,27 @@ object TransitionPlanner {
         // 2. Harmonic blend (filter sweep / equal-power phrase blend without stretching)
         if (current.durationMs >= 12_000L && next.durationMs >= 12_000L) {
             val baseOverlap = when {
-                harmonicScore >= 0.70 -> 6_000L
-                harmonicScore >= 0.50 -> 4_500L
-                else -> 3_200L
+                harmonicScore >= 0.70 -> 6_500L
+                harmonicScore >= 0.50 -> 5_000L
+                else -> 3_500L
             }
             val vocalHeadroom = (current.contentEndMs - current.outroVocalEndMs) + (next.introVocalStartMs - next.contentStartMs)
-            val targetOverlap = if (vocalHeadroom >= 5_000L) {
-                min(7_500L, max(baseOverlap, min(vocalHeadroom, 7_500L)))
+            val targetOverlap = if (vocalHeadroom >= 5_500L) {
+                min(8_500L, max(baseOverlap, min(vocalHeadroom, 8_500L)))
             } else {
-                baseOverlap.coerceAtMost(4_000L)
+                baseOverlap.coerceAtMost(4_500L)
             }
             val maxAllowed = (min(availableA, availableB) * 0.35).toLong()
             val overlap = min(targetOverlap, maxAllowed).coerceAtLeast(0L)
             if (overlap >= 1_800L) {
-                val fadeEnd = current.contentEndMs.coerceIn(0L, current.durationMs)
-                val fadeStart = (fadeEnd - overlap).coerceAtLeast(current.contentStartMs)
+                val maxFadeStart = (current.contentEndMs - overlap).coerceAtLeast(current.contentStartMs)
+                val fadeStart = if (current.outroCueMs < current.contentEndMs - 1_500L) {
+                    max(current.outroCueMs, current.outroVocalEndMs - (overlap * 0.25).toLong())
+                        .coerceIn(current.contentStartMs, maxFadeStart)
+                } else {
+                    maxFadeStart
+                }
+                val fadeEnd = (fadeStart + overlap).coerceAtMost(current.contentEndMs.coerceIn(0L, current.durationMs))
                 val actualOverlap = (fadeEnd - fadeStart).coerceAtLeast(0L)
                 if (actualOverlap >= 1_800L) {
                     val eqProfile = if (config.eqTransition) MixEqProfile.FILTER_SWEEP else MixEqProfile.EQUAL_POWER

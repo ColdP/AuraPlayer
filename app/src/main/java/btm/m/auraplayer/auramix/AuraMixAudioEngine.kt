@@ -9,6 +9,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -25,6 +26,7 @@ class AuraMixAudioEngine {
         ARMED,
         MIXING,
         BRIDGE_HOLD,
+        HANDOFF_PENDING,
         HANDOFF_FLUSHED,
         HANDOFF_SPLICING,
     }
@@ -44,7 +46,16 @@ class AuraMixAudioEngine {
         get() = state != State.IDLE || pendingDeclickFrames > 0
 
     val isActivelyMixing: Boolean
-        get() = state == State.MIXING || state == State.BRIDGE_HOLD || state == State.HANDOFF_FLUSHED || state == State.HANDOFF_SPLICING
+        get() = state == State.MIXING ||
+            state == State.BRIDGE_HOLD ||
+            state == State.HANDOFF_PENDING ||
+            state == State.HANDOFF_FLUSHED ||
+            state == State.HANDOFF_SPLICING
+
+    val isHandoffInProgress: Boolean
+        get() = state == State.HANDOFF_PENDING ||
+            state == State.HANDOFF_FLUSHED ||
+            state == State.HANDOFF_SPLICING
 
     val currentDeck: PreparedMixDeck?
         get() = armedDeck
@@ -62,9 +73,16 @@ class AuraMixAudioEngine {
     private var deckCursor = 0
     private var spliceCursor = 0
     private var spliceFramesTotal = 0
+    private var spliceDeckPos = 0.0
+    private var spliceDeckStep = 1.0
     private var bridgeCursorAtHandoff = 0
     private var outIsolator: ThreeBandIsolator? = null
     private var inIsolator: ThreeBandIsolator? = null
+    private var outSweepFilter: SweepingDjFilter? = null
+    private var inSweepFilter: SweepingDjFilter? = null
+    private var outIsolatorWarmed = false
+    private var mixEntryRampFrames = 1
+    private var mixExitRampFrames = 1
     private var eqSampleRate = 0
     private var eqChannels = 0
     private var sampleScratch = DoubleArray(0)
@@ -79,10 +97,17 @@ class AuraMixAudioEngine {
         armedDeck = deck
         handoffRequested = false
         liveProgress = 0f
+        outIsolatorWarmed = false
         state = State.ARMED
     }
 
     fun cancel() {
+        val current = state
+        val wasAudiblyActive = current == State.MIXING ||
+            current == State.BRIDGE_HOLD ||
+            current == State.HANDOFF_PENDING ||
+            current == State.HANDOFF_FLUSHED ||
+            current == State.HANDOFF_SPLICING
         armedDeck = null
         activeDeck = null
         handoffRequested = false
@@ -90,7 +115,16 @@ class AuraMixAudioEngine {
         deckCursor = 0
         spliceCursor = 0
         spliceFramesTotal = 0
-        pendingDeclickFrames = 0
+        spliceDeckPos = 0.0
+        spliceDeckStep = 1.0
+        outIsolatorWarmed = false
+        if (wasAudiblyActive) {
+            val sr = activeSampleRate.coerceAtLeast(8_000)
+            declickTotalFrames = ((sr * 0.015).roundToInt()).coerceAtLeast(1)
+            pendingDeclickFrames = declickTotalFrames
+        } else {
+            pendingDeclickFrames = 0
+        }
         state = State.IDLE
     }
 
@@ -106,19 +140,31 @@ class AuraMixAudioEngine {
     }
 
     /**
-     * Called by `AuraMixManager` immediately before calling `main.seekTo(nextIndex, handoffMs)`.
-     * Transitions the engine so `ProcessingAudioSink.flush()` suppresses the downstream AudioTrack flush.
+     * Called by `AuraMixManager` on the main thread immediately before calling `main.seekTo(nextIndex, handoffMs)`.
+     * Moves to `HANDOFF_PENDING` so the audio thread keeps outputting Track B's bridge tail seamlessly
+     * until [onHandoffFlushBoundary] snapshots the exact bridge cursor on the audio thread.
      */
     fun beginHandoff(): Boolean {
         val current = state
         if (current != State.MIXING && current != State.BRIDGE_HOLD) return false
+        state = State.HANDOFF_PENDING
+        return true
+    }
+
+    /**
+     * Called on the audio/render thread at the exact moment Track A stops and the sink awaits Track B.
+     * Snapshots [deckCursor] without any cross-thread race or Track A pop-back.
+     */
+    fun onHandoffFlushBoundary(): Boolean {
+        val current = state
+        if (current != State.HANDOFF_PENDING && current != State.BRIDGE_HOLD) return false
         bridgeCursorAtHandoff = deckCursor
         state = State.HANDOFF_FLUSHED
         return true
     }
 
     fun shouldSuppressFlushForHandoff(lastDownstreamEndPtsUs: Long): Boolean {
-        if (state != State.HANDOFF_FLUSHED) return false
+        if (state != State.HANDOFF_PENDING && state != State.HANDOFF_FLUSHED) return false
         return lastDownstreamEndPtsUs >= 0L && (activeDeck != null || armedDeck != null)
     }
 
@@ -129,6 +175,7 @@ class AuraMixAudioEngine {
         activeDeck = null
         armedDeck = null
         handoffRequested = false
+        outIsolatorWarmed = false
         liveProgress = 0f
         state = State.IDLE
     }
@@ -136,7 +183,13 @@ class AuraMixAudioEngine {
     fun onSinkReset() {
         anchoredSinkPtsUs = Long.MIN_VALUE
         lastChunkEndPtsUs = Long.MIN_VALUE
-        if (state == State.HANDOFF_FLUSHED || state == State.HANDOFF_SPLICING || state == State.BRIDGE_HOLD || state == State.MIXING) {
+        val current = state
+        if (current == State.HANDOFF_PENDING ||
+            current == State.HANDOFF_FLUSHED ||
+            current == State.HANDOFF_SPLICING ||
+            current == State.BRIDGE_HOLD ||
+            current == State.MIXING
+        ) {
             cancel()
         }
     }
@@ -145,38 +198,59 @@ class AuraMixAudioEngine {
      * Aligns Track B's first decoded buffer after the suppressed flush.
      * Returns the number of leading frames in the incoming buffer that should be skipped
      * because they were already played out of the bridge tail (if seek landed on an earlier keyframe).
+     *
+     * When [chunkFrames] is provided and the entire chunk precedes the target timestamp,
+     * stays in `HANDOFF_FLUSHED` and returns [chunkFrames] so the caller discards it and retries
+     * with the next decoded chunk.
      */
-    fun alignHandoff(firstTrackBPtsUs: Long, sampleRate: Int): Int {
+    fun alignHandoff(firstTrackBPtsUs: Long, sampleRate: Int, chunkFrames: Int = Int.MAX_VALUE): Int {
         val deck = activeDeck ?: armedDeck
-        if (deck == null || state != State.HANDOFF_FLUSHED) {
+        val current = state
+        if (deck == null || (current != State.HANDOFF_FLUSHED && current != State.HANDOFF_PENDING)) {
             state = State.IDLE
             return 0
         }
-        val sr = sampleRate.coerceAtLeast(1)
-        val bridgePlayedFrames = (bridgeCursorAtHandoff - deck.overlapFrames).coerceAtLeast(0)
-        val expectedTrackBUs = deck.handoffTrackBSourceUs + (bridgePlayedFrames.toLong() * 1_000_000L) / sr
+        if (current == State.HANDOFF_PENDING) {
+            bridgeCursorAtHandoff = deckCursor
+            state = State.HANDOFF_FLUSHED
+        }
+        val deckSr = deck.sampleRate.coerceAtLeast(1)
+        val liveSr = sampleRate.coerceAtLeast(1)
+        val bridgePlayedUs = ((bridgeCursorAtHandoff - deck.overlapFrames).coerceAtLeast(0).toLong() * 1_000_000L) / deckSr
+        val expectedTrackBUs = deck.handoffTrackBSourceUs + bridgePlayedUs
         val diffUs = expectedTrackBUs - firstTrackBPtsUs
 
         // If Track B started slightly early (keyframe pre-roll), skip the overlapping frames.
         val skipFrames = if (diffUs > 0L) {
-            ((diffUs * sr) / 1_000_000L).toInt().coerceAtLeast(0)
+            val computed = ((diffUs * liveSr) / 1_000_000L).toInt().coerceAtLeast(0)
+            if (chunkFrames != Int.MAX_VALUE && computed >= chunkFrames) {
+                // Entire chunk is still pre-roll; stay in HANDOFF_FLUSHED and align on the next chunk.
+                state = State.HANDOFF_FLUSHED
+                return chunkFrames
+            }
+            deckCursor = bridgeCursorAtHandoff.coerceAtMost(deck.totalFrames)
+            computed
         } else {
-            // Track B started later than expected — advance bridge cursor forward if possible.
-            val aheadFrames = ((-diffUs * sr) / 1_000_000L).toInt().coerceAtLeast(0)
-            deckCursor = (bridgeCursorAtHandoff + aheadFrames).coerceAtMost(deck.totalFrames)
+            // Only advance bridge cursor forward for minor container timestamp rounding;
+            // larger gaps are smoothed by the 35 ms crossfade without jumping ahead.
+            if (-diffUs <= 25_000L) {
+                val aheadDeckFrames = ((-diffUs * deckSr) / 1_000_000L).toInt().coerceAtLeast(0)
+                deckCursor = (bridgeCursorAtHandoff + aheadDeckFrames).coerceAtMost(deck.totalFrames)
+            } else {
+                deckCursor = bridgeCursorAtHandoff.coerceAtMost(deck.totalFrames)
+            }
             0
         }
 
-        if (diffUs > 0L) {
-            deckCursor = bridgeCursorAtHandoff.coerceAtMost(deck.totalFrames)
-        }
-
-        val remainingBridge = (deck.totalFrames - deckCursor).coerceAtLeast(0)
-        spliceFramesTotal = min(((sr * 0.015).roundToInt()).coerceAtLeast(1), remainingBridge)
+        spliceDeckPos = deckCursor.toDouble()
+        spliceDeckStep = deckSr.toDouble() / liveSr.toDouble()
+        val remainingLiveSpliceFrames = ((deck.totalFrames - deckCursor).coerceAtLeast(0) / spliceDeckStep).toInt()
+        spliceFramesTotal = min(((liveSr * 0.035).roundToInt()).coerceAtLeast(1), remainingLiveSpliceFrames)
         spliceCursor = 0
         state = if (spliceFramesTotal > 1) State.HANDOFF_SPLICING else {
             activeDeck = null
             armedDeck = null
+            outIsolatorWarmed = false
             liveProgress = 0f
             State.IDLE
         }
@@ -186,6 +260,9 @@ class AuraMixAudioEngine {
     /**
      * In-place audio-thread processing of [chunk]. Mutates PCM samples only when mixing,
      * holding bridge tail, splicing Track B, or applying a format-change de-click fade.
+     *
+     * When [ptsIsSongTime] is true (e.g. `AuraNativePlayer`), [chunkTimeUs] is used directly as
+     * song time to avoid sink ring-buffer lag drift.
      */
     fun processAudioChunk(
         chunk: ByteBuffer,
@@ -193,16 +270,19 @@ class AuraMixAudioEngine {
         encoding: Int,
         channels: Int,
         sampleRate: Int,
+        ptsIsSongTime: Boolean = false,
     ) {
         if (sampleRate > 0) activeSampleRate = sampleRate
-        val rev = anchorRevision
-        if (rev != lastAnchorRevision || anchoredSinkPtsUs == Long.MIN_VALUE) {
-            lastAnchorRevision = rev
-            anchoredSinkPtsUs = chunkTimeUs
-            anchoredSongUs = pendingAnchorSongUs
-        } else if (lastChunkEndPtsUs != Long.MIN_VALUE && abs(chunkTimeUs - lastChunkEndPtsUs) > 150_000L) {
-            anchoredSinkPtsUs = chunkTimeUs
-            anchoredSongUs = pendingAnchorSongUs
+        if (!ptsIsSongTime) {
+            val rev = anchorRevision
+            if (rev != lastAnchorRevision || anchoredSinkPtsUs == Long.MIN_VALUE) {
+                lastAnchorRevision = rev
+                anchoredSinkPtsUs = chunkTimeUs
+                anchoredSongUs = pendingAnchorSongUs
+            } else if (lastChunkEndPtsUs != Long.MIN_VALUE && abs(chunkTimeUs - lastChunkEndPtsUs) > 150_000L) {
+                anchoredSinkPtsUs = chunkTimeUs
+                anchoredSongUs = pendingAnchorSongUs
+            }
         }
 
         val sampleBytes = sampleByteSize(encoding)
@@ -212,7 +292,7 @@ class AuraMixAudioEngine {
         if (frames <= 0) return
         lastChunkEndPtsUs = chunkTimeUs + (frames.toLong() * 1_000_000L) / sampleRate.coerceAtLeast(1)
 
-        // Format-change de-click fade-in
+        // Format-change or mid-mix cancel de-click fade-in
         val declick = pendingDeclickFrames
         if (declick > 0 && state == State.IDLE) {
             applyDeclick(chunk, encoding, chCount, frames)
@@ -229,32 +309,82 @@ class AuraMixAudioEngine {
         if (activeDeck !== deck) {
             activeDeck = deck
             deckCursor = 0
+            outIsolatorWarmed = false
             ensureIsolators(sampleRate, chCount)
         }
 
-        val songTimeUs = anchoredSongUs + (chunkTimeUs - anchoredSinkPtsUs)
+        val songTimeUs = if (ptsIsSongTime) chunkTimeUs else anchoredSongUs + (chunkTimeUs - anchoredSinkPtsUs)
         val frameDurationUs = 1_000_000.0 / sampleRate.coerceAtLeast(1)
 
         if (currentState == State.ARMED) {
-            val chunkEndSongUs = songTimeUs + (frames * frameDurationUs).roundToLong()
-            if (chunkEndSongUs < deck.mixOutStartUs) return
-            // Enter MIXING at the exact sample crossing deck.mixOutStartUs
-            val triggerFrame = if (songTimeUs >= deck.mixOutStartUs) {
-                0
-            } else {
-                (((deck.mixOutStartUs - songTimeUs) / frameDurationUs).roundToInt()).coerceIn(0, frames - 1)
+            val chunkDurUs = (frames * frameDurationUs).roundToLong()
+            val chunkEndSongUs = songTimeUs + chunkDurUs
+            if (chunkEndSongUs < deck.mixOutStartUs) {
+                // Pre-warm outgoing LR4 isolator during the 60 ms leading into the mix point.
+                if (chunkEndSongUs >= deck.mixOutStartUs - 60_000L) {
+                    ensureIsolators(sampleRate, chCount)
+                    prewarmOutIsolator(chunk, encoding, chCount, frames)
+                }
+                return
             }
+
             ensureIsolators(sampleRate, chCount)
-            outIsolator?.reset()
+            if (!outIsolatorWarmed) outIsolator?.reset()
             inIsolator?.reset()
-            deckCursor = 0
-            liveProgress = 0f
+            outSweepFilter?.reset()
+            inSweepFilter?.reset()
+            mixEntryRampFrames = (sampleRate * 0.040).roundToInt().coerceAtLeast(1)
+            mixExitRampFrames = (sampleRate * 0.060).roundToInt().coerceAtLeast(1)
+
+            val triggerFrame: Int
+            if (songTimeUs > deck.mixOutStartUs + 250_000L) {
+                val lateFrames = ((songTimeUs - deck.mixOutStartUs) / frameDurationUs).roundToInt().coerceAtLeast(0)
+                if (deck.overlapFrames - lateFrames < (sampleRate * 0.6).toInt()) {
+                    armedDeck = null
+                    activeDeck = null
+                    outIsolatorWarmed = false
+                    liveProgress = 0f
+                    state = State.IDLE
+                    return
+                }
+                deckCursor = lateFrames.coerceAtMost((deck.overlapFrames - 1).coerceAtLeast(0))
+                mixEntryRampFrames = (sampleRate * 0.050).roundToInt().coerceAtLeast(1)
+                triggerFrame = 0
+            } else {
+                triggerFrame = if (songTimeUs >= deck.mixOutStartUs) {
+                    0
+                } else {
+                    (((deck.mixOutStartUs - songTimeUs) / frameDurationUs).roundToInt()).coerceIn(0, frames - 1)
+                }
+                deckCursor = 0
+            }
+            liveProgress = (deckCursor.toDouble() / deck.overlapFrames.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
             state = State.MIXING
             mixChunk(chunk, encoding, chCount, frames, triggerFrame, deck)
             return
         }
 
         mixChunk(chunk, encoding, chCount, frames, 0, deck)
+    }
+
+    private fun prewarmOutIsolator(chunk: ByteBuffer, encoding: Int, chCount: Int, frames: Int) {
+        val outEq = outIsolator ?: return
+        val bigEndian = isBigEndian(encoding)
+        val order = if (bigEndian) ByteOrder.BIG_ENDIAN else ByteOrder.LITTLE_ENDIAN
+        chunk.order(order)
+        val sampleBytes = sampleByteSize(encoding)
+        val frameBytes = sampleBytes * chCount
+        val basePos = chunk.position()
+        if (sampleScratch.size < chCount) sampleScratch = DoubleArray(chCount)
+        val frameSamples = sampleScratch
+        for (f in 0 until frames) {
+            val byteOffset = basePos + f * frameBytes
+            readFrame(chunk, byteOffset, encoding, bigEndian, chCount, frameSamples)
+            for (ch in 0 until chCount) {
+                outEq.processSample(frameSamples[ch], ch, 1.0, 1.0, 1.0)
+            }
+        }
+        outIsolatorWarmed = true
     }
 
     private fun mixChunk(
@@ -276,6 +406,8 @@ class AuraMixAudioEngine {
         val frameSamples = sampleScratch
         val outEq = outIsolator
         val inEq = inIsolator
+        val outSweep = outSweepFilter
+        val inSweep = inSweepFilter
         val deckPcm = deck.pcmStereo
         val overlapFrames = deck.overlapFrames.coerceAtLeast(1)
         val totalFrames = deck.totalFrames
@@ -283,6 +415,9 @@ class AuraMixAudioEngine {
         val bassSwap = deck.plan.bassSwapProgress
         val harmonicScore = deck.plan.harmonicScore
         val nextGainTarget = deck.nextGainLinear
+        val nextGainDb = deck.plan.nextLoudnessGainDb.coerceIn(-6.0, 6.0)
+        val entryRamp = mixEntryRampFrames.coerceAtLeast(1)
+        val exitRamp = mixExitRampFrames.coerceAtLeast(1)
 
         var notifyHandoff = false
 
@@ -297,13 +432,29 @@ class AuraMixAudioEngine {
                     val outG = dualGains.outGains
                     val inG = dualGains.inGains
 
-                    // Ease Track B loudness match smoothly back toward 1.0 in final 25% so handoff is seamless
-                    val gainWeight = if (progress <= 0.75) 1.0 else (1.0 - (progress - 0.75) / 0.25).coerceIn(0.0, 1.0)
-                    val bGain = nextGainTarget * gainWeight + 1.0 * (1.0 - gainWeight)
+                    // Smooth perceptual cosine dB loudness curve easing back to 1.0 over the second half.
+                    val bGain = if (abs(nextGainDb) <= 0.05) {
+                        1.0
+                    } else if (progress <= 0.50) {
+                        nextGainTarget
+                    } else {
+                        val t = ((progress - 0.50) / 0.50).coerceIn(0.0, 1.0)
+                        val dbWeight = 0.5 * (1.0 + cos(t * PI))
+                        10.0.pow((nextGainDb * dbWeight) / 20.0)
+                    }
 
                     val deckIdx = (deckCursor.coerceIn(0, (totalFrames - 1).coerceAtLeast(0))) * 2
                     val bRawL = if (deckCursor < totalFrames) deckPcm[deckIdx].toDouble() else 0.0
                     val bRawR = if (deckCursor < totalFrames) deckPcm[deckIdx + 1].toDouble() else 0.0
+
+                    val useEntryBlend = deckCursor < entryRamp
+                    val entryWet = if (useEntryBlend) deckCursor.toDouble() / entryRamp else 1.0
+                    val remainingOverlap = overlapFrames - deckCursor
+                    val useExitBlend = remainingOverlap <= exitRamp
+                    val exitWet = if (useExitBlend) (remainingOverlap.toDouble() / exitRamp).coerceIn(0.0, 1.0) else 1.0
+                    val isSweep = eqProfile == MixEqProfile.FILTER_SWEEP
+                    val outLpfAmount = if (isSweep) ((progress - 0.25) / 0.75).coerceIn(0.0, 1.0) else 0.0
+                    val inHpfAmount = if (isSweep) (1.0 - (progress / 0.70)).coerceIn(0.0, 1.0) else 0.0
 
                     for (ch in 0 until chCount) {
                         val aSample = frameSamples[ch]
@@ -313,9 +464,15 @@ class AuraMixAudioEngine {
                             ch == 1 -> bRawR
                             else -> 0.5 * (bRawL + bRawR)
                         } * bGain
-                        val aProc = outEq?.processSample(aSample, ch, outG.low, outG.mid, outG.high) ?: (aSample * outG.mid)
-                        val bProc = inEq?.processSample(bSample, ch, inG.low, inG.mid, inG.high) ?: (bSample * inG.mid)
-                        frameSamples[ch] = MixChannelDsp.softLimit(aProc + bProc)
+                        var aProc = outEq?.processSample(aSample, ch, outG.low, outG.mid, outG.high) ?: (aSample * outG.mid)
+                        var bProc = inEq?.processSample(bSample, ch, inG.low, inG.mid, inG.high) ?: (bSample * inG.mid)
+                        if (isSweep) {
+                            aProc = outSweep?.processOutgoingLowPass(aProc, ch, outLpfAmount) ?: aProc
+                            bProc = inSweep?.processIncomingHighPass(bProc, ch, inHpfAmount) ?: bProc
+                        }
+                        val aFinal = if (useEntryBlend) aSample * (1.0 - entryWet) + aProc * entryWet else aProc
+                        val bFinal = if (useExitBlend) bSample * (1.0 - exitWet) + bProc * exitWet else bProc
+                        frameSamples[ch] = MixChannelDsp.softLimit(aFinal + bFinal)
                     }
 
                     deckCursor++
@@ -327,7 +484,7 @@ class AuraMixAudioEngine {
                         notifyHandoff = true
                     }
                 }
-                State.BRIDGE_HOLD -> {
+                State.BRIDGE_HOLD, State.HANDOFF_PENDING -> {
                     if (deckCursor < totalFrames) {
                         val deckIdx = deckCursor * 2
                         val bRawL = deckPcm[deckIdx].toDouble()
@@ -343,16 +500,27 @@ class AuraMixAudioEngine {
                         }
                         deckCursor++
                     } else {
-                        // Bridge exhausted before ExoPlayer handed off; avoid dead silence by fading gently
+                        // Bridge exhausted before handoff completed; keep silent rather than popping.
                         for (ch in 0 until chCount) frameSamples[ch] = 0.0
                     }
                 }
                 State.HANDOFF_SPLICING -> {
                     val sp = (spliceCursor.toDouble() / spliceFramesTotal.coerceAtLeast(1)).coerceIn(0.0, 1.0)
                     val (gBridge, gLive) = CrossfadeCurve.gains(sp)
-                    val idx = (deckCursor.coerceIn(0, (totalFrames - 1).coerceAtLeast(0))) * 2
-                    val bRawL = if (deckCursor < totalFrames) deckPcm[idx].toDouble() else 0.0
-                    val bRawR = if (deckCursor < totalFrames) deckPcm[idx + 1].toDouble() else 0.0
+                    val maxIdx = (totalFrames - 1).coerceAtLeast(0)
+                    val idx0 = spliceDeckPos.toInt().coerceIn(0, maxIdx)
+                    val idx1 = min(idx0 + 1, maxIdx)
+                    val frac = (spliceDeckPos - idx0).coerceIn(0.0, 1.0)
+                    val bRawL = if (totalFrames > 0) {
+                        deckPcm[idx0 * 2].toDouble() * (1.0 - frac) + deckPcm[idx1 * 2].toDouble() * frac
+                    } else {
+                        0.0
+                    }
+                    val bRawR = if (totalFrames > 0) {
+                        deckPcm[idx0 * 2 + 1].toDouble() * (1.0 - frac) + deckPcm[idx1 * 2 + 1].toDouble() * frac
+                    } else {
+                        0.0
+                    }
                     for (ch in 0 until chCount) {
                         val bSample = when {
                             chCount == 1 -> 0.5 * (bRawL + bRawR)
@@ -362,11 +530,13 @@ class AuraMixAudioEngine {
                         }
                         frameSamples[ch] = MixChannelDsp.softLimit(bSample * gBridge + frameSamples[ch] * gLive)
                     }
-                    deckCursor++
+                    spliceDeckPos += spliceDeckStep
+                    deckCursor = spliceDeckPos.toInt().coerceAtMost(totalFrames)
                     spliceCursor++
                     if (spliceCursor >= spliceFramesTotal) {
                         activeDeck = null
                         armedDeck = null
+                        outIsolatorWarmed = false
                         liveProgress = 0f
                         state = State.IDLE
                     }
@@ -409,9 +579,12 @@ class AuraMixAudioEngine {
     }
 
     private fun ensureIsolators(sampleRate: Int, channels: Int) {
-        if (outIsolator == null || inIsolator == null || eqSampleRate != sampleRate || eqChannels != channels) {
+        if (outIsolator == null || inIsolator == null || outSweepFilter == null || inSweepFilter == null || eqSampleRate != sampleRate || eqChannels != channels) {
             outIsolator = ThreeBandIsolator(sampleRate, channels)
             inIsolator = ThreeBandIsolator(sampleRate, channels)
+            outSweepFilter = SweepingDjFilter(sampleRate, channels)
+            inSweepFilter = SweepingDjFilter(sampleRate, channels)
+            outIsolatorWarmed = false
             eqSampleRate = sampleRate
             eqChannels = channels
         }

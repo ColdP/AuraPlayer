@@ -174,6 +174,10 @@ internal fun OneUiPlayerProgressSlider(
 
     val displayed = if (dragging) dragFraction else valueState
 
+    LaunchedEffect(enabled) {
+        if (!enabled) dragging = false
+    }
+
     Canvas(
         modifier = modifier.rainContact(track = trackThickness).playerScrubGesture(
             enabled = enabled,
@@ -189,7 +193,7 @@ internal fun OneUiPlayerProgressSlider(
                 dragFraction = next
                 onChangeState(next)
             },
-            onFinished = onFinishedState,
+            onFinished = { onFinishedState() },
         ),
     ) {
         val trackPx = trackThickness.toPx().coerceAtMost(size.height * 0.7f)

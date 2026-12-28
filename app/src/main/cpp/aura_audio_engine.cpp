@@ -549,6 +549,9 @@ struct EngineContext {
         }
 
         // 2. 64-bit internal DSP + Balance + Mono + ReplayGain + Anti-clipping + TPDF Dither
+        if (srcSampleRate != dsp.sampleRate()) {
+            dsp.updateSampleRate(srcSampleRate);
+        }
         float* mutablePtr = const_cast<float*>(stagePtr);
         dsp.processInterleavedFloat(mutablePtr, stretchedFrames, engCh);
 

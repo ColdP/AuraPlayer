@@ -119,7 +119,8 @@ internal class ProcessingAudioSink(
                     auraMix?.onSinkReset()
                     super.flush()
                 } else {
-                    val skipFrames = auraMix?.alignHandoff(presentationTimeUs, sampleRate) ?: 0
+                    val chunkFrames = (buffer.remaining() / frameSize).coerceAtLeast(1)
+                    val skipFrames = auraMix?.alignHandoff(presentationTimeUs, sampleRate, chunkFrames) ?: 0
                     val skipBytes = skipFrames * frameSize
                     if (skipBytes >= buffer.remaining()) {
                         // Entire buffer was pre-roll before our exact bridge handoff timestamp.
@@ -203,6 +204,7 @@ internal class ProcessingAudioSink(
 
     override fun flush() {
         if (auraMix?.shouldSuppressFlushForHandoff(lastDownstreamEndPtsUs) == true) {
+            auraMix.onHandoffFlushBoundary()
             pendingInput = null
             pendingOutput = null
             awaitingHandoffFirstBuffer = true
@@ -235,6 +237,6 @@ internal class ProcessingAudioSink(
     }
 
     companion object {
-        private const val HANDOFF_WATCHDOG_MS = 450L
+        private const val HANDOFF_WATCHDOG_MS = 3_000L
     }
 }

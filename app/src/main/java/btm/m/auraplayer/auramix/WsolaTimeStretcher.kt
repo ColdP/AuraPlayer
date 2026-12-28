@@ -17,6 +17,7 @@ object WsolaTimeStretcher {
         val pcm: FloatArray,
         val overlapFrames: Int,
         val consumedInputFrames: Int,
+        val tailPcm: FloatArray = FloatArray(0),
     )
 
     /**
@@ -64,7 +65,7 @@ object WsolaTimeStretcher {
         sampleRate: Int,
         targetOverlapFrames: Int,
         initialTempoRatio: Double,
-        glideStartProgress: Double = 0.76,
+        glideStartProgress: Double = 0.58,
     ): StretchedResult {
         val inFrames = input.size / 2
         val ratio = initialTempoRatio.coerceIn(0.80, 1.25)
@@ -141,10 +142,17 @@ object WsolaTimeStretcher {
 
         val finalFrames = min(outPos, outFrames)
         val consumedFrames = (lastGrainStart + hopOut).coerceIn(0, inFrames)
+        val tailAvailable = min(hopOut, (out.size / 2 - finalFrames).coerceAtLeast(0))
+        val tail = if (tailAvailable > 0) {
+            out.copyOfRange(finalFrames * 2, (finalFrames + tailAvailable) * 2)
+        } else {
+            FloatArray(0)
+        }
         return StretchedResult(
             pcm = out.copyOf(finalFrames * 2),
             overlapFrames = finalFrames,
             consumedInputFrames = consumedFrames,
+            tailPcm = tail,
         )
     }
 

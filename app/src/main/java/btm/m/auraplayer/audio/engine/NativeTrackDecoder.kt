@@ -334,6 +334,22 @@ class NativeTrackDecoder(
         }
     }
 
+    /**
+     * Pre-decodes up to [targetChunks] PCM chunks into [pcmQueue] ahead of playback promotion,
+     * discarding any pre-roll chunks strictly before [pendingSeekTargetUs].
+     */
+    fun warmUp(targetChunks: Int = 4) {
+        val goal = targetChunks.coerceAtLeast(1)
+        val kept = ArrayDeque<PcmChunk>(goal)
+        while (!released && kept.size < goal) {
+            val chunk = nextChunk() ?: break
+            kept.addLast(chunk)
+        }
+        while (kept.isNotEmpty()) {
+            pcmQueue.addFirst(kept.removeLast())
+        }
+    }
+
     /** Returns next decoded PCM chunk, or null when EOF is reached. */
     fun nextChunk(): PcmChunk? {
         while (!released) {

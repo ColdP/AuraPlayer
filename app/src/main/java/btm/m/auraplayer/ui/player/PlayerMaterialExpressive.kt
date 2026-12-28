@@ -128,6 +128,10 @@ internal fun MaterialWavyProgressSlider(
 
     val displayed = if (dragging) dragFraction else valueState
 
+    LaunchedEffect(enabled) {
+        if (!enabled) dragging = false
+    }
+
     Canvas(
         modifier = modifier
             .rainContact(track = 4.dp)
@@ -150,21 +154,28 @@ internal fun MaterialWavyProgressSlider(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    var completedNormally = false
                     dragging = true
                     dragFraction = (down.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onChangeState(dragFraction)
-                    var pressed = true
-                    while (pressed) {
-                        val event = awaitPointerEvent()
-                        val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
-                        pointer.consume()
-                        dragFraction = (pointer.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onChangeState(dragFraction)
-                        pressed = pointer.pressed
+                    try {
+                        var pressed = true
+                        while (pressed) {
+                            val event = awaitPointerEvent()
+                            val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                            pointer.consume()
+                            dragFraction = (pointer.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            onChangeState(dragFraction)
+                            pressed = pointer.pressed
+                        }
+                        completedNormally = true
+                    } finally {
+                        dragging = false
+                        if (completedNormally) {
+                            onFinishedState()
+                        }
                     }
-                    dragging = false
-                    onFinishedState()
                 }
             }
     ) {

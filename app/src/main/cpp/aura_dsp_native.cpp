@@ -227,6 +227,17 @@ void AuraDspNative::reset(int sampleRate, int channels) {
     configDirty_ = true;
 }
 
+void AuraDspNative::updateSampleRate(int sampleRate) {
+    const int sr = std::clamp(sampleRate, 8000, 384000);
+    if (sr == sampleRate_) return;
+    sampleRate_ = sr;
+    tpAttack_ = std::exp(-1.0 / (sampleRate_ * 0.0005));
+    tpRelease_ = std::exp(-1.0 / (sampleRate_ * 0.15));
+    rgPole_ = std::exp(-1.0 / (sampleRate_ * 0.020));
+    transitionFrames_ = std::max(1, static_cast<int>(sampleRate_ * 0.030));
+    configDirty_ = true;
+}
+
 void AuraDspNative::setConfig(const DspConfig& cfg) {
     desired_ = cfg;
     configDirty_ = true;

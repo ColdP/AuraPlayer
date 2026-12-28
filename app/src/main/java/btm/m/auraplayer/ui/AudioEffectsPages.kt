@@ -831,10 +831,10 @@ private fun decimal(v: Double) = String.format(Locale.ROOT, "%.1f", v)
         }
         item(key = "audio_engine") {
             Group(tr("audio_group_engine", "引擎与解码")) {
-                val engineModes = AudioEngineMode.entries
+                val engineModes = listOf(AudioEngineMode.AURA_NATIVE, AudioEngineMode.MEDIA3)
                 val engineModeLabels = listOf(
-                    tr("audio_engine_media3", "Media3 引擎（默认 · 稳定兼容）"),
-                    tr("audio_engine_aura_native", "Aura 原生引擎（AAudio / C++ 64位 DSP）"),
+                    tr("audio_engine_aura_native", "Aura 原生引擎（默认 · AAudio / C++ 64位 DSP）"),
+                    tr("audio_engine_media3", "Media3 引擎（稳定兼容）"),
                 )
                 SettingsHighlightItem("audio_engine_mode") {
                     GlassDropdownPreference(

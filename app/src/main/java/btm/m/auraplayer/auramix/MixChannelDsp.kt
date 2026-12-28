@@ -3,6 +3,8 @@ package btm.m.auraplayer.auramix
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
@@ -117,6 +119,136 @@ class ThreeBandIsolator(sampleRate: Int, channels: Int = 2) {
 }
 
 /**
+ * Zero-allocation gentle 2nd-order Butterworth sweeping DJ filter for `FILTER_SWEEP` transitions.
+ *
+ * Outgoing tracks warm down via a sweeping LPF (`18 kHz -> 700 Hz`), while incoming tracks bloom
+ * in via a sweeping HPF (`650 Hz -> 25 Hz`). Coefficients refresh at most every 64 frames or when
+ * cutoff changes > 1%, and endpoints blend seamlessly to pure dry signal (zero phase shift).
+ */
+class SweepingDjFilter(private val sampleRate: Int, channels: Int = 2) {
+    private val chCount = channels.coerceAtLeast(1)
+    private val lpf = DynamicBiquad(chCount)
+    private val hpf = DynamicBiquad(chCount)
+    private var lastLpfFreq = -1.0
+    private var lastHpfFreq = -1.0
+    private var framesSinceLpfUpdate = 64
+    private var framesSinceHpfUpdate = 64
+
+    fun reset() {
+        lpf.reset()
+        hpf.reset()
+        lastLpfFreq = -1.0
+        lastHpfFreq = -1.0
+        framesSinceLpfUpdate = 64
+        framesSinceHpfUpdate = 64
+    }
+
+    /**
+     * Applies a sweeping low-pass filter to the outgoing track.
+     * [amount] in `[0.0, 1.0]`: `0.0` = exact dry, `1.0` = warmed down to 700 Hz.
+     */
+    fun processOutgoingLowPass(x: Double, channel: Int, amount: Double): Double {
+        val a = amount.coerceIn(0.0, 1.0)
+        if (a <= 0.001) return x
+        val ch = channel.coerceIn(0, chCount - 1)
+        val freq = (18_000.0 * exp(ln(700.0 / 18_000.0) * a)).coerceIn(700.0, sampleRate * 0.44)
+        if (ch == 0) {
+            framesSinceLpfUpdate++
+            if (lastLpfFreq <= 0.0 || (framesSinceLpfUpdate >= 64 && abs(freq - lastLpfFreq) / lastLpfFreq > 0.01)) {
+                lpf.setLowPass(freq, sampleRate)
+                lastLpfFreq = freq
+                framesSinceLpfUpdate = 0
+            }
+        }
+        val wet = lpf.process(x, ch)
+        return if (a < 0.08) {
+            val w = a / 0.08
+            x * (1.0 - w) + wet * w
+        } else {
+            wet
+        }
+    }
+
+    /**
+     * Applies a sweeping high-pass filter to the incoming track.
+     * [amount] in `[0.0, 1.0]`: `1.0` = thinned to 650 Hz, `0.0` = exact dry (25 Hz wide open).
+     */
+    fun processIncomingHighPass(x: Double, channel: Int, amount: Double): Double {
+        val a = amount.coerceIn(0.0, 1.0)
+        if (a <= 0.001) return x
+        val ch = channel.coerceIn(0, chCount - 1)
+        val freq = (25.0 * exp(ln(650.0 / 25.0) * a)).coerceIn(25.0, sampleRate * 0.44)
+        if (ch == 0) {
+            framesSinceHpfUpdate++
+            if (lastHpfFreq <= 0.0 || (framesSinceHpfUpdate >= 64 && abs(freq - lastHpfFreq) / lastHpfFreq > 0.01)) {
+                hpf.setHighPass(freq, sampleRate)
+                lastHpfFreq = freq
+                framesSinceHpfUpdate = 0
+            }
+        }
+        val wet = hpf.process(x, ch)
+        return if (a < 0.08) {
+            val w = a / 0.08
+            x * (1.0 - w) + wet * w
+        } else {
+            wet
+        }
+    }
+
+    private class DynamicBiquad(channels: Int) {
+        private var b0 = 1.0
+        private var b1 = 0.0
+        private var b2 = 0.0
+        private var a1 = 0.0
+        private var a2 = 0.0
+        private val z1 = DoubleArray(channels)
+        private val z2 = DoubleArray(channels)
+
+        fun reset() {
+            z1.fill(0.0)
+            z2.fill(0.0)
+        }
+
+        fun setLowPass(freqHz: Double, sr: Int) {
+            val w = 2.0 * PI * freqHz.coerceAtMost(sr * 0.44) / sr.coerceAtLeast(1)
+            val cs = cos(w)
+            val alpha = sin(w) / (2.0 * BUTTERWORTH_Q)
+            val a0 = 1.0 + alpha
+            b0 = ((1.0 - cs) * 0.5) / a0
+            b1 = (1.0 - cs) / a0
+            b2 = b0
+            a1 = (-2.0 * cs) / a0
+            a2 = (1.0 - alpha) / a0
+        }
+
+        fun setHighPass(freqHz: Double, sr: Int) {
+            val w = 2.0 * PI * freqHz.coerceAtMost(sr * 0.44) / sr.coerceAtLeast(1)
+            val cs = cos(w)
+            val alpha = sin(w) / (2.0 * BUTTERWORTH_Q)
+            val a0 = 1.0 + alpha
+            b0 = ((1.0 + cs) * 0.5) / a0
+            b1 = (-(1.0 + cs)) / a0
+            b2 = b0
+            a1 = (-2.0 * cs) / a0
+            a2 = (1.0 - alpha) / a0
+        }
+
+        fun process(x: Double, ch: Int): Double {
+            val y = b0 * x + z1[ch]
+            val nz1 = b1 * x - a1 * y + z2[ch]
+            val nz2 = b2 * x - a2 * y
+            z1[ch] = if (abs(nz1) < 1e-24) 0.0 else nz1
+            z2[ch] = if (abs(nz2) < 1e-24) 0.0 else nz2
+            return y
+        }
+    }
+
+    companion object {
+        private val BUTTERWORTH_Q = 1.0 / sqrt(2.0)
+    }
+}
+
+/**
  * Evaluates smooth DJ-style 3-band EQ transition curves and transparent soft-knee limiting.
  */
 object MixChannelDsp {
@@ -141,20 +273,23 @@ object MixChannelDsp {
             }
             MixEqProfile.BASS_SWAP -> {
                 val swapCenter = bassSwapProgress.coerceIn(0.25, 0.75)
-                val swapHalf = 0.08
+                val swapHalf = 0.14
                 val swapP = ((p - (swapCenter - swapHalf)) / (swapHalf * 2.0)).coerceIn(0.0, 1.0)
                 val (lowOut, lowIn) = CrossfadeCurve.gains(swapP)
                 val (eqOut, eqIn) = CrossfadeCurve.gains(p)
 
-                // Gently duck overlapping mids when tracks are not harmonically close
-                val midDip = if (harmonicScore < 0.55) {
-                    val arch = kotlin.math.sin(p * PI)
-                    1.0 - 0.28 * arch
-                } else {
-                    1.0
+                val midDip = 1.0 - (if (harmonicScore < 0.55) 0.22 else 0.08) * sin(p * PI)
+
+                val highInP = smoothStep(0.0, 0.78, p)
+                val highOutP = smoothStep(0.22, 1.0, p)
+                var highIn = sin(highInP * PI * 0.5)
+                var highOut = cos(highOutP * PI * 0.5)
+                val highSumSq = highOut * highOut + highIn * highIn
+                if (highSumSq > 1.12) {
+                    val norm = sqrt(1.12 / highSumSq)
+                    highOut *= norm
+                    highIn *= norm
                 }
-                val highIn = smoothStep(0.0, 0.45, p) * 0.90 + eqIn * 0.10
-                val highOut = 1.0 - smoothStep(0.55, 1.0, p)
 
                 DualBandGains(
                     outGains = BandGains(lowOut, eqOut * midDip, highOut),
@@ -162,19 +297,19 @@ object MixChannelDsp {
                 )
             }
             MixEqProfile.FILTER_SWEEP -> {
-                // Outgoing warms down (highs roll off early, lows last longer);
-                // incoming blooms up (highs/air arrive first, bass arrives smoothly mid-way).
-                val outHigh = 1.0 - smoothStep(0.08, 0.65, p)
-                val outMid = 1.0 - smoothStep(0.25, 0.92, p)
-                val outLow = 1.0 - smoothStep(0.42, 1.0, p)
-
-                val inHigh = smoothStep(0.0, 0.55, p)
-                val inMid = smoothStep(0.18, 0.80, p)
-                val inLow = smoothStep(0.35, 0.95, p)
+                // Staggered equal-power 3-band curves keep perceived energy steady mid-mix:
+                // incoming highs/air bloom first, bass arrives smoothly after mids open up.
+                val outHigh = cos(smoothStep(0.04, 0.72, p) * PI * 0.5)
+                val inHigh = sin(smoothStep(0.0, 0.68, p) * PI * 0.5)
+                val outMid = cos(smoothStep(0.12, 0.90, p) * PI * 0.5)
+                val inMid = sin(smoothStep(0.10, 0.88, p) * PI * 0.5)
+                val outLow = cos(smoothStep(0.26, 0.96, p) * PI * 0.5)
+                val inLow = sin(smoothStep(0.24, 0.94, p) * PI * 0.5)
+                val midDip = 1.0 - (if (harmonicScore < 0.55) 0.16 else 0.06) * sin(p * PI)
 
                 DualBandGains(
-                    outGains = BandGains(outLow, outMid, outHigh),
-                    inGains = BandGains(inLow, inMid, inHigh),
+                    outGains = BandGains(outLow, outMid * midDip, outHigh),
+                    inGains = BandGains(inLow, inMid * midDip, inHigh),
                 )
             }
         }

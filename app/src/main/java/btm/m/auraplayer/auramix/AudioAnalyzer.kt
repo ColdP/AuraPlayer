@@ -10,6 +10,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import btm.m.auraplayer.audio.engine.NativeTrackDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -133,7 +134,80 @@ object AudioAnalyzer {
         knownDurationMs: Long = 0L,
         isMetered: Boolean = false,
     ): TrackMixProfile? = withContext(Dispatchers.IO) {
-        runCatching { decodeProfile(context, mediaId, uri, edge, dataSourceFactory, knownDurationMs, isMetered) }.getOrNull()
+        val codecProfile = runCatching {
+            decodeProfile(context, mediaId, uri, edge, dataSourceFactory, knownDurationMs, isMetered)
+        }.getOrNull()
+        if (codecProfile != null) return@withContext codecProfile
+        val factory = dataSourceFactory ?: return@withContext null
+        runCatching {
+            decodeProfileWithNativeDecoder(context, mediaId, uri, edge, factory, knownDurationMs, isMetered)
+        }.getOrNull()
+    }
+
+    @UnstableApi
+    private fun decodeProfileWithNativeDecoder(
+        context: Context,
+        mediaId: String,
+        uri: Uri,
+        edge: AudioEdge,
+        dataSourceFactory: DataSource.Factory,
+        knownDurationMs: Long,
+        isMetered: Boolean,
+    ): TrackMixProfile {
+        val decoder = NativeTrackDecoder(context, mediaId, uri, dataSourceFactory)
+        try {
+            check(decoder.open()) { "NATIVE_OPEN_FAILED" }
+            val durationUs = decoder.durationUs.takeIf { it > 0L } ?: (knownDurationMs * 1000L)
+            val totalDurationMs = (durationUs / 1000L).coerceAtLeast(knownDurationMs)
+            val decodeWhole = durationUs in 1L..SHORT_TRACK_US
+            val windowStartUs = when {
+                decodeWhole -> 0L
+                edge == AudioEdge.TAIL && durationUs > 0L -> (durationUs - TAIL_WINDOW_US).coerceAtLeast(0L)
+                else -> 0L
+            }
+            val windowEndUs = when {
+                decodeWhole -> durationUs
+                edge == AudioEdge.HEAD -> minOf(durationUs.takeIf { it > 0L } ?: HEAD_WINDOW_US, HEAD_WINDOW_US)
+                else -> durationUs
+            }
+            val maxWindowMs = if (isMetered && (uri.scheme == "aura" || uri.scheme == "http" || uri.scheme == "https")) {
+                30_000L
+            } else {
+                80_000L
+            }
+            if (windowStartUs > 0L) decoder.seekTo(windowStartUs / 1000L)
+            val windowOffsetMs = (windowStartUs / 1000L).coerceAtLeast(0L)
+            var sampleRate = decoder.outputSampleRate.coerceIn(8_000, 192_000)
+            var channels = decoder.outputChannels.coerceAtLeast(1)
+            var extractorObj = AudioFeatureExtractor(mediaId, sampleRate, channels, windowOffsetMs, totalDurationMs)
+            var scratch = FloatArray(0)
+            var decodedFrames = 0L
+
+            while (true) {
+                val chunk = decoder.nextChunk() ?: break
+                val sr = chunk.sampleRate.coerceIn(8_000, 192_000)
+                val ch = chunk.channels.coerceAtLeast(1)
+                if (sr != sampleRate || ch != channels) {
+                    sampleRate = sr
+                    channels = ch
+                    val chunkStartMs = chunk.timeUs.takeIf { it != C.TIME_UNSET }?.div(1000L)?.coerceAtLeast(0L) ?: windowOffsetMs
+                    extractorObj = AudioFeatureExtractor(mediaId, sampleRate, channels, chunkStartMs, totalDurationMs)
+                    decodedFrames = 0L
+                }
+                val chunkUs = chunk.timeUs
+                if (windowEndUs > 0L && chunkUs != C.TIME_UNSET && chunkUs >= windowEndUs) break
+                val data = chunk.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                val bps = NativeTrackDecoder.bytesPerSample(chunk.encoding)
+                val frames = data.remaining() / (bps * ch)
+                if (frames <= 0) continue
+                scratch = acceptPcm(data, extractorObj, chunk.encoding, ch, scratch)
+                decodedFrames += frames
+                if ((decodedFrames * 1000L) / sampleRate >= maxWindowMs) break
+            }
+            return extractorObj.finish()
+        } finally {
+            decoder.close()
+        }
     }
 
     @UnstableApi

@@ -94,4 +94,15 @@ class PresetEditingTest {
         assertTrue(restored.fade)
         assertTrue(restored.imported.isEmpty())
     }
+    @Test fun defaultAudioEngineIsAuraNativeAndMedia3RoundTrips() {
+        assertEquals(AudioEngineMode.AURA_NATIVE, EffectsState().audioEngineMode)
+        val fromEmpty = EffectsStateCodec.decode("{}")
+        assertEquals(AudioEngineMode.AURA_NATIVE, fromEmpty.audioEngineMode)
+        val explicitMedia3 = EffectsState(audioEngineMode = AudioEngineMode.MEDIA3)
+        val restored = EffectsStateCodec.decode(
+            EffectsStateCodec.encode(explicitMedia3),
+            EffectsStateCodec.encodeLibrary(explicitMedia3.imported),
+        )
+        assertEquals(AudioEngineMode.MEDIA3, restored.audioEngineMode)
+    }
 }

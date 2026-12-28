@@ -113,4 +113,100 @@ class AuraMixDspTest {
         assertEquals(MusicalKey(0, isMinor = false), profile.key)
         assertTrue(profile.keyConfidence >= 0.35)
     }
+
+    @Test fun bassSwapHighsStayWithinEnergyCeiling() {
+        for (step in 0..20) {
+            val p = step / 20.0
+            val g = MixChannelDsp.gains(MixEqProfile.BASS_SWAP, p)
+            val highSq = g.outGains.high * g.outGains.high + g.inGains.high * g.inGains.high
+            assertTrue("High energy exceeded ceiling at p=$p: $highSq", highSq <= 1.121)
+        }
+    }
+
+    @Test fun filterSweepMaintainsSmoothMidMixEnergy() {
+        val mid = MixChannelDsp.gains(MixEqProfile.FILTER_SWEEP, 0.50, harmonicScore = 0.80)
+        val lowEnergy = mid.outGains.low * mid.outGains.low + mid.inGains.low * mid.inGains.low
+        val midEnergy = mid.outGains.mid * mid.outGains.mid + mid.inGains.mid * mid.inGains.mid
+        val highEnergy = mid.outGains.high * mid.outGains.high + mid.inGains.high * mid.inGains.high
+        assertTrue("Expected steady low energy mid-sweep, got $lowEnergy", lowEnergy in 0.75..1.35)
+        assertTrue("Expected steady mid energy mid-sweep, got $midEnergy", midEnergy in 0.75..1.35)
+        assertTrue("Expected steady high energy mid-sweep, got $highEnergy", highEnergy in 0.75..1.35)
+    }
+
+    @Test fun sweepingDjFilterEndpointsAreExactDry() {
+        val filter = SweepingDjFilter(44_100, 2)
+        val x = 0.42
+        assertEquals(x, filter.processOutgoingLowPass(x, 0, 0.0), 0.0)
+        assertEquals(x, filter.processIncomingHighPass(x, 1, 0.0), 0.0)
+    }
+
+    @Test fun wsolaStretchReturnsNonEmptyColaTail() {
+        val sr = 22_050
+        val inFrames = sr * 4
+        val input = FloatArray(inFrames * 2)
+        for (i in 0 until inFrames) {
+            val s = (0.35 * sin(2.0 * PI * 330.0 * i / sr)).toFloat()
+            input[i * 2] = s
+            input[i * 2 + 1] = s
+        }
+        val result = WsolaTimeStretcher.stretchStereo(
+            input = input,
+            sampleRate = sr,
+            targetOverlapFrames = sr * 2,
+            initialTempoRatio = 1.05,
+        )
+        assertTrue("Expected non-empty COLA tailPcm", result.tailPcm.isNotEmpty())
+        assertTrue("Expected even stereo tailPcm", result.tailPcm.size % 2 == 0)
+    }
+
+    @Test fun alignHandoffHandlesMultiChunkPrerollWithoutPrematureSplice() {
+        val sr = 48_000
+        val overlapFrames = 10
+        val totalFrames = sr
+        val deck = PreparedMixDeck(
+            currentMediaId = "a",
+            nextMediaId = "b",
+            plan = TransitionPlan(
+                strategy = TransitionStrategy.CROSSFADE,
+                overlapMs = 1L,
+                fadeOutMs = 1L,
+                fadeInMs = 1L,
+                reason = "test",
+                fadeStartMs = 0L,
+                fadeEndMs = 1L,
+            ),
+            sampleRate = sr,
+            pcmStereo = FloatArray(totalFrames * 2),
+            overlapFrames = overlapFrames,
+            totalFrames = totalFrames,
+            mixOutStartUs = 0L,
+            handoffTrackBSourceUs = 1_000_000L,
+            nextGainLinear = 1.0,
+        )
+        val engine = AuraMixAudioEngine()
+        engine.armDeck(deck)
+        val buf = java.nio.ByteBuffer.allocate(overlapFrames * 2 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        engine.processAudioChunk(
+            chunk = buf,
+            chunkTimeUs = 0L,
+            encoding = androidx.media3.common.C.ENCODING_PCM_FLOAT,
+            channels = 2,
+            sampleRate = sr,
+            ptsIsSongTime = true,
+        )
+        assertTrue("Expected beginHandoff to succeed", engine.beginHandoff())
+
+        val chunkFrames = 2_400 // 50 ms at 48 kHz
+        val skip1 = engine.alignHandoff(firstTrackBPtsUs = 900_000L, sampleRate = sr, chunkFrames = chunkFrames)
+        assertEquals(chunkFrames, skip1)
+        assertEquals(AuraMixAudioEngine.State.HANDOFF_FLUSHED, engine.currentState)
+
+        val skip2 = engine.alignHandoff(firstTrackBPtsUs = 950_000L, sampleRate = sr, chunkFrames = chunkFrames)
+        assertEquals(chunkFrames, skip2)
+        assertEquals(AuraMixAudioEngine.State.HANDOFF_FLUSHED, engine.currentState)
+
+        val skip3 = engine.alignHandoff(firstTrackBPtsUs = 980_000L, sampleRate = sr, chunkFrames = chunkFrames)
+        assertEquals(960, skip3)
+        assertEquals(AuraMixAudioEngine.State.HANDOFF_SPLICING, engine.currentState)
+    }
 }

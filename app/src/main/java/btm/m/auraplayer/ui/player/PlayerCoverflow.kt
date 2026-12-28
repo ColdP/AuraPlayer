@@ -1394,7 +1394,11 @@ internal fun PlayerCoverflowStage(
                     }
 
                     val reflectionArt = if (isActiveTrack) {
-                        mixVisual?.toArtwork ?: song.artwork.ifBlank { track.artwork }
+                        if (mixVisual != null && mixVisual.progress >= 0.5f) {
+                            mixVisual.toArtwork.ifBlank { song.artwork.ifBlank { track.artwork } }
+                        } else {
+                            song.artwork.ifBlank { track.artwork }
+                        }
                     } else {
                         track.artwork
                     }

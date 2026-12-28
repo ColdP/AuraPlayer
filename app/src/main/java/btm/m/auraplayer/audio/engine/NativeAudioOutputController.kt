@@ -173,6 +173,7 @@ class NativeAudioOutputController(
     }
 
     fun start() = synchronized(lock) {
+        if (isPlaying && configuredSourceRate > 0) return
         isPlaying = true
         if (configuredSourceRate > 0) {
             startOutputLocked()
@@ -418,6 +419,18 @@ class NativeAudioOutputController(
     }
 
     fun outputSampleRate(): Int = configuredOutputRate.coerceAtLeast(48000)
+
+    fun isUsbExclusiveActive(): Boolean = synchronized(lock) {
+        useExternalSink && externalBackendLabel == "USB Exclusive" && usbStream?.isAlive == true
+    }
+
+    fun updateSourceSampleRateSeamless(sourceSampleRate: Int) = synchronized(lock) {
+        val safeRate = sourceSampleRate.coerceIn(8000, 384000)
+        if (safeRate != configuredSourceRate) {
+            configuredSourceRate = safeRate
+            publishTelemetryLocked(force = true)
+        }
+    }
 
     private fun syncDspAndEnhancementsLocked(force: Boolean) {
         val activeStyle = effects.activeSmartStyle

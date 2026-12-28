@@ -125,7 +125,7 @@ class AuraMixManager(
             val fadeStart = plan?.fadeStartMs
             if (plan != null && plan.enabled && fadeStart != null) {
                 val pos = main.currentPosition.coerceAtLeast(0L)
-                val leadWindowMs = 16_000L
+                val leadWindowMs = 30_000L
                 if (armedKey != key && prepareJob?.isActive != true && pos >= (fadeStart - leadWindowMs).coerceAtLeast(0L)) {
                     // Only prepare if user playback speed is close to normal (1.0x)
                     if (kotlin.math.abs(speed - 1f) <= 0.05f) {
@@ -226,10 +226,14 @@ class AuraMixManager(
                     targetSampleRate = targetSr,
                     dataSourceFactory = dataSourceFactory,
                     isMetered = metered,
+                    preferNativeDecoder = engine.mode == btm.m.auraplayer.audio.AudioEngineMode.AURA_NATIVE,
                 ) ?: return@launch
                 if (plannedKey != key || !main.playWhenReady || main.currentMediaItem?.mediaId != current.mediaId) return@launch
-                audioEngine.notifyTrackPosition(main.currentPosition.coerceAtLeast(0L))
                 audioEngine.armDeck(deck)
+                val nextIdx = main.nextMediaItemIndex
+                if (isQueuedNext(nextIdx, next.mediaId)) {
+                    engine.preloadNextForMix(nextIdx, next.mediaId, deck.handoffTrackBSourceMs)
+                }
                 armedKey = key
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -352,8 +356,7 @@ class AuraMixManager(
         reason: Int,
     ) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK) {
-            val isHandoffSeek = audioEngine.currentState == AuraMixAudioEngine.State.HANDOFF_FLUSHED ||
-                audioEngine.currentState == AuraMixAudioEngine.State.HANDOFF_SPLICING
+            val isHandoffSeek = audioEngine.isHandoffInProgress
             audioEngine.notifyTrackPosition(newPosition.positionMs.coerceAtLeast(0L))
             if (!isHandoffSeek) {
                 // User manually scrubbed — cancel any active/armed mix immediately.
@@ -406,6 +409,7 @@ class AuraMixManager(
         plannedPlan = null
         armedKey = null
         visualActive = false
+        engine.cancelMixPreload()
         audioEngine.cancel()
         settings.publishVisual(null)
         if (clearUpcoming) settings.publishUpcoming(null)

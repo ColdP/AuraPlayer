@@ -2650,6 +2650,17 @@ internal fun PlayerProgressSection(
     modifier: Modifier = Modifier,
 ) {
     var scrub by remember(song.key) { mutableStateOf<Float?>(null) }
+    val sliderEnabled = model.duration > 0 && !queueOpen
+    LaunchedEffect(sliderEnabled) {
+        if (!sliderEnabled) scrub = null
+    }
+    val commitScrub: () -> Unit = {
+        val target = scrub
+        scrub = null
+        if (target != null && model.duration > 0L) {
+            model.seekTo((target * model.duration).toLong())
+        }
+    }
     val value = scrub ?: if (model.duration > 0) model.position.toFloat() / model.duration else 0f
     val sliderMod = Modifier
         .padding(horizontal = horizontalInset)
@@ -2682,8 +2693,8 @@ internal fun PlayerProgressSection(
                     active = active && !queueOpen && controlsVisibility > .01f,
                     modifier = sliderMod,
                     onChange = { scrub = it },
-                    onFinished = { model.seekTo(((scrub ?: value) * model.duration).toLong()); scrub = null },
-                    enabled = model.duration > 0 && !queueOpen,
+                    onFinished = commitScrub,
+                    enabled = sliderEnabled,
                 )
             }
             expressive != null -> MaterialWavyProgressSlider(
@@ -2694,8 +2705,8 @@ internal fun PlayerProgressSection(
                 trackColor = expressive.surfaceContainerHighest.copy(alpha = if (expressive.dark) .55f else .85f),
                 modifier = sliderMod,
                 onChange = { scrub = it },
-                onFinished = { model.seekTo(((scrub ?: value) * model.duration).toLong()); scrub = null },
-                enabled = model.duration > 0 && !queueOpen,
+                onFinished = commitScrub,
+                enabled = sliderEnabled,
             )
             oneUi != null -> OneUiPlayerProgressSlider(
                 value = value,
@@ -2703,16 +2714,16 @@ internal fun PlayerProgressSection(
                 colors = oneUi,
                 modifier = sliderMod,
                 onChange = { scrub = it },
-                onFinished = { model.seekTo(((scrub ?: value) * model.duration).toLong()); scrub = null },
-                enabled = model.duration > 0 && !queueOpen,
+                onFinished = commitScrub,
+                enabled = sliderEnabled,
             )
             else -> PillSlider(
                 value = value,
                 label = tr("playback_progress", "播放进度"),
                 modifier = sliderMod,
                 onChange = { scrub = it },
-                onFinished = { model.seekTo(((scrub ?: value) * model.duration).toLong()); scrub = null },
-                enabled = model.duration > 0 && !queueOpen,
+                onFinished = commitScrub,
+                enabled = sliderEnabled,
                 inkColor = surfaceStyle.activeInk,
             )
         }
@@ -3329,6 +3340,22 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                   shadowVisibility: Float = 0f,
                   isDarkSurface: Boolean = true) {
     val progress = mixVisual?.progress?.coerceIn(0f, 1f)
+    val mixEased = progress?.let { p -> p * p * (3f - 2f * p) } ?: 0f
+    val context = LocalContext.current
+    var lastMixToArtwork by remember { mutableStateOf<String?>(null) }
+    var lastMixToTransitionKey by remember { mutableStateOf<String?>(null) }
+    if (mixVisual != null && mixVisual.toArtwork.isNotBlank()) {
+        lastMixToArtwork = mixVisual.toArtwork
+    }
+    LaunchedEffect(uri, transitionKey, mixVisual == null) {
+        if (mixVisual == null && lastMixToArtwork != null && uri == lastMixToArtwork) {
+            lastMixToTransitionKey = transitionKey
+            lastMixToArtwork = null
+        }
+    }
+    val baseUri = if (mixVisual != null) mixVisual.fromArtwork.ifBlank { uri } else uri
+    val baseTransitionKey = if (mixVisual != null) mixVisual.fromArtwork.ifBlank { transitionKey } else transitionKey
+    val allowBaseAnimate = animate && mixVisual == null && transitionKey != lastMixToTransitionKey
     val isGenerating = spatialActive && spatialState is SpatialCoverResolveState.Generating && mixVisual == null
     val generatingProgress = (spatialState as? SpatialCoverResolveState.Generating)?.progress ?: 0f
     val spatialAssets = (spatialState as? SpatialCoverResolveState.Ready)?.assets
@@ -3417,49 +3444,80 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                 .then(featherMask),
             contentAlignment = Alignment.Center,
         ) {
-        if (mixVisual == null) {
+        val hdrDatabase = playerHdrCoverDatabase(useHdrCover)
+        val hdrRevision = hdrDatabase?.gainRevision?.collectAsState()?.value
+        val hdrGeneration = remember(hdrDatabase, mixVisual?.toArtwork, hdrRevision) { hdrDatabase?.cacheGeneration }
+        val toReq: ImageRequest? = remember(mixVisual?.toArtwork, mixVisual?.toTitle, mixVisual?.toArtist, context, hdrDatabase, hdrGeneration) {
+            val mv = mixVisual ?: return@remember null
+            val targetArt = mv.toArtwork.takeIf(String::isNotBlank) ?: return@remember null
+            ImageRequest.Builder(context)
+                .data(targetArt)
+                .size(1600)
+                .precision(Precision.INEXACT)
+                .apply { applyPlayerHdrCover(hdrDatabase, hdrGeneration, HdrCoverLabel(mv.toTitle, mv.toArtist), targetArt) }
+                .build()
+        }
+        LaunchedEffect(toReq) {
+            if (toReq != null) {
+                runCatching { coil3.SingletonImageLoader.get(context).enqueue(toReq) }
+            }
+        }
+        val baseMixLayerModifier = if (mixVisual != null) {
+            Modifier.graphicsLayer {
+                val scale = 1f - 0.055f * mixEased
+                scaleX = scale
+                scaleY = scale
+                translationX = -size.width * 0.035f * mixEased
+                alpha = (1f - mixEased * mixEased * 0.85f).coerceIn(0f, 1f)
+            }
+        } else {
+            Modifier
+        }
+        // Keep AnimatedPlayerArtwork permanently mounted across mix start/end so Cover A never flashes.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(baseMixLayerModifier)
+                .then(
+                    if (coverBlurDp > 0.01f && mixVisual == null) {
+                        Modifier.clip(coverShape).blur(coverBlurDp.dp, BlurredEdgeTreatment(coverShape))
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
+            val advancedMaterial = btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current
+            val useFeatherBlur = feather > 0.01f && advancedMaterial && mixVisual == null
             Box(
                 Modifier
                     .fillMaxSize()
-                    .then(
-                        if (coverBlurDp > 0.01f) {
-                            Modifier.clip(coverShape).blur(coverBlurDp.dp, BlurredEdgeTreatment(coverShape))
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    .then(if (useFeatherBlur) Modifier.miuixLayerBackdrop(coverBackdrop) else Modifier),
             ) {
-                val advancedMaterial = btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current
-                val useFeatherBlur = feather > 0.01f && advancedMaterial
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .then(if (useFeatherBlur) Modifier.miuixLayerBackdrop(coverBackdrop) else Modifier),
-                ) {
-                    if (uri.isNotBlank()) {
-                        AnimatedPlayerArtwork(
-                            artwork = uri,
-                            transitionKey = transitionKey,
-                            animation = animation,
-                            enabled = animate,
-                            shape = coverShape,
-                            placeholderBackgroundColor = placeholderColor,
-                            slideDistancePx = slideDistancePx,
-                            onAspectRatioResolved = if (adaptIrregular) ({ measuredRatio = it }) else null,
-                            hdrEligible = useHdrCover,
-                            hdrLabel = hdrLabel,
-                        )
-                    } else if (showPlaceholderBackground) {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .clip(coverShape)
-                                .background(placeholderColor),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(painterResource(R.drawable.ic_player_queue), null, Modifier.fillMaxSize(.3f * PlayerIconScale), colorFilter = ColorFilter.tint(placeholderTint))
-                        }
+                if (baseUri.isNotBlank()) {
+                    AnimatedPlayerArtwork(
+                        artwork = baseUri,
+                        transitionKey = baseTransitionKey,
+                        animation = animation,
+                        enabled = allowBaseAnimate,
+                        shape = coverShape,
+                        placeholderBackgroundColor = placeholderColor,
+                        slideDistancePx = slideDistancePx,
+                        onAspectRatioResolved = if (adaptIrregular) ({ measuredRatio = it }) else null,
+                        hdrEligible = useHdrCover,
+                        hdrLabel = hdrLabel,
+                    )
+                } else if (showPlaceholderBackground) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(coverShape)
+                            .background(placeholderColor),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(painterResource(R.drawable.ic_player_queue), null, Modifier.fillMaxSize(.3f * PlayerIconScale), colorFilter = ColorFilter.tint(placeholderTint))
                     }
+                }
+                if (mixVisual == null) {
                     var motionMounted by remember { mutableStateOf(false) }
                     val shouldMountMotion = shouldMountMotionCoverVideo(
                         motionVideoPath = motionVideoPath,
@@ -3488,119 +3546,140 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                         }
                     }
                 }
-                if (useFeatherBlur) {
-                    val blurStripShape = if (immersiveHorizontal) {
-                        RoundedCornerShape(topEnd = topEndRadius, bottomEnd = bottomEndRadius)
-                    } else {
-                        RoundedCornerShape(bottomStart = bottomRadius, bottomEnd = bottomEndRadius)
-                    }
-                    Box(
-                        Modifier
-                            .align(if (immersiveHorizontal) Alignment.CenterEnd else Alignment.BottomCenter)
-                            .then(
-                                if (immersiveHorizontal) {
-                                    Modifier.fillMaxHeight().fillMaxWidth(0.46f)
-                                } else {
-                                    Modifier.fillMaxWidth().fillMaxHeight(0.46f)
-                                },
-                            )
-                            .clip(blurStripShape)
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            .progressiveTextureBlur(
-                                backdrop = coverBackdrop,
-                                shape = RectangleShape,
-                                blurRadius = 3.8f * feather,
-                                gradient = if (immersiveHorizontal) ProgressiveBlur.Right else ProgressiveBlur.Bottom,
-                            ).drawWithContent {
-                                drawContent()
-                                val blurStops = arrayOf(
-                                    0f to Color.Transparent,
-                                    0.826f to Color.White.copy(alpha = feather),
-                                    1f to Color.White.copy(alpha = feather),
-                                )
-                                drawRect(
-                                    if (immersiveHorizontal) Brush.horizontalGradient(*blurStops) else Brush.verticalGradient(*blurStops),
-                                    blendMode = BlendMode.DstIn,
-                                )
-                            },
-                    )
-                }
             }
-            if (progressOverlayAlpha > 0.01f) {
+            if (mixVisual != null) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .clip(coverShape)
-                        .background(Color.Black.copy(alpha = 0.36f * progressOverlayAlpha))
-                        .graphicsLayer { this.alpha = progressOverlayAlpha },
-                    contentAlignment = Alignment.Center,
+                        .background(Color.Black.copy(alpha = 0.22f * mixEased)),
+                )
+            }
+            if (useFeatherBlur) {
+                val blurStripShape = if (immersiveHorizontal) {
+                    RoundedCornerShape(topEnd = topEndRadius, bottomEnd = bottomEndRadius)
+                } else {
+                    RoundedCornerShape(bottomStart = bottomRadius, bottomEnd = bottomEndRadius)
+                }
+                Box(
+                    Modifier
+                        .align(if (immersiveHorizontal) Alignment.CenterEnd else Alignment.BottomCenter)
+                        .then(
+                            if (immersiveHorizontal) {
+                                Modifier.fillMaxHeight().fillMaxWidth(0.46f)
+                            } else {
+                                Modifier.fillMaxWidth().fillMaxHeight(0.46f)
+                            },
+                        )
+                        .clip(blurStripShape)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .progressiveTextureBlur(
+                            backdrop = coverBackdrop,
+                            shape = RectangleShape,
+                            blurRadius = 3.8f * feather,
+                            gradient = if (immersiveHorizontal) ProgressiveBlur.Right else ProgressiveBlur.Bottom,
+                        ).drawWithContent {
+                            drawContent()
+                            val blurStops = arrayOf(
+                                0f to Color.Transparent,
+                                0.826f to Color.White.copy(alpha = feather),
+                                1f to Color.White.copy(alpha = feather),
+                            )
+                            drawRect(
+                                if (immersiveHorizontal) Brush.horizontalGradient(*blurStops) else Brush.verticalGradient(*blurStops),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                )
+            }
+        }
+        if (mixVisual == null && progressOverlayAlpha > 0.01f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clip(coverShape)
+                    .background(Color.Black.copy(alpha = 0.36f * progressOverlayAlpha))
+                    .graphicsLayer { this.alpha = progressOverlayAlpha },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Text(
+                        tr("spatial_generating_label", "正在计算空间效果"),
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        "${(animatedGenProgress * 100f).roundToInt().coerceIn(0, 100)}%",
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Box(
+                        Modifier
+                            .width(120.dp)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.28f)),
                     ) {
-                        Text(
-                            tr("spatial_generating_label", "正在计算空间效果"),
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                        Text(
-                            "${(animatedGenProgress * 100f).roundToInt().coerceIn(0, 100)}%",
-                            color = Color.White.copy(alpha = 0.9f),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
                         Box(
                             Modifier
-                                .width(120.dp)
-                                .height(5.dp)
+                                .fillMaxWidth(animatedGenProgress.coerceIn(0.04f, 1f))
+                                .fillMaxHeight()
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.28f)),
-                        ) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth(animatedGenProgress.coerceIn(0.04f, 1f))
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.White),
-                            )
-                        }
+                                .background(Color.White),
+                        )
                     }
                 }
             }
-        } else {
-            val fromAlpha = 1f - progress!!
-            val toAlpha = progress
-            val context = LocalContext.current
-            val hdrDatabase = playerHdrCoverDatabase(useHdrCover)
-            val hdrRevision = hdrDatabase?.gainRevision?.collectAsState()?.value
-            val hdrGeneration = remember(hdrDatabase, mixVisual.fromArtwork, mixVisual.toArtwork, hdrRevision) { hdrDatabase?.cacheGeneration }
-            val fromReq = remember(mixVisual.fromArtwork, mixVisual.fromTitle, mixVisual.fromArtist, context, hdrDatabase, hdrGeneration) {
-                mixVisual.fromArtwork.takeIf(String::isNotBlank)?.let {
-                    ImageRequest.Builder(context).data(it).size(1600).precision(Precision.INEXACT)
-                        .apply { applyPlayerHdrCover(hdrDatabase, hdrGeneration, HdrCoverLabel(mixVisual.fromTitle, mixVisual.fromArtist), it) }
-                        .build()
+        }
+        if (mixVisual != null) {
+            val reveal = ((mixEased - 0.06f) / 0.94f).coerceIn(0f, 1f)
+            val revealEased = reveal * reveal * (3f - 2f * reveal)
+            val sheenAlpha = 0.11f * kotlin.math.sin(mixEased * kotlin.math.PI.toFloat())
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clip(coverShape)
+                    .graphicsLayer {
+                        val s = 1.055f - 0.055f * revealEased
+                        scaleX = s
+                        scaleY = s
+                        translationX = size.width * 0.035f * (1f - revealEased)
+                        alpha = revealEased
+                    },
+            ) {
+                if (toReq != null) {
+                    AsyncImage(toReq, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
             }
-            val toReq = remember(mixVisual.toArtwork, mixVisual.toTitle, mixVisual.toArtist, context, hdrDatabase, hdrGeneration) {
-                mixVisual.toArtwork.takeIf(String::isNotBlank)?.let {
-                    ImageRequest.Builder(context).data(it).size(1600).precision(Precision.INEXACT)
-                        .apply { applyPlayerHdrCover(hdrDatabase, hdrGeneration, HdrCoverLabel(mixVisual.toTitle, mixVisual.toArtist), it) }
-                        .build()
-                }
-            }
-            Box(Modifier.fillMaxSize().clip(coverShape).graphicsLayer { alpha = fromAlpha }.blur((progress * 26f).dp)) {
-                if (fromReq != null) AsyncImage(fromReq, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else if (uri.isNotBlank()) AnimatedPlayerArtwork(
-                    uri, transitionKey, animation, animate, shape = coverShape, placeholderBackgroundColor = placeholderColor,
-                    hdrEligible = useHdrCover, hdrLabel = hdrLabel,
+            if (sheenAlpha > 0.002f) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(coverShape)
+                        .drawWithContent {
+                            drawContent()
+                            val sweepX = size.width * (-0.35f + 1.7f * mixEased)
+                            val band = size.width * 0.42f
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colorStops = arrayOf(
+                                        0f to Color.Transparent,
+                                        0.5f to Color.White.copy(alpha = sheenAlpha),
+                                        1f to Color.Transparent,
+                                    ),
+                                    start = Offset(sweepX - band, 0f),
+                                    end = Offset(sweepX + band, size.height),
+                                ),
+                            )
+                        },
                 )
-            }
-            Box(Modifier.fillMaxSize().clip(coverShape).graphicsLayer { alpha = toAlpha }.blur(((1f - progress) * 26f).dp)) {
-                if (toReq != null) AsyncImage(toReq, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         }
         }
@@ -4166,12 +4245,17 @@ private fun PillSlider(value: Float, label: String, modifier: Modifier, onChange
     }.pointerInput(enabled) {
         if (enabled) awaitEachGesture {
             val down = awaitFirstDown(); down.consume(); change((down.position.x / size.width).coerceIn(0f, 1f))
-            var pressed = true
-            while (pressed) {
-                val event = awaitPointerEvent(); val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
-                pointer.consume(); change((pointer.position.x / size.width).coerceIn(0f, 1f)); pressed = pointer.pressed
+            var completedNormally = false
+            try {
+                var pressed = true
+                while (pressed) {
+                    val event = awaitPointerEvent(); val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                    pointer.consume(); change((pointer.position.x / size.width).coerceIn(0f, 1f)); pressed = pointer.pressed
+                }
+                completedNormally = true
+            } finally {
+                if (completedNormally) finish()
             }
-            finish()
         }
     }) {
         val thickness = min(8.dp.toPx(), size.height)

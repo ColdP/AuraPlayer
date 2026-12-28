@@ -121,6 +121,8 @@ public:
     AuraDspNative();
 
     void reset(int sampleRate, int channels);
+    int sampleRate() const { return sampleRate_; }
+    void updateSampleRate(int sampleRate);
     void setConfig(const DspConfig& cfg);
     void setEnhancements(float balance, bool monoDownmix, bool ditherEnabled, float replayGainLinear, float outputGainDb = 0.0f);
     void processInterleavedFloat(float* samples, int frames, int channels);

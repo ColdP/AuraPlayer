@@ -73,6 +73,7 @@ internal fun vibrantCoverGlowColor(palette: CorePalettes, isLightSurface: Boolea
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
+@Composable
 internal fun Modifier.playerScrubGesture(
     enabled: Boolean,
     displayedValue: Float,
@@ -80,36 +81,48 @@ internal fun Modifier.playerScrubGesture(
     onDragStateChange: (Boolean) -> Unit,
     onChange: (Float) -> Unit,
     onFinished: () -> Unit,
-): Modifier = semantics {
-    contentDescription = label
-    progressBarRangeInfo = ProgressBarRangeInfo(displayedValue.coerceIn(0f, 1f), 0f..1f)
-    if (enabled) {
-        setProgress { target ->
-            val clamped = target.coerceIn(0f, 1f)
-            onChange(clamped)
-            onFinished()
-            true
+): Modifier {
+    val currentOnDragStateChange by rememberUpdatedState(onDragStateChange)
+    val currentOnChange by rememberUpdatedState(onChange)
+    val currentOnFinished by rememberUpdatedState(onFinished)
+    return semantics {
+        contentDescription = label
+        progressBarRangeInfo = ProgressBarRangeInfo(displayedValue.coerceIn(0f, 1f), 0f..1f)
+        if (enabled) {
+            setProgress { target ->
+                val clamped = target.coerceIn(0f, 1f)
+                currentOnChange(clamped)
+                currentOnFinished()
+                true
+            }
+        } else {
+            disabled()
         }
-    } else {
-        disabled()
-    }
-}.pointerInput(enabled) {
-    if (!enabled) return@pointerInput
-    awaitEachGesture {
-        val down = awaitFirstDown()
-        down.consume()
-        onDragStateChange(true)
-        onChange((down.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
-        var pressed = true
-        while (pressed) {
-            val event = awaitPointerEvent()
-            val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
-            pointer.consume()
-            onChange((pointer.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
-            pressed = pointer.pressed
+    }.pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume()
+            var completedNormally = false
+            currentOnDragStateChange(true)
+            currentOnChange((down.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
+            try {
+                var pressed = true
+                while (pressed) {
+                    val event = awaitPointerEvent()
+                    val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                    pointer.consume()
+                    currentOnChange((pointer.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
+                    pressed = pointer.pressed
+                }
+                completedNormally = true
+            } finally {
+                currentOnDragStateChange(false)
+                if (completedNormally) {
+                    currentOnFinished()
+                }
+            }
         }
-        onDragStateChange(false)
-        onFinished()
     }
 }
 
@@ -274,6 +287,10 @@ internal fun GlowProgressSlider(
 
     val displayed = if (dragging) dragFraction else valueState
 
+    LaunchedEffect(enabled) {
+        if (!enabled) dragging = false
+    }
+
     val hdrPeakGain = if (enabled) LocalHdrControlPeakGain.current else 1f
     val rainTrack = if (style == GlowProgressStyle.ONE) {
         modifier.rainContact(track = 4.5.dp, waveThumb = oneThumbRadius)
@@ -293,7 +310,7 @@ internal fun GlowProgressSlider(
                 dragFraction = next
                 onChangeState(next)
             },
-            onFinished = onFinishedState,
+            onFinished = { onFinishedState() },
         ),
     ) {
         when (style) {

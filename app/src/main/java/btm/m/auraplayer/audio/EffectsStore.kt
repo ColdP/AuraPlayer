@@ -71,7 +71,7 @@ data class EffectsState(
     val alwaysPlay: Boolean = false,
     val antiClipping: Boolean = true,
     val decoderMode: AudioDecoderMode = AudioDecoderMode.FFMPEG_FIRST,
-    val audioEngineMode: AudioEngineMode = AudioEngineMode.MEDIA3,
+    val audioEngineMode: AudioEngineMode = AudioEngineMode.AURA_NATIVE,
     val nativeOutputMode: NativeOutputMode = NativeOutputMode.AAUDIO_HIFI_MUSIC,
     val nativeResamplerQuality: NativeResamplerQuality = NativeResamplerQuality.SINC_HIGH,
     val nativeTargetSampleRate: Int = 0,
