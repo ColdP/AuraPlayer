@@ -234,7 +234,7 @@ internal fun HomeProfileHeader(
         LocalBannerStyle.IMMERSIVE_GLASS -> {
             val surface = MiuixTheme.colorScheme.surface
             val dark = surface.luminance() < .5f
-            val glassBackdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+            val glassBackdrop = rememberAuraLayerBackdrop(surface)
             val topPad = if (immersiveTopPadding > 0.dp) immersiveTopPadding + 14.dp else 18.dp
             val horizontalPad = if (immersiveTopPadding > 0.dp) pageMargin else 0.dp
             val cardShape = RoundedCornerShape(resolveLocalBannerGlassCorner(22.dp, styleConfig.glassCorner))
@@ -250,7 +250,7 @@ internal fun HomeProfileHeader(
                     replayNonce = replayNonce,
                     backgroundStyle = styleConfig.backgroundStyle,
                     pullState = pullState,
-                    modifier = Modifier.matchParentSize().layerBackdrop(glassBackdrop),
+                    modifier = Modifier.matchParentSize().auraLayerBackdrop(glassBackdrop),
                 )
                 Box(
                     Modifier
@@ -260,7 +260,7 @@ internal fun HomeProfileHeader(
                         .clip(cardShape)
                         .then(
                             homeLiquidGlassModifier(
-                                backdrop = glassBackdrop,
+                                backdrop = glassBackdrop.backdrop,
                                 shape = cardShape,
                                 surface = surface,
                                 dark = dark,
@@ -284,7 +284,7 @@ internal fun HomeProfileHeader(
         LocalBannerStyle.GLASS_POSTER -> {
             val surface = MiuixTheme.colorScheme.surface
             val dark = surface.luminance() < .5f
-            val posterBackdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+            val posterBackdrop = rememberAuraLayerBackdrop(surface)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -293,7 +293,7 @@ internal fun HomeProfileHeader(
                     .clip(RoundedCornerShape(24.dp))
                     .then(clickModifier),
             ) {
-                Box(Modifier.matchParentSize().layerBackdrop(posterBackdrop)) {
+                Box(Modifier.matchParentSize().auraLayerBackdrop(posterBackdrop)) {
                     HomeBannerBackdrop(
                         bannerUri = bannerUri,
                         motionPlayMode = motionPlayMode,
@@ -310,7 +310,7 @@ internal fun HomeProfileHeader(
                         .clip(dockShape)
                         .then(
                             homeLiquidGlassModifier(
-                                backdrop = posterBackdrop,
+                                backdrop = posterBackdrop.backdrop,
                                 shape = dockShape,
                                 surface = surface,
                                 dark = dark,

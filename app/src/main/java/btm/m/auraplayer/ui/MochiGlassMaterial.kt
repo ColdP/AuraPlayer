@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -36,10 +37,21 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.requireGraphicsContext
+import androidx.compose.ui.node.requireLayoutCoordinates
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -53,8 +65,6 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
-import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
@@ -84,6 +94,192 @@ private val NoOpBackdropEffects: BackdropEffectScope.() -> Unit = {}
 internal fun Modifier.auraMochiLayerBackdrop(backdrop: LayerBackdrop): Modifier =
     mochiLayerBackdrop(backdrop)
 
+internal class AuraRecordOnce {
+    var replay: Boolean = false
+}
+
+internal class AuraLayerBackdrop(
+    val backdrop: LayerBackdrop,
+    internal val once: AuraRecordOnce,
+)
+
+private class AuraRecordOnceNode(var once: AuraRecordOnce) : Modifier.Node(), DrawModifierNode {
+    private var layer: GraphicsLayer? = null
+
+    override fun onAttach() {
+        layer = requireGraphicsContext().createGraphicsLayer()
+    }
+
+    override fun onDetach() {
+        layer?.let { requireGraphicsContext().releaseGraphicsLayer(it) }
+        layer = null
+    }
+
+    override fun ContentDrawScope.draw() {
+        val current = layer
+        if (current == null || size.width < 1f || size.height < 1f) {
+            drawContent()
+            return
+        }
+        if (!once.replay) {
+            current.record { this@draw.drawContent() }
+        }
+        drawLayer(current)
+    }
+}
+
+private data class AuraRecordOnceElement(
+    private val once: AuraRecordOnce,
+) : ModifierNodeElement<AuraRecordOnceNode>() {
+    override fun create(): AuraRecordOnceNode = AuraRecordOnceNode(once)
+
+    override fun update(node: AuraRecordOnceNode) {
+        node.once = once
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "auraRecordOnce"
+    }
+}
+
+/**
+ * Single-pass LayerBackdrop paired with Mochi's anchor registration so content
+ * is recorded once and replayed into the backdrop without a second draw pass.
+ */
+@Composable
+internal fun rememberAuraLayerBackdrop(background: Color? = null): AuraLayerBackdrop {
+    val bgState = rememberUpdatedState(background)
+    val once = remember { AuraRecordOnce() }
+    val layer = rememberLayerBackdrop {
+        bgState.value?.let { drawRect(it) }
+        once.replay = true
+        try {
+            drawContent()
+        } finally {
+            once.replay = false
+        }
+    }
+    return remember(layer, once) { AuraLayerBackdrop(layer, once) }
+}
+
+internal fun Modifier.auraLayerBackdrop(source: AuraLayerBackdrop): Modifier =
+    graphicsLayer()
+        .mochiLayerBackdrop(source.backdrop)
+        .then(AuraRecordOnceElement(source.once))
+
+private class MutableAnchorRef {
+    var coordinates: LayoutCoordinates? = null
+}
+
+private class MotionKeyedLayerBackdrop(
+    private val target: LayerBackdrop,
+    private val anchorRef: MutableAnchorRef,
+) : Backdrop, MotionKeyedBackdrop {
+    override val isCoordinatesDependent: Boolean get() = target.isCoordinatesDependent
+
+    override fun motionKey(coordinates: LayoutCoordinates, out: MutableList<Any>): Boolean {
+        val anchor = anchorRef.coordinates?.takeIf { it.isAttached } ?: return false
+        val local = runCatching { anchor.localPositionOf(coordinates, Offset.Zero) }.getOrNull() ?: return false
+        out.add(local)
+        return true
+    }
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+    ) {
+        with(target) { drawBackdrop(density, coordinates, layerBlock) }
+    }
+}
+
+private class CaptureOnlyBlurredBackdropNode(
+    var source: Backdrop,
+    var target: LayerBackdrop,
+    var blurRadiusPx: Float,
+    var backgroundColor: Color,
+    var anchorRef: MutableAnchorRef,
+) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
+    private var cachedBlurRadiusPx: Float = -1f
+    private var lastPosition: Offset = Offset.Unspecified
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        if (coordinates.isAttached) {
+            target.layerCoordinates = coordinates
+            anchorRef.coordinates = coordinates
+            val pos = coordinates.positionInWindow()
+            if (pos != lastPosition) {
+                lastPosition = pos
+                invalidateDraw()
+            }
+        }
+    }
+
+    override fun onDetach() {
+        target.layerCoordinates = null
+        anchorRef.coordinates = null
+        lastPosition = Offset.Unspecified
+        cachedBlurRadiusPx = -1f
+    }
+
+    override fun ContentDrawScope.draw() {
+        val width = ceil(size.width).toInt()
+        val height = ceil(size.height).toInt()
+        if (width < 1 || height < 1) return
+        val coords = (this@CaptureOnlyBlurredBackdropNode as DelegatableNode).requireLayoutCoordinates()
+        if (!coords.isAttached) return
+        target.layerCoordinates = coords
+        anchorRef.coordinates = coords
+        val radius = if (blurRadiusPx > 0.1f) blurRadiusPx else 0f
+        if (radius != cachedBlurRadiusPx) {
+            cachedBlurRadiusPx = radius
+            target.graphicsLayer.renderEffect = if (radius > 0f) {
+                BlurEffect(radius, radius, TileMode.Clamp)
+            } else {
+                null
+            }
+        }
+        target.graphicsLayer.clip = true
+        target.graphicsLayer.record(IntSize(width, height)) {
+            drawRect(backgroundColor)
+            with(source) { drawBackdrop(this@record, coords, null) }
+        }
+    }
+}
+
+private data class CaptureOnlyBlurredBackdropElement(
+    private val source: Backdrop,
+    private val target: LayerBackdrop,
+    private val blurRadiusPx: Float,
+    private val backgroundColor: Color,
+    private val anchorRef: MutableAnchorRef,
+) : ModifierNodeElement<CaptureOnlyBlurredBackdropNode>() {
+    override fun create(): CaptureOnlyBlurredBackdropNode =
+        CaptureOnlyBlurredBackdropNode(source, target, blurRadiusPx, backgroundColor, anchorRef)
+
+    override fun update(node: CaptureOnlyBlurredBackdropNode) {
+        val changed = node.source != source ||
+            node.target != target ||
+            node.blurRadiusPx != blurRadiusPx ||
+            node.backgroundColor != backgroundColor ||
+            node.anchorRef != anchorRef
+        if (node.target != target) {
+            node.target.layerCoordinates = null
+            node.anchorRef.coordinates = null
+        }
+        node.source = source
+        node.target = target
+        node.blurRadiusPx = blurRadiusPx
+        node.backgroundColor = backgroundColor
+        node.anchorRef = anchorRef
+        if (changed) node.invalidateDraw()
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "captureOnlyBlurredBackdrop"
+    }
+}
+
 private fun Shape.mochiCornerRadiusPx(size: Size, direction: LayoutDirection, density: Density): Float = when (this) {
     RectangleShape -> 0f
     CircleShape, MochiCapsule -> size.minDimension * .5f
@@ -109,7 +305,7 @@ private fun Shape.mochiCornerRadiusPx(size: Size, direction: LayoutDirection, de
 
 private class MochiWrappedBackdrop(
     private val backdrop: Backdrop,
-    private val surfaceTransform: (GraphicsLayerScope.() -> Unit)?,
+    var surfaceTransform: (GraphicsLayerScope.() -> Unit)?,
     private val blurLayer: GraphicsLayer?,
     private val extraBlurPercent: Int,
 ) : Backdrop, MotionKeyedBackdrop {
@@ -156,13 +352,21 @@ internal fun rememberMochiNavigationBackdrop(
     if (blurPercent <= 0 && backdrop is LayerBackdrop) {
         return remember(backdrop) { MochiBackdrop(backdrop) }
     }
-    val source = rememberMochiBackdrop(background = MiuixTheme.colorScheme.surface)
+    val target = rememberLayerBackdrop()
+    val anchorRef = remember { MutableAnchorRef() }
+    val backgroundColor = MiuixTheme.colorScheme.surface
     Box(
         modifier.navigationBackdropSample(
-            backdrop, blurPercent, width, height, Modifier.mochiBackdropSource(source),
-        )
+            source = backdrop,
+            target = target,
+            blurPercent = blurPercent,
+            width = width,
+            height = height,
+            backgroundColor = backgroundColor,
+            anchorRef = anchorRef,
+        ),
     )
-    return source
+    return remember(target) { MochiBackdrop(target) }
 }
 
 @Composable
@@ -175,21 +379,31 @@ internal fun NavigationBlurredBackdrop(
 ): Backdrop {
     if (blurPercent <= 0) return backdrop
     val blurredPage = rememberLayerBackdrop()
+    val anchorRef = remember { MutableAnchorRef() }
+    val backgroundColor = MiuixTheme.colorScheme.surface
     Box(
         modifier.navigationBackdropSample(
-            backdrop, blurPercent, width, height, Modifier.mochiLayerBackdrop(blurredPage),
-        )
+            source = backdrop,
+            target = blurredPage,
+            blurPercent = blurPercent,
+            width = width,
+            height = height,
+            backgroundColor = backgroundColor,
+            anchorRef = anchorRef,
+        ),
     )
-    return blurredPage
+    return remember(blurredPage, anchorRef) { MotionKeyedLayerBackdrop(blurredPage, anchorRef) }
 }
 
 @Composable
 private fun Modifier.navigationBackdropSample(
-    backdrop: Backdrop,
+    source: Backdrop,
+    target: LayerBackdrop,
     blurPercent: Int,
     width: Dp,
     height: Dp,
-    capture: Modifier,
+    backgroundColor: Color = MiuixTheme.colorScheme.surface,
+    anchorRef: MutableAnchorRef,
 ): Modifier {
     val density = LocalDensity.current
     // Size the overscan margin to Mochi's actual lens reach (+12dp headroom for press/stretch)
@@ -199,16 +413,10 @@ private fun Modifier.navigationBackdropSample(
         (ceil(reach) + 12f).dp
     }
     val blurRadiusPx = if (blurPercent <= 0) 0f else with(density) { (4.2f * blurPercent / 100f).dp.toPx() }
-    val blurEffects = remember(blurRadiusPx) {
-        if (blurRadiusPx <= 0f) NoOpBackdropEffects
-        else { scope: BackdropEffectScope -> scope.blur(blurRadiusPx) }
-    }
     return size(width, height)
         .wrapContentSize(unbounded = true)
         .requiredSize(width + samplePadding * 2, height + samplePadding * 2)
-        .alpha(0f)
-        .then(capture)
-        .drawPlainBackdrop(backdrop, shape = RectangleShapeProvider, effects = blurEffects)
+        .then(CaptureOnlyBlurredBackdropElement(source, target, blurRadiusPx, backgroundColor, anchorRef))
 }
 
 @Composable
@@ -324,9 +532,13 @@ internal fun Modifier.mochiGlassBackdrop(
     // The V27 renderer owns its lens. Sample a blurred recording when the app blur is customized.
     val extraBlurPercent = (parameters.blur - 100).coerceAtLeast(0)
     val blurLayer = if (extraBlurPercent > 0) rememberGraphicsLayer() else null
-    val source = remember(backdrop, layerBlock, blurLayer, extraBlurPercent) {
-        if (layerBlock == null && blurLayer == null) backdrop
+    val hasLayerBlock = layerBlock != null
+    val source = remember(backdrop, hasLayerBlock, blurLayer, extraBlurPercent) {
+        if (!hasLayerBlock && blurLayer == null) backdrop
         else MochiWrappedBackdrop(backdrop, layerBlock, blurLayer, extraBlurPercent)
+    }
+    if (source is MochiWrappedBackdrop) {
+        source.surfaceTransform = layerBlock
     }
     val frameProvider = remember(shape, density, direction, look, effectiveAlpha, effectiveShadow) {
         var lastSize = Size.Unspecified

@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import btm.m.auraplayer.data.LocalAudioArtwork
+import btm.m.auraplayer.data.UiVisualCacheStore
 import coil3.Image
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -41,16 +42,52 @@ import kotlin.math.*
 private const val DEFAULT_ARTWORK_SEED = 0xFF6750A4.toInt()
 private const val ARTWORK_SEED_CACHE_LIMIT = 512
 private const val ALBUM_SEED_CACHE_LIMIT = 256
+private const val RECENT_EXACT_KEY_LIMIT = 256
+private const val RECENT_ALBUM_KEY_LIMIT = 128
+private const val LOCAL_ART_SCHEME_PREFIX = "${LocalAudioArtwork.SCHEME}://"
+private const val THUMBNAIL_KEY_PREFIX = "aura-art-thumbnail:v1:"
 private val artworkSeedCache = LinkedHashMap<String, Int>(64, 0.75f, true)
 private val albumArtSeedCache = LinkedHashMap<String, Int>(64, 0.75f, true)
 private val oklabArtworkSeedCache = LinkedHashMap<String, Int>(64, 0.75f, true)
 private val oklabAlbumArtSeedCache = LinkedHashMap<String, Int>(64, 0.75f, true)
+private val recentExactKeyCache = LinkedHashMap<String, MemoryCache.Key>(64, 0.75f, true)
+private val recentAlbumKeyCache = LinkedHashMap<String, MemoryCache.Key>(64, 0.75f, true)
 
 internal data class CachedArtworkMemoryEntry(
     val key: MemoryCache.Key,
     val image: Image,
     val exactUriMatch: Boolean,
 )
+
+private fun rememberRecentKey(
+    cache: LinkedHashMap<String, MemoryCache.Key>,
+    limit: Int,
+    lookupKey: String,
+    memoryKey: MemoryCache.Key,
+) {
+    synchronized(cache) {
+        cache[lookupKey] = memoryKey
+        while (cache.size > limit) {
+            val oldest = cache.entries.firstOrNull()?.key ?: break
+            cache.remove(oldest)
+        }
+    }
+}
+
+private fun validateMemoryEntry(
+    cache: MemoryCache,
+    key: MemoryCache.Key,
+    exactUriMatch: Boolean,
+    requireSoftwareBitmap: Boolean,
+): CachedArtworkMemoryEntry? {
+    if (key.isPlayerHdrCover()) return null
+    val image = cache[key]?.image ?: return null
+    if (requireSoftwareBitmap) {
+        val bitmap = runCatching { image.toBitmap() }.getOrNull() ?: return null
+        if (bitmap.config == Bitmap.Config.HARDWARE) return null
+    }
+    return CachedArtworkMemoryEntry(key, image, exactUriMatch)
+}
 
 internal fun findCachedArtworkMemoryEntry(
     imageLoader: ImageLoader,
@@ -59,7 +96,43 @@ internal fun findCachedArtworkMemoryEntry(
 ): CachedArtworkMemoryEntry? {
     if (artwork.isBlank()) return null
     val cache = imageLoader.memoryCache ?: return null
-    val targetAlbumArt = LocalAudioArtwork.parse(artwork)?.albumArtUri?.takeIf { it.isNotBlank() }
+
+    // Fast O(1) exact and thumbnail lookups before falling back to scanning cache keys.
+    validateMemoryEntry(cache, MemoryCache.Key(artwork), exactUriMatch = true, requireSoftwareBitmap)?.let {
+        return it
+    }
+    val cachedExactKey = synchronized(recentExactKeyCache) { recentExactKeyCache[artwork] }
+    if (cachedExactKey != null) {
+        validateMemoryEntry(cache, cachedExactKey, exactUriMatch = true, requireSoftwareBitmap)?.let {
+            return it
+        }
+        synchronized(recentExactKeyCache) {
+            if (recentExactKeyCache[artwork] == cachedExactKey) recentExactKeyCache.remove(artwork)
+        }
+    }
+    val thumbKey = MemoryCache.Key(THUMBNAIL_KEY_PREFIX + artwork)
+    validateMemoryEntry(cache, thumbKey, exactUriMatch = true, requireSoftwareBitmap)?.let {
+        rememberRecentKey(recentExactKeyCache, RECENT_EXACT_KEY_LIMIT, artwork, thumbKey)
+        return it
+    }
+
+    val targetAlbumArt = if (artwork.startsWith(LOCAL_ART_SCHEME_PREFIX)) {
+        LocalAudioArtwork.parse(artwork)?.albumArtUri?.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+    if (targetAlbumArt != null) {
+        val cachedAlbumKey = synchronized(recentAlbumKeyCache) { recentAlbumKeyCache[targetAlbumArt] }
+        if (cachedAlbumKey != null) {
+            validateMemoryEntry(cache, cachedAlbumKey, exactUriMatch = false, requireSoftwareBitmap)?.let {
+                return it
+            }
+            synchronized(recentAlbumKeyCache) {
+                if (recentAlbumKeyCache[targetAlbumArt] == cachedAlbumKey) recentAlbumKeyCache.remove(targetAlbumArt)
+            }
+        }
+    }
+
     var bestExact: CachedArtworkMemoryEntry? = null
     var bestExactArea = -1
     var bestAlbum: CachedArtworkMemoryEntry? = null
@@ -69,6 +142,7 @@ internal fun findCachedArtworkMemoryEntry(
         val keyUri = key.key
         val exact = keyUri == artwork
         val albumMatch = !exact && targetAlbumArt != null &&
+            keyUri.startsWith(LOCAL_ART_SCHEME_PREFIX) &&
             LocalAudioArtwork.parse(keyUri)?.albumArtUri == targetAlbumArt
         if (!exact && !albumMatch) continue
         val image = cache[key]?.image ?: continue
@@ -87,7 +161,15 @@ internal fun findCachedArtworkMemoryEntry(
             bestAlbum = CachedArtworkMemoryEntry(key, image, exactUriMatch = false)
         }
     }
-    return bestExact ?: bestAlbum
+    if (bestExact != null) {
+        rememberRecentKey(recentExactKeyCache, RECENT_EXACT_KEY_LIMIT, artwork, bestExact.key)
+        return bestExact
+    }
+    if (bestAlbum != null && targetAlbumArt != null) {
+        rememberRecentKey(recentAlbumKeyCache, RECENT_ALBUM_KEY_LIMIT, targetAlbumArt, bestAlbum.key)
+        return bestAlbum
+    }
+    return null
 }
 
 private fun cachedInitialArtworkSeed(artwork: String, useOklab: Boolean = false): Int? {
@@ -97,7 +179,21 @@ private fun cachedInitialArtworkSeed(artwork: String, useOklab: Boolean = false)
     synchronized(primaryCache) {
         primaryCache[artwork]?.let { return it }
     }
-    val albumArt = LocalAudioArtwork.parse(artwork)?.albumArtUri?.takeIf { it.isNotBlank() } ?: return null
+    UiVisualCacheStore.getArtworkSeed(artwork, useOklab)?.let { persisted ->
+        synchronized(primaryCache) {
+            primaryCache[artwork] = persisted
+            while (primaryCache.size > ARTWORK_SEED_CACHE_LIMIT) {
+                val first = primaryCache.entries.firstOrNull()?.key ?: break
+                primaryCache.remove(first)
+            }
+        }
+        return persisted
+    }
+    val albumArt = if (artwork.startsWith(LOCAL_ART_SCHEME_PREFIX)) {
+        LocalAudioArtwork.parse(artwork)?.albumArtUri?.takeIf { it.isNotBlank() }
+    } else {
+        null
+    } ?: return null
     return synchronized(albumCache) { albumCache[albumArt] }
 }
 
@@ -112,12 +208,15 @@ private fun recordArtworkSeed(artwork: String, seed: Int, useOklab: Boolean = fa
             primaryCache.remove(first)
         }
     }
-    LocalAudioArtwork.parse(artwork)?.albumArtUri?.takeIf { it.isNotBlank() }?.let { albumArt ->
-        synchronized(albumCache) {
-            albumCache[albumArt] = seed
-            while (albumCache.size > ALBUM_SEED_CACHE_LIMIT) {
-                val first = albumCache.entries.firstOrNull()?.key ?: break
-                albumCache.remove(first)
+    UiVisualCacheStore.putArtworkSeed(artwork, seed, useOklab)
+    if (artwork.startsWith(LOCAL_ART_SCHEME_PREFIX)) {
+        LocalAudioArtwork.parse(artwork)?.albumArtUri?.takeIf { it.isNotBlank() }?.let { albumArt ->
+            synchronized(albumCache) {
+                albumCache[albumArt] = seed
+                while (albumCache.size > ALBUM_SEED_CACHE_LIMIT) {
+                    val first = albumCache.entries.firstOrNull()?.key ?: break
+                    albumCache.remove(first)
+                }
             }
         }
     }
@@ -171,6 +270,17 @@ internal fun rememberPlayerArtworkColorSeed(artwork: String, useOklab: Boolean):
         val primaryCache = if (useOklab) oklabArtworkSeedCache else artworkSeedCache
         synchronized(primaryCache) { primaryCache[artwork] }?.let {
             value = it
+            return@produceState
+        }
+        UiVisualCacheStore.getArtworkSeed(artwork, useOklab)?.let { persisted ->
+            synchronized(primaryCache) {
+                primaryCache[artwork] = persisted
+                while (primaryCache.size > ARTWORK_SEED_CACHE_LIMIT) {
+                    val first = primaryCache.entries.firstOrNull()?.key ?: break
+                    primaryCache.remove(first)
+                }
+            }
+            value = persisted
             return@produceState
         }
         val imageLoader = SingletonImageLoader.get(context)
@@ -234,6 +344,17 @@ internal fun rememberSmoothArtworkColorSeed(
         val primaryCache = if (useOklab) oklabArtworkSeedCache else artworkSeedCache
         synchronized(primaryCache) { primaryCache[artwork] }?.let {
             seed = it
+            return@LaunchedEffect
+        }
+        UiVisualCacheStore.getArtworkSeed(artwork, useOklab)?.let { persisted ->
+            synchronized(primaryCache) {
+                primaryCache[artwork] = persisted
+                while (primaryCache.size > ARTWORK_SEED_CACHE_LIMIT) {
+                    val first = primaryCache.entries.firstOrNull()?.key ?: break
+                    primaryCache.remove(first)
+                }
+            }
+            seed = persisted
             return@LaunchedEffect
         }
         val imageLoader = SingletonImageLoader.get(context)

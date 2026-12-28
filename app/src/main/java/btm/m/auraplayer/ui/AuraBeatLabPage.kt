@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -168,7 +169,9 @@ private class RhythmGameEngine(initialBest: Int) {
             ring.progress += dt * 3.1f
             if (ring.progress >= 1f) ring.alive = false
         }
-        rings.removeAll { !it.alive }
+        for (i in rings.lastIndex downTo 0) {
+            if (!rings[i].alive) rings.removeAt(i)
+        }
 
         if (!running) return
         elapsedSec += dt
@@ -214,7 +217,9 @@ private class RhythmGameEngine(initialBest: Int) {
                 note.alive = false
             }
         }
-        notes.removeAll { !it.alive }
+        for (i in notes.lastIndex downTo 0) {
+            if (!notes[i].alive) notes.removeAt(i)
+        }
     }
 
     private fun spawnNote(lane: Int) {
@@ -492,6 +497,27 @@ private fun RhythmCatcherSection(
             secondaryAccent,
         )
     }
+    // Precompute per-lane colors and normalized vertical brushes to avoid per-frame allocations at 120 Hz.
+    val noteOuterColors = remember(laneColors) { Array(LANE_COUNT) { laneColors[it].copy(alpha = 0.34f) } }
+    val noteInnerColors = remember(laneColors) { Array(LANE_COUNT) { lerp(laneColors[it], Color.White, 0.38f) } }
+    val trailBrushes = remember(laneColors) {
+        Array(LANE_COUNT) { lane ->
+            Brush.verticalGradient(
+                listOf(Color.Transparent, laneColors[lane].copy(alpha = 0.55f)),
+                startY = 0f,
+                endY = 1f,
+            )
+        }
+    }
+    val flashBrushes = remember(laneColors) {
+        Array(LANE_COUNT) { lane ->
+            Brush.verticalGradient(
+                listOf(Color.Transparent, laneColors[lane]),
+                startY = 0f,
+                endY = 1f,
+            )
+        }
+    }
 
     var frameTick by remember { mutableIntStateOf(0) }
     var runningUi by remember { mutableStateOf(false) }
@@ -593,36 +619,59 @@ private fun RhythmCatcherSection(
                 val _tick = frameTick
                 val laneW = size.width / LANE_COUNT
                 val hitY = size.height * HIT_LINE_FRAC
+                val padInset = 10.dp.toPx()
+                val padW = (laneW - 20.dp.toPx()).coerceAtLeast(8f)
+                val padH = 18.dp.toPx()
+                val padCorner = CornerRadius(9.dp.toPx(), 9.dp.toPx())
+                val trailH = 44.dp.toPx()
+                val trailW = laneW * 0.60f
+                val outerW = laneW * 0.76f
+                val outerH = 22.dp.toPx()
+                val outerHalfH = 11.dp.toPx()
+                val outerCorner = CornerRadius(11.dp.toPx(), 11.dp.toPx())
+                val innerW = laneW * 0.62f
+                val innerH = 14.dp.toPx()
+                val innerHalfH = 7.dp.toPx()
+                val innerCorner = CornerRadius(7.dp.toPx(), 7.dp.toPx())
+                val flashTop = size.height * 0.2f
+                val flashH = size.height * 0.8f
+                val lineStroke = 1.dp.toPx()
+                val unitTrailCorner = CornerRadius(
+                    10.dp.toPx() / trailW.coerceAtLeast(1f),
+                    10.dp.toPx() / trailH.coerceAtLeast(1f),
+                )
 
                 // Lane backgrounds & flash
                 for (lane in 0 until LANE_COUNT) {
                     val left = lane * laneW
                     val flash = engine.laneFlash[lane]
                     if (flash > 0.01f) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                listOf(Color.Transparent, laneColors[lane].copy(alpha = flash * 0.28f)),
-                                startY = size.height * 0.2f,
-                                endY = size.height,
-                            ),
-                            topLeft = Offset(left, 0f),
-                            size = Size(laneW, size.height),
-                        )
+                        withTransform({
+                            translate(left, flashTop)
+                            scale(laneW, flashH, Offset.Zero)
+                        }) {
+                            drawRect(
+                                brush = flashBrushes[lane],
+                                topLeft = Offset.Zero,
+                                size = Size(1f, 1f),
+                                alpha = flash * 0.28f,
+                            )
+                        }
                     }
                     if (lane > 0) {
                         drawLine(
                             color = Color.White.copy(alpha = 0.07f),
                             start = Offset(left, 0f),
                             end = Offset(left, size.height),
-                            strokeWidth = 1.dp.toPx(),
+                            strokeWidth = lineStroke,
                         )
                     }
                     // Receptor pad at hit line
                     drawRoundRect(
                         color = laneColors[lane].copy(alpha = 0.16f + flash * 0.45f),
-                        topLeft = Offset(left + 10.dp.toPx(), hitY - 9.dp.toPx()),
-                        size = Size((laneW - 20.dp.toPx()).coerceAtLeast(8f), 18.dp.toPx()),
-                        cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx()),
+                        topLeft = Offset(left + padInset, hitY - 9.dp.toPx()),
+                        size = Size(padW, padH),
+                        cornerRadius = padCorner,
                     )
                 }
 
@@ -637,31 +686,31 @@ private fun RhythmCatcherSection(
                 // Falling notes with luminous trails
                 for (note in engine.notes) {
                     if (!note.alive) continue
-                    val cx = (note.lane + 0.5f) * laneW
+                    val lane = note.lane
+                    val cx = (lane + 0.5f) * laneW
                     val cy = note.y * size.height
-                    val c = laneColors[note.lane]
-                    val trailH = 44.dp.toPx()
+                    withTransform({
+                        translate(cx - trailW * 0.5f, cy - trailH)
+                        scale(trailW, trailH, Offset.Zero)
+                    }) {
+                        drawRoundRect(
+                            brush = trailBrushes[lane],
+                            topLeft = Offset.Zero,
+                            size = Size(1f, 1f),
+                            cornerRadius = unitTrailCorner,
+                        )
+                    }
                     drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            listOf(Color.Transparent, c.copy(alpha = 0.55f)),
-                            startY = cy - trailH,
-                            endY = cy,
-                        ),
-                        topLeft = Offset(cx - laneW * 0.30f, cy - trailH),
-                        size = Size(laneW * 0.60f, trailH),
-                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                        color = noteOuterColors[lane],
+                        topLeft = Offset(cx - outerW * 0.5f, cy - outerHalfH),
+                        size = Size(outerW, outerH),
+                        cornerRadius = outerCorner,
                     )
                     drawRoundRect(
-                        color = c.copy(alpha = 0.34f),
-                        topLeft = Offset(cx - laneW * 0.38f, cy - 11.dp.toPx()),
-                        size = Size(laneW * 0.76f, 22.dp.toPx()),
-                        cornerRadius = CornerRadius(11.dp.toPx(), 11.dp.toPx()),
-                    )
-                    drawRoundRect(
-                        color = lerp(c, Color.White, 0.38f),
-                        topLeft = Offset(cx - laneW * 0.31f, cy - 7.dp.toPx()),
-                        size = Size(laneW * 0.62f, 14.dp.toPx()),
-                        cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx()),
+                        color = noteInnerColors[lane],
+                        topLeft = Offset(cx - innerW * 0.5f, cy - innerHalfH),
+                        size = Size(innerW, innerH),
+                        cornerRadius = innerCorner,
                     )
                 }
 
@@ -781,6 +830,29 @@ private fun BpmRadarSection(
     val rippleProgress = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
     val smoothedSpectrum = remember { FloatArray(OutputWaveform.SPECTRUM_BANDS) }
+    val radarBars = remember(accent, secondaryAccent) {
+        val barCount = 32
+        val bandLast = (OutputWaveform.SPECTRUM_BANDS - 1).coerceAtLeast(1)
+        Array(barCount) { i ->
+            val angle = (i.toFloat() / barCount) * (2f * PI.toFloat()) - (PI.toFloat() / 2f)
+            val mirror = if (i < barCount / 2) {
+                i.toFloat() / (barCount / 2 - 1)
+            } else {
+                (barCount - 1 - i).toFloat() / (barCount / 2 - 1)
+            }
+            val bandPos = mirror * bandLast
+            val i0 = bandPos.toInt().coerceIn(0, bandLast)
+            val i1 = (i0 + 1).coerceIn(0, bandLast)
+            RadarBarSpec(
+                cosA = cos(angle),
+                sinA = sin(angle),
+                i0 = i0,
+                i1 = i1,
+                frac = bandPos - i0,
+                color = lerp(accent, secondaryAccent, mirror),
+            )
+        }
+    }
     var frameTick by remember { mutableIntStateOf(0) }
     var ringEnergy by remember { mutableFloatStateOf(0f) }
 
@@ -885,27 +957,18 @@ private fun BpmRadarSection(
                     center = Offset(cx, cy),
                 )
 
-                // 32 mirrored radial spectrum bars
-                val barCount = 32
-                val bandLast = (smoothedSpectrum.size - 1).coerceAtLeast(1)
-                for (i in 0 until barCount) {
-                    val angle = (i.toFloat() / barCount) * (2f * PI.toFloat()) - (PI.toFloat() / 2f)
-                    val mirror = if (i < barCount / 2) i.toFloat() / (barCount / 2 - 1) else (barCount - 1 - i).toFloat() / (barCount / 2 - 1)
-                    val bandPos = mirror * bandLast
-                    val i0 = bandPos.toInt().coerceIn(0, bandLast)
-                    val i1 = (i0 + 1).coerceIn(0, bandLast)
-                    val frac = bandPos - i0
-                    val level = (smoothedSpectrum[i0] * (1f - frac) + smoothedSpectrum[i1] * frac).coerceIn(0.05f, 1f)
-                    val len = 6.dp.toPx() + maxBar * level
-                    val cosA = cos(angle)
-                    val sinA = sin(angle)
-                    val start = Offset(cx + cosA * baseR, cy + sinA * baseR)
-                    val end = Offset(cx + cosA * (baseR + len), cy + sinA * (baseR + len))
+                // 32 mirrored radial spectrum bars (precomputed trig & colors)
+                val minLenPx = 6.dp.toPx()
+                val strokeWidthPx = 4.5.dp.toPx()
+                for (bar in radarBars) {
+                    val level = (smoothedSpectrum[bar.i0] * (1f - bar.frac) + smoothedSpectrum[bar.i1] * bar.frac).coerceIn(0.05f, 1f)
+                    val len = minLenPx + maxBar * level
+                    val endR = baseR + len
                     drawLine(
-                        color = lerp(accent, secondaryAccent, mirror),
-                        start = start,
-                        end = end,
-                        strokeWidth = 4.5.dp.toPx(),
+                        color = bar.color,
+                        start = Offset(cx + bar.cosA * baseR, cy + bar.sinA * baseR),
+                        end = Offset(cx + bar.cosA * endR, cy + bar.sinA * endR),
+                        strokeWidth = strokeWidthPx,
                         cap = StrokeCap.Round,
                     )
                 }
@@ -1274,3 +1337,12 @@ private fun MusicOracleSection(
         }
     }
 }
+
+private class RadarBarSpec(
+    val cosA: Float,
+    val sinA: Float,
+    val i0: Int,
+    val i1: Int,
+    val frac: Float,
+    val color: Color,
+)

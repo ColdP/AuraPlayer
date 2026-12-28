@@ -67,6 +67,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         AppLogManager.installCrashHandler(this)
+        UiVisualCacheStore.warmAsync(this)
         settings = AuraSettings(this)
         applyLauncherIconMode(settings.value.launcherIconMode, resources.configuration)
         navigationMaterial = btm.m.auraplayer.ui.navigation.NavigationMaterialStore(this)
@@ -184,8 +185,8 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
             add(LocalAudioArtworkFetcher.Factory(context))
             add(LocalArtworkThumbnail.Factory { localArtworkThumbnailCache })
         }
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, .15).build() }
-        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, .20).build() }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork").toOkioPath()).maxSizeBytes(384L * 1024 * 1024).build() }
         .build()
     private fun persistAccounts(next: MultiAccountState) {
         val previousUserId = accountsState.activeAccount?.userId

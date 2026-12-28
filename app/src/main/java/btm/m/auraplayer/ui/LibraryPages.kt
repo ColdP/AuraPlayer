@@ -648,8 +648,9 @@ fun SongsPage(
             val categoryItems = listOf(
                 tr("albums", "专辑") to 0,
                 tr("artists", "艺术家") to 1,
-                tr("playback_lists", "播放列表") to 2,
-                tr("lyric_bookmarks", "歌词收藏夹") to 3,
+                tr("folders", "文件夹") to 2,
+                tr("playback_lists", "播放列表") to 3,
+                tr("lyric_bookmarks", "歌词收藏夹") to 4,
             )
             if (LocalAppUiStyle.current == AppUiStyle.ONE) {
                 val palette = rememberActiveOneUiPalette()
@@ -688,6 +689,7 @@ fun SongsPage(
                                     )
                                 }
                             }
+                            repeat(2 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -728,6 +730,7 @@ fun SongsPage(
                                     )
                                 }
                             }
+                            repeat(2 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -736,11 +739,12 @@ fun SongsPage(
                     Column {
                         Preference(tr("albums", "专辑"), onClick = { onOpenSecondary(0) })
                         Preference(tr("artists", "艺术家"), onClick = { onOpenSecondary(1) })
-                        Preference(tr("playback_lists", "播放列表"), onClick = { onOpenSecondary(2) })
+                        Preference(tr("folders", "文件夹"), onClick = { onOpenSecondary(2) })
+                        Preference(tr("playback_lists", "播放列表"), onClick = { onOpenSecondary(3) })
                         Preference(
                             tr("lyric_bookmarks", "歌词收藏夹"),
                             summary = bookmarkCount.takeIf { it > 0 }?.let { tr("lyric_bookmarks_count_badge", "%d 条").format(it) },
-                            onClick = { onOpenSecondary(3) },
+                            onClick = { onOpenSecondary(4) },
                         )
                     }
                 }

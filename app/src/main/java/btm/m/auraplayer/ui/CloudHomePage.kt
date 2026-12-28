@@ -1246,10 +1246,7 @@ private fun lerpFloat(start: Float, end: Float, fraction: Float): Float = start 
 @Composable
 internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modifier) {
     val surfaceColor = MiuixTheme.colorScheme.surfaceContainerHigh
-    val tagBackdrop = rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    val tagBackdrop = rememberAuraLayerBackdrop(surfaceColor)
     Box(
         modifier
             .clip(RoundedCornerShape(18.dp))
@@ -1257,7 +1254,7 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
     ) {
         val badge = item.section.takeIf { it.isNotBlank() }
         val showTitleLine = item.title.isNotBlank() && item.title != badge && item.title.length > 8
-        Box(Modifier.fillMaxSize().layerBackdrop(tagBackdrop)) {
+        Box(Modifier.fillMaxSize().auraLayerBackdrop(tagBackdrop)) {
             Artwork(item.artwork, Modifier.fillMaxSize(), cornerRadius = 18.dp)
             if (showTitleLine) {
                 Box(
@@ -1286,7 +1283,7 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
             val tagShape = RoundedCornerShape(999.dp)
             val tagBgModifier = if (LocalAdvancedMaterialEnabled.current) {
                 Modifier.drawAppGlassPlainBackdrop(
-                    backdrop = tagBackdrop,
+                    backdrop = tagBackdrop.backdrop,
                     shape = { tagShape },
                     effects = {
                         vibrancy()

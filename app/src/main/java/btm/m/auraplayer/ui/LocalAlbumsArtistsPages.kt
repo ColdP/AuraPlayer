@@ -213,7 +213,7 @@ private data class LocalArtistEntry(
     )
 }
 
-private data class CatalogBrowsePalette(
+internal data class CatalogBrowsePalette(
     val card: Color,
     val accent: Color,
     val title: Color,
@@ -227,7 +227,7 @@ private data class CatalogBrowsePalette(
 )
 
 @Composable
-private fun rememberCatalogBrowsePalette(): CatalogBrowsePalette {
+internal fun rememberCatalogBrowsePalette(): CatalogBrowsePalette {
     val miuix = MiuixTheme.colorScheme
     val dark = miuix.surface.luminance() < 0.5f
     return when (LocalAppUiStyle.current) {
@@ -278,7 +278,7 @@ private fun rememberCatalogBrowsePalette(): CatalogBrowsePalette {
     }
 }
 
-private fun catalogShape(radius: Dp, squircle: Boolean): Shape =
+internal fun catalogShape(radius: Dp, squircle: Boolean): Shape =
     if (squircle) SmoothRoundedCornerShape(radius) else RoundedCornerShape(radius)
 
 private fun localAlbumSortLabel(sort: LocalAlbumSort): String = when (sort) {
@@ -1146,10 +1146,7 @@ private fun LocalAlbumGridTile(
         val trackText = tr("catalog_track_count_short", "%d 首").format(album.trackCount)
         if (album.year > 0) "${album.year} · $trackText" else trackText
     }
-    val playBackdrop = rememberLayerBackdrop {
-        drawRect(palette.card)
-        drawContent()
-    }
+    val playBackdrop = rememberAuraLayerBackdrop(palette.card)
 
     Column(
         modifier = modifier
@@ -1164,7 +1161,7 @@ private fun LocalAlbumGridTile(
                 .clip(coverShape)
                 .border(0.5.dp, palette.artworkRim, coverShape),
         ) {
-            Box(Modifier.fillMaxSize().layerBackdrop(playBackdrop)) {
+            Box(Modifier.fillMaxSize().auraLayerBackdrop(playBackdrop)) {
                 AlbumSquareArtwork(
                     uri = album.artwork,
                     shape = coverShape,
@@ -1174,7 +1171,7 @@ private fun LocalAlbumGridTile(
                 )
             }
             GlassQuickPlayButton(
-                backdrop = playBackdrop,
+                backdrop = playBackdrop.backdrop,
                 squircle = palette.squircle,
                 description = tr("play", "播放"),
                 onClick = onQuickPlay,
@@ -1375,10 +1372,7 @@ private fun LocalArtistGridTile(
     val metaText = remember(artist.albumCount, artist.trackCount) {
         tr("catalog_artist_counts", "%d 张专辑 · %d 首").format(artist.albumCount, artist.trackCount)
     }
-    val playBackdrop = rememberLayerBackdrop {
-        drawRect(palette.card)
-        drawContent()
-    }
+    val playBackdrop = rememberAuraLayerBackdrop(palette.card)
 
     Column(
         modifier = modifier
@@ -1393,7 +1387,7 @@ private fun LocalArtistGridTile(
                 .clip(portraitShape)
                 .border(0.5.dp, palette.artworkRim, portraitShape),
         ) {
-            Box(Modifier.fillMaxSize().layerBackdrop(playBackdrop)) {
+            Box(Modifier.fillMaxSize().auraLayerBackdrop(playBackdrop)) {
                 ArtistRoundedRectPortrait(
                     artistName = artist.displayName,
                     appleArtworkUrl = appleArtworkUrl,
@@ -1406,7 +1400,7 @@ private fun LocalArtistGridTile(
                 )
             }
             GlassQuickPlayButton(
-                backdrop = playBackdrop,
+                backdrop = playBackdrop.backdrop,
                 squircle = palette.squircle,
                 description = tr("shuffle", "随机播放"),
                 onClick = onQuickPlay,
@@ -1777,7 +1771,7 @@ private fun GlassQuickPlayButton(
     }
 }
 
-private fun groupedListRowShape(
+internal fun groupedListRowShape(
     isFirst: Boolean,
     isLast: Boolean,
     radius: Dp,

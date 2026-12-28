@@ -17,6 +17,8 @@ import btm.m.auraplayer.data.HomeBackgroundStyle
 import btm.m.auraplayer.data.LocalBannerStyle
 import btm.m.auraplayer.data.LocalBannerStyleConfig
 import btm.m.auraplayer.data.MotionPhotoSupport
+import btm.m.auraplayer.data.PersistedBannerLab
+import btm.m.auraplayer.data.UiVisualCacheStore
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -91,7 +93,27 @@ internal fun rememberHomeBannerTheme(bannerUri: String): HomeBannerTheme {
     val defaultMutedInk = MiuixTheme.colorScheme.onSurfaceVariantSummary
 
     val initialLab = remember(bannerUri) {
-        if (bannerUri.isBlank()) null else synchronized(extractedLabCache) { extractedLabCache[bannerUri] }
+        if (bannerUri.isBlank()) null
+        else synchronized(extractedLabCache) { extractedLabCache[bannerUri] }
+            ?: UiVisualCacheStore.getBannerLab(bannerUri)?.let { persisted ->
+                ExtractedDominantLab(
+                    l = persisted.l,
+                    unitA = persisted.unitA,
+                    unitB = persisted.unitB,
+                    chroma = persisted.chroma,
+                    lowerL = persisted.lowerL,
+                    lowerA = persisted.lowerA,
+                    lowerB = persisted.lowerB,
+                ).also { lab ->
+                    synchronized(extractedLabCache) {
+                        extractedLabCache[bannerUri] = lab
+                        while (extractedLabCache.size > THEME_CACHE_LIMIT) {
+                            val oldest = extractedLabCache.entries.firstOrNull()?.key ?: break
+                            extractedLabCache.remove(oldest)
+                        }
+                    }
+                }
+            }
     }
 
     val extractedLab by produceState(initialValue = initialLab, bannerUri, context) {
@@ -101,6 +123,26 @@ internal fun rememberHomeBannerTheme(bannerUri: String): HomeBannerTheme {
         }
         synchronized(extractedLabCache) { extractedLabCache[bannerUri] }?.let {
             value = it
+            return@produceState
+        }
+        UiVisualCacheStore.getBannerLab(bannerUri)?.let { persisted ->
+            val lab = ExtractedDominantLab(
+                l = persisted.l,
+                unitA = persisted.unitA,
+                unitB = persisted.unitB,
+                chroma = persisted.chroma,
+                lowerL = persisted.lowerL,
+                lowerA = persisted.lowerA,
+                lowerB = persisted.lowerB,
+            )
+            synchronized(extractedLabCache) {
+                extractedLabCache[bannerUri] = lab
+                while (extractedLabCache.size > THEME_CACHE_LIMIT) {
+                    val oldest = extractedLabCache.entries.firstOrNull()?.key ?: break
+                    extractedLabCache.remove(oldest)
+                }
+            }
+            value = lab
             return@produceState
         }
         val computed = withContext(Dispatchers.IO) {
@@ -119,6 +161,19 @@ internal fun rememberHomeBannerTheme(bannerUri: String): HomeBannerTheme {
                     extractedLabCache.remove(oldest)
                 }
             }
+            UiVisualCacheStore.putBannerLab(
+                bannerUri,
+                PersistedBannerLab(
+                    l = computed.l,
+                    unitA = computed.unitA,
+                    unitB = computed.unitB,
+                    chroma = computed.chroma,
+                    lowerL = computed.lowerL,
+                    lowerA = computed.lowerA,
+                    lowerB = computed.lowerB,
+                ),
+                context,
+            )
         }
         value = computed
     }

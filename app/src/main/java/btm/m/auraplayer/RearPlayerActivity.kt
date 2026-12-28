@@ -33,6 +33,7 @@ import btm.m.auraplayer.rear.RearScreenLauncher
 import btm.m.auraplayer.ui.AppUiStyle
 import btm.m.auraplayer.ui.LocalAppUiStyle
 import btm.m.auraplayer.ui.ProvideHdrHighlights
+import btm.m.auraplayer.ui.applyPreferredHighRefreshRate
 import btm.m.auraplayer.ui.player.RearPlayerScreen
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
@@ -232,7 +233,11 @@ class RearPlayerActivity : ComponentActivity() {
             sleepTokenAod = false
         }
         lastDisplayAod = displayAod
-        isAodMode = displayAod || subScreenSignalAod || dreamSignalAod || sleepTokenAod
+        val nextAod = displayAod || subScreenSignalAod || dreamSignalAod || sleepTokenAod
+        if (isAodMode != nextAod) {
+            isAodMode = nextAod
+        }
+        applyPreferredHighRefreshRate(enabled = !nextAod)
     }
 
     private fun readCommittedState(targetDisplay: Display?): Int? = runCatching {
@@ -255,6 +260,7 @@ class RearPlayerActivity : ComponentActivity() {
             width = WindowManager.LayoutParams.MATCH_PARENT
             height = WindowManager.LayoutParams.MATCH_PARENT
         }
+        applyPreferredHighRefreshRate(enabled = !isAodMode)
         hideSystemBars()
     }
 

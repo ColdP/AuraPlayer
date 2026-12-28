@@ -110,7 +110,7 @@ fun PerformanceMonitorPage(
     var totalFrames by remember { mutableIntStateOf(0) }
 
     val displayRefreshRateHz = remember(context) {
-        runCatching { context.display?.refreshRate ?: 60f }.getOrDefault(60f).coerceIn(30f, 240f)
+        context.resolvePeakRefreshRateHz()
     }
 
     var snapshot by remember {

@@ -266,6 +266,11 @@ private fun ToolbarGroup(
     ) {
         if (backdrop == null) {
             content()
+        } else if (usesMochiGlass()) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(Modifier.matchParentSize().toolbarSurface(backdrop, fill, recordForeground = false))
+                Row(verticalAlignment = Alignment.CenterVertically, content = content)
+            }
         } else {
             Row(Modifier.toolbarSurface(backdrop, fill), verticalAlignment = Alignment.CenterVertically, content = content)
         }
@@ -275,8 +280,15 @@ private fun ToolbarGroup(
 @Composable
 private fun ToolbarButtonFace(backdrop: Backdrop?, content: @Composable () -> Unit) {
     val fill = toolbarButtonColor()
-    val surface = Modifier.toolbarSurface(backdrop, fill)
-    Box(Modifier.size(MochiButtonDefaults.BarItemSize).then(surface), contentAlignment = Alignment.Center) { content() }
+    if (backdrop != null && usesMochiGlass()) {
+        Box(Modifier.size(MochiButtonDefaults.BarItemSize), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().toolbarSurface(backdrop, fill, recordForeground = false))
+            content()
+        }
+    } else {
+        val surface = Modifier.toolbarSurface(backdrop, fill)
+        Box(Modifier.size(MochiButtonDefaults.BarItemSize).then(surface), contentAlignment = Alignment.Center) { content() }
+    }
 }
 
 @Composable
@@ -306,7 +318,12 @@ private val ToolbarGlassHighlight = toolbarGlassHighlight().copy(alpha = .48f)
 private val ToolbarGlassHighlightProvider: () -> com.kyant.backdrop.highlight.Highlight = { ToolbarGlassHighlight }
 
 @Composable
-internal fun Modifier.toolbarSurface(backdrop: Backdrop?, fill: Color, panelCorners: CornerSize? = null): Modifier {
+internal fun Modifier.toolbarSurface(
+    backdrop: Backdrop?,
+    fill: Color,
+    panelCorners: CornerSize? = null,
+    recordForeground: Boolean = true,
+): Modifier {
     val panel = panelCorners != null
     val shape: Shape = if (panelCorners == null) MochiCapsule else remember(panelCorners) {
         MochiRoundedRectangle(0.dp).copy(panelCorners, panelCorners, panelCorners, panelCorners)
@@ -325,6 +342,7 @@ internal fun Modifier.toolbarSurface(backdrop: Backdrop?, fill: Color, panelCorn
             backdrop, shape, thick = panel,
             tint = fill.copy(alpha = if (panel) .33f else .14f),
             shadow = shadow,
+            recordForeground = recordForeground,
         ).hdrGlassHighlight({ shape }) { parameters.light(.48f) }
         usesSoftGlass() -> softGlassSurface(backdrop, roundedShape, fill = fill, thick = panel, shadow = shadow)
         else -> drawLiquidGlassBackdrop(

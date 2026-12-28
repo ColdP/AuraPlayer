@@ -469,8 +469,10 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, workshopPlayer
         val glassBackdrop = if (e < .24f && style == NavigationStyle.LIQUID_GLASS.preferenceValue &&
             usesMochiGlass(followAppGlassMaterial = false)
         ) {
+            val captureWidth = if (e <= .001f) miniWidth else screenWidth
+            val captureHeight = if (e <= .001f) miniHeight else lerp(miniHeight, screenHeight, .24f)
             NavigationBlurredBackdrop(
-                backdrop, rememberModuleNavigationMaterial(style).blur, surfaceWidth, surfaceHeight, surfacePosition,
+                backdrop, rememberModuleNavigationMaterial(style).blur, captureWidth, captureHeight, surfacePosition,
             )
         } else backdrop
         Box(surfacePosition.size(surfaceWidth, surfaceHeight)

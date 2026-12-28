@@ -27,7 +27,10 @@ import btm.m.auraplayer.playback.WeatherStyle
 import kotlin.math.sin
 import kotlin.random.Random
 
-private data class Drop(val x: Float, val y: Float, val depth: Float, val phase: Float)
+private class Drop(val x: Float, val y: Float, val depth: Float, val phase: Float) {
+    val z: Float = depth * depth
+    val sinPhase: Float = sin(phase)
+}
 
 private val drops by lazy {
     val random = Random(317)
@@ -150,17 +153,36 @@ internal fun CustomWeatherOverlay(
                 WeatherStyle.DRIZZLE -> 164
                 else -> 195
             }
+            val sizeScale = settings.size / 100f
+            val windSlope = settings.wind * .006f
+            val nearPlane = if (stars) .84f else if (snow) .68f else .78f
+            val invNearSpan = 1f / (1f - nearPlane)
+            val stormAngleDeg = -Math.toDegrees(kotlin.math.atan((windSlope - .19f).toDouble())).toFloat()
+            val speedMultiplier = when {
+                drizzle -> .71f
+                storm -> 1.32f
+                else -> 1f
+            }
+            val rainSpanScale = if (drizzle) .028f else if (storm) .058f else .044f
+            val heightPx = size.height
+            val widthPxTotal = size.width
+            val invHeight = 1f / heightPx.coerceAtLeast(1f)
+            val hasGlass = foreground && glass != null
+            val glassTopPx = if (hasGlass) glass!!.top.toPx() else 0f
+            val glassLeftPx = if (hasGlass) glass!!.left.toPx() else 0f
+            val glassInset = 30f * density
+            val glassWidthPx = if (hasGlass) glass!!.width.toPx() - 2f * glassInset else 0f
+            val invSpeedScale = 100f / settings.speed
             val count = (base * settings.density / 100f * area).toInt().coerceIn(1, drops.size)
             for (index in 0 until count) {
                 val p = drops[index]
-                val z = p.depth * p.depth
+                val z = p.z
                 // Depth stays fixed across frames, including while the cover is moving.
-                val nearPlane = if (stars) .84f else if (snow) .68f else .78f
                 if (foreground != (z > nearPlane)) continue
-                val focus = ((z - nearPlane) / (1f - nearPlane)).coerceIn(0f, 1f)
+                val focus = ((z - nearPlane) * invNearSpan).coerceIn(0f, 1f)
                 if (stars) {
-                    val x = (p.x * size.width + (wind + .18f * t) * density * (1f + z + 12f * focus)).mod(size.width)
-                    val point = Offset(x, p.y * size.height + focus * density * 6f * sin(t * .6f + p.phase))
+                    val x = (p.x * widthPxTotal + (wind + .18f * t) * density * (1f + z + 12f * focus)).mod(widthPxTotal)
+                    val point = Offset(x, p.y * heightPx + focus * density * 6f * sin(t * .6f + p.phase))
                     val flicker = .67f + .32f * sin(p.phase + t * (.44f + z))
                     val alpha = strength * (.45f + .55f * z) * flicker
                     val radius = unit * (.32f + .96f * z + 1.3f * focus)
@@ -192,23 +214,20 @@ internal fun CustomWeatherOverlay(
                     foreground -> 610f + 188f * plane
                     else -> 302f + 162f * plane
                 }
-                val speed = density * velocity * when {
-                    drizzle -> .71f
-                    storm -> 1.32f
-                    else -> 1f
-                }
-                val lean = if (flake) 0f else if (storm) -.19f else .051f + .015f * sin(p.phase)
-                val sway = sin(p.phase + t * (.57f + .63f * z))
+                val speed = density * velocity * speedMultiplier
+                val lean = if (flake) 0f else if (storm) -.19f else .051f + .015f * p.sinPhase
+                val sway = if (flake) sin(p.phase + t * (.57f + .63f * z)) else 0f
                 val flutter = if (flake) density * (8f + 19f * z) * (sway + sin(p.phase * 2f + t * .31f)) else 0f
                 val span = unit * when {
                     flake -> .65f + 2.1f * z + 4.7f * focus
-                    else -> velocity * (if (drizzle) .028f else if (storm) .058f else .044f)
+                    else -> velocity * rainSpanScale
                 }
-                val x = (p.x * size.width + speed * (wind + lean * t) + flutter).mod(size.width)
+                val x = (p.x * widthPxTotal + speed * (wind + lean * t) + flutter).mod(widthPxTotal)
                 val bob = if (flake) density * 4f * sin(p.phase + t * 1.32f) else 0f
-                val y = (p.y * size.height + t * speed + span + bob).mod(size.height + 2f * span) - span
+                val y = (p.y * heightPx + t * speed + span + bob).mod(heightPx + 2f * span) - span
                 val head = Offset(x, y)
-                val fade = 1f - .65f * (y / size.height).coerceIn(0f, 1f).let { it * it }
+                val fadeNorm = (y * invHeight).coerceIn(0f, 1f)
+                val fade = 1f - .65f * fadeNorm * fadeNorm
                 if (flake) {
                     val alpha = strength * fade * (.36f + .62f * p.depth) * (1f - .4f * focus)
                     val tilt = .67f + .31f * sin(t * (1.3f + z) + p.phase)
@@ -225,8 +244,8 @@ internal fun CustomWeatherOverlay(
                     }
                     continue
                 }
-                val slope = settings.wind * .006f + lean
-                val width = settings.size / 100f * when {
+                val slope = windSlope + lean
+                val width = sizeScale * when {
                     far -> .55f + .43f * plane
                     foreground -> 1.8f + 1.45f * plane
                     else -> 1f + .5f * plane
@@ -236,21 +255,20 @@ internal fun CustomWeatherOverlay(
                     foreground -> .38f - .13f * plane
                     else -> .34f + .2f * plane
                 }
-                if (foreground && glass != null && y >= glass.top.toPx()) {
-                    val distance = y - glass.top.toPx()
+                if (hasGlass && y >= glassTopPx) {
+                    val distance = y - glassTopPx
                     val hitX = x - distance * slope
-                    val inset = 30f * density
-                    val widthPx = glass.width.toPx() - 2f * inset
-                    val localX = hitX - glass.left.toPx() - inset
-                    if (widthPx > 0f && localX in 0f..widthPx) {
-                        glassFilm?.deposit(localX / widthPx, distance / speed, (1.2f + focus) * settings.size / 100f)
-                        rainSplash(Offset(hitX, glass.top.toPx()), distance / speed * 100f / settings.speed, p.x, strength)
+                    val localX = hitX - glassLeftPx - glassInset
+                    if (glassWidthPx > 0f && localX in 0f..glassWidthPx) {
+                        glassFilm?.deposit(localX / glassWidthPx, distance / speed, (1.2f + focus) * sizeScale)
+                        rainSplash(Offset(hitX, glassTopPx), distance / speed * invSpeedScale, p.x, strength)
                         continue
                     }
                 }
+                val angleDeg = if (storm) stormAngleDeg else -Math.toDegrees(kotlin.math.atan(slope.toDouble())).toFloat()
                 withTransform({
                     translate(head.x, head.y)
-                    rotate(-Math.toDegrees(kotlin.math.atan(slope).toDouble()).toFloat(), Offset.Zero)
+                    rotate(angleDeg, Offset.Zero)
                     scale(width, span, Offset.Zero)
                 }) {
                     if (foreground) {

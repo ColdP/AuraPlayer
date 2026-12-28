@@ -221,9 +221,11 @@ object PerformanceMonitorCollector {
     suspend fun collectDiskCache(context: Context): DiskCacheSnapshot = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val artwork = directorySize(appContext.cacheDir.resolve("artwork")) +
-            directorySize(appContext.noBackupFilesDir.resolve(LocalArtworkThumbnail.CACHE_DIRECTORY))
+            directorySize(appContext.noBackupFilesDir.resolve(LocalArtworkThumbnail.CACHE_DIRECTORY)) +
+            UiVisualCacheStore.diskSizeBytes(appContext)
         val audio = runCatching { PlaybackAudioCache.size(appContext) }.getOrDefault(0L)
-        val metadata = directorySize(appContext.cacheDir.resolve("cloud-metadata"))
+        val metadata = directorySize(appContext.cacheDir.resolve("cloud-metadata")) +
+            CloudStartupSnapshotStore.sizeBytes(appContext)
         DiskCacheSnapshot(
             artworkCacheBytes = artwork,
             audioCacheBytes = audio,

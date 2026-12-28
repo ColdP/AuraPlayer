@@ -68,7 +68,7 @@ internal data class LocalArtworkThumbnail(val uri: String, val cacheOnly: Boolea
                     .precision(Precision.EXACT)
                     .allowHardware(false)
                     .memoryCachePolicy(CachePolicy.DISABLED)
-                    .diskCachePolicy(if (policy.readEnabled) CachePolicy.READ_ONLY else CachePolicy.DISABLED)
+                    .diskCachePolicy(policy)
                     .build()
                 val result = imageLoader.execute(request) as? SuccessResult ?: return@Fetcher null
                 val bitmap = (result.image as? BitmapImage)?.bitmap

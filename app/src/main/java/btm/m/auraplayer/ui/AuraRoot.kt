@@ -146,7 +146,8 @@ fun AuraRoot(model: AuraViewModel) {
             var previewSplashNonce by remember { mutableIntStateOf(0) }
             val surface = MiuixTheme.colorScheme.surface
             val advancedMaterial = LocalAdvancedMaterialEnabled.current
-            Box(Modifier.fillMaxSize()) {
+            val peakRefreshRateHz = remember(context) { context.resolvePeakRefreshRateHz() }
+            Box(Modifier.fillMaxSize().requestHighRefreshRateIfSupported(peakRefreshRateHz)) {
                 AnimatedContent(
                     targetState = showOobe,
                     transitionSpec = {
@@ -262,7 +263,7 @@ private fun AuraShell(
         if (permissionDenied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
         else permission.launch(Manifest.permission.READ_MEDIA_AUDIO)
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshLibrary() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshLibraryOnResume() }
     val selected = rememberSaveable { mutableIntStateOf(0) }
     val navigationTabs = settings.visibleBottomNavigationTabs()
     val tabIds = navigationTabs.map { it.ordinal }
@@ -505,12 +506,13 @@ private fun AuraShell(
     SeamlessPredictiveBack(seamless.entries[pages.lastIndex], page != null && settings.predictive && !closing && !playerOpen,
         settings.maxBackProgress, dismissPage)
     val surface = MiuixTheme.colorScheme.surface
-    val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+    val shellBackdrop = rememberAuraLayerBackdrop(surface)
+    val backdrop = shellBackdrop.backdrop
     val navigationBackdrop = if (
         (settings.navigation == NavigationStyle.HYPER_OS.preferenceValue || settings.homeSidebar.enabled) &&
         LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()
     ) {
-        rememberMiuixLayerBackdrop { drawRect(surface); drawContent() }
+        rememberMiuixBackdropFromKyant(backdrop)
     } else null
     val topEntry = seamless.entries[pages.lastIndex]
     val searchEntry = topEntry.takeIf { page == MUSIC_SEARCH_ROUTE }
@@ -595,7 +597,7 @@ private fun AuraShell(
             val playerMorphVisible by remember { derivedStateOf { playerExpansion > .001f } }
             val bypassShellBackdropLayer = chromeHidden && searchEntry == null && !returningToSearch &&
                 bannerOverviewProgress <= .001f && homeSidebarProgress <= .001f && !playerMorphVisible
-            val usbHudBackdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+            val usbHudBackdrop = rememberAuraLayerBackdrop(surface)
             var usbHudMounted by remember { mutableStateOf(false) }
             Box(
                 Modifier
@@ -623,7 +625,7 @@ private fun AuraShell(
                         }
                     },
             ) {
-                Box(Modifier.fillMaxSize().then(if (usbHudMounted) Modifier.layerBackdrop(usbHudBackdrop) else Modifier)) {
+                Box(Modifier.fillMaxSize().then(if (usbHudMounted) Modifier.auraLayerBackdrop(usbHudBackdrop) else Modifier)) {
                 // Record page content only; floating controls sample the currently visible page
                 // without recording themselves back into their own glass backgrounds.
                 // Pages that hide bottom chrome without active player blur bypass the extra
@@ -662,12 +664,14 @@ private fun AuraShell(
                             playerTransitionBlurRadius(miniBlurRadius, playerExpansion) + playerDepthBlur).toPx()
                         renderEffect = if (!covered && advancedMaterial && radius > .1f) BlurEffect(radius, radius, TileMode.Clamp) else null
                     }.drawWithContent {
-                        drawContent()
-                        if (seamlessEnabled && playerExpansion < 1f) {
-                            val depth = maxOf(playerExpansion, bannerOverviewProgress * .65f).coerceIn(0f, 1f)
-                            val scrim = seamlessBackgroundScrimAlpha(depth, isDarkSurface)
-                            if (scrim > .002f) {
-                                drawRect(Color.Black.copy(alpha = scrim))
+                        if (playerExpansion < 1f) {
+                            drawContent()
+                            if (seamlessEnabled) {
+                                val depth = maxOf(playerExpansion, bannerOverviewProgress * .65f).coerceIn(0f, 1f)
+                                val scrim = seamlessBackgroundScrimAlpha(depth, isDarkSurface)
+                                if (scrim > .002f) {
+                                    drawRect(Color.Black.copy(alpha = scrim))
+                                }
                             }
                         }
                     }
@@ -675,11 +679,7 @@ private fun AuraShell(
                 val pageBackdropModifier = if (bypassShellBackdropLayer && (!LocalAdvancedMaterialEnabled.current || page == "about")) {
                     Modifier.fillMaxSize()
                 } else {
-                    val mochiActive = usesMochiGlass(followAppGlassMaterial = false)
-                    Modifier.fillMaxSize()
-                        .then(if (mochiActive) Modifier.auraMochiLayerBackdrop(backdrop) else Modifier.layerBackdrop(backdrop))
-                        .then(if (navigationBackdrop != null) Modifier.miuixLayerBackdrop(navigationBackdrop) else Modifier)
-                        .then(if (usesMochiGlass()) Modifier.graphicsLayer() else Modifier)
+                    Modifier.fillMaxSize().auraLayerBackdrop(shellBackdrop)
                 }
                 Box(pageBlurModifier) {
                 Box(pageBackdropModifier) {
@@ -831,7 +831,7 @@ private fun AuraShell(
                             showLargeTitle = !immersiveHomeBanner,
                             topBarTint = homeBannerTheme?.topBarTint,
                             useLegacyTopBarBackdrop = false,
-                            rasterizeBackdropContent = tab == BottomNavigationTab.HOME.ordinal && usesMochiGlass(),
+                            rasterizeBackdropContent = false,
                             pageBackground = if (coloredHomeBg && homeBannerTheme != null && activeBannerConfig != null && activeStyleConfig != null) {
                                 {
                                     HomeBannerPageBackground(
@@ -992,7 +992,8 @@ private fun AuraShell(
                                         when (secondary) {
                                             0 -> "albums"
                                             1 -> "artists"
-                                            2 -> "localPlaylists"
+                                            2 -> "folders"
+                                            3 -> "localPlaylists"
                                             else -> "lyric_bookmarks"
                                         },
                                     )
@@ -1052,8 +1053,14 @@ private fun AuraShell(
                             } else {
                                 Modifier
                             }
-                            Box(Modifier.fillMaxSize().then(depthModifier).then(
-                                if (isTop && entry == null && momentumOwner == (index to stackPage)) Modifier.momentumBackTransform(backState) else Modifier)) {
+                            Box(
+                                Modifier.fillMaxSize()
+                                    .drawWithContent { if (!buried) drawContent() }
+                                    .then(depthModifier)
+                                    .then(
+                                        if (isTop && entry == null && momentumOwner == (index to stackPage)) Modifier.momentumBackTransform(backState) else Modifier,
+                                    ),
+                            ) {
                                 SeamlessPageFrame(entry) {
                                     val searchSettled by remember(entry) {
                                         derivedStateOf {
@@ -1210,7 +1217,7 @@ private fun AuraShell(
                 }
                 IosUsbVolumeHud(
                     effects = model.app.effects,
-                    backdrop = usbHudBackdrop,
+                    backdrop = usbHudBackdrop.backdrop,
                     navigationStylePreference = settings.navigation,
                     onMountedChange = { usbHudMounted = it },
                 )
@@ -1292,13 +1299,9 @@ private fun AnimatedMainTabs(
             else 12f
         }
         saveableTabs.SaveableStateProvider(visibleTab) {
-            val compositeHome = mochi && visibleTab == BottomNavigationTab.HOME.ordinal
             // Observe the animated radius in the layer so the page does not recompose each frame.
             Box(Modifier.fillMaxSize().graphicsLayer {
                 val radius = tabBlur.dp.toPx()
-                // The shell and glass sample one rasterized home tab. Keep the same layer
-                // while the outgoing tab is still visible during the slide and blur.
-                compositingStrategy = if (compositeHome) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                 clip = radius > .1f
                 renderEffect = if (clip) BlurEffect(radius, radius, TileMode.Clamp) else null
             }) {
@@ -1355,6 +1358,7 @@ private fun DetailPage(
         route.startsWith("spatial_cover_preview:") -> "spatial_cover_preview"
         route.startsWith("home_order:") -> "home_order"
         route.startsWith("workshop_source:") -> "workshop_source"
+        route.startsWith("folder:") -> "folder"
         route.substringBefore(':') in setOf("albumInfo", "artistInfo", "artistSongs", "artistAlbums", "artistSingles") -> route.substringBefore(':')
         else -> route
     }
@@ -1476,6 +1480,8 @@ private fun DetailPage(
         "lyric_bookmarks" -> tr("lyric_bookmarks", "歌词收藏夹")
         "albums" -> tr("albums", "专辑")
         "artists" -> tr("artists", "艺术家")
+        "folders" -> tr("folders", "文件夹")
+        "folder" -> localFolderRouteTitle(model, route)
         "collection" -> collection?.title.orEmpty()
         "albumInfo", "artistInfo" -> collection?.title.orEmpty()
         "artistSongs" -> tr("top_songs", "热门歌曲")
@@ -1508,6 +1514,15 @@ private fun DetailPage(
     }
     if (page == "artists") {
         LocalArtistsRoutePage(model = model, back = back)
+        return
+    }
+    if (page == "folders" || page == "folder") {
+        LocalFoldersRoutePage(
+            model = model,
+            back = back,
+            open = open,
+            folderPath = if (page == "folder") decodeLocalFolderRoute(route) else emptyList(),
+        )
         return
     }
     if (page == "lyric_library") {
@@ -1659,7 +1674,7 @@ private fun DetailPage(
             selectCloudUploadFiles.launch(arrayOf("audio/*"))
         }
     } else null
-    val catalogBackgroundBackdrop = rememberLayerBackdrop { drawContent() }
+    val catalogBackgroundBackdrop = rememberAuraLayerBackdrop()
     val recordCatalogBackgroundBackdrop = page == "collection" && catalog &&
         effectiveCollection != null && !effectiveCollection.isArtist() &&
         !immersiveAlbumCatalog && nowPlayingConfig.albumActionButtonsGlass
@@ -1950,7 +1965,7 @@ private fun DetailPage(
                 CatalogBackground(
                     collection = effectiveCollection,
                     modifier = Modifier.matchParentSize().then(
-                        if (recordCatalogBackgroundBackdrop) Modifier.layerBackdrop(catalogBackgroundBackdrop) else Modifier,
+                        if (recordCatalogBackgroundBackdrop) Modifier.auraLayerBackdrop(catalogBackgroundBackdrop) else Modifier,
                     ),
                     nowPlayingConfig = nowPlayingConfig,
                     immersiveAlbum = immersiveAlbumCatalog,
@@ -2092,7 +2107,7 @@ private fun DetailPage(
                     artistLogoUrl = artistCatalogMedia.logoUrl,
                     artistMotionVideoPath = artistCatalogMedia.motionVideoPath,
                     appleMusicRecordLabel = catalogAlbumRecordLabel,
-                    backgroundBackdrop = if (recordCatalogBackgroundBackdrop) catalogBackgroundBackdrop else null,
+                    backgroundBackdrop = if (recordCatalogBackgroundBackdrop) catalogBackgroundBackdrop.backdrop else null,
                     motionPlaybackAllowed = motionPlaybackAllowed,
                 )
                 else CollectionPage(

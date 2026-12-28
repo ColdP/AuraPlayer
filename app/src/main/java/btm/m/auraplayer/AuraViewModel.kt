@@ -87,6 +87,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         sortJob = viewModelScope.launch { sortedSongs = withContext(Dispatchers.Default) { order.apply(source) } }
     }
     var songs by mutableStateOf<List<Song>>(emptyList()); private set
+    private val localLibrarySnapshotStore = LocalLibrarySnapshotStore(application)
+    private var lastLibraryScanCompletedAtMs: Long = 0L
+    private var lastLibraryScanPermission: Boolean? = null
+    private var libraryHydratedFromSnapshot = false
     private val blockedSongsStore = BlockedSongsStore(application)
     var blockedSongs by mutableStateOf(blockedSongsStore.load()); private set
     var manualImportCount by mutableIntStateOf(ManualImportStore(application).count()); private set
@@ -477,6 +481,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (!cloudEnabled || qqLoading) return
         val generation = qqGeneration
         val api = qqApiSnapshot()
+        if (qqPlaylists.isEmpty() && qqRecommended.isEmpty()) {
+            hydrateQqStartupSnapshot(generation)
+        }
         qqLoading = true; qqFailed = false
         qqJob = viewModelScope.launch {
             try {
@@ -494,12 +501,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 if (generation != qqGeneration) return@launch
                 if (mineList == null && recList == null) { qqFailed = true; qqMessage = tr("qq_request_failed", "QQ音乐请求失败，请检查网络或服务地址") }
                 else {
-                    qqPlaylists = mineList.orEmpty()
-                    qqRecommended = recList.orEmpty()
+                    if (mineList != null && mineList != qqPlaylists) qqPlaylists = mineList
+                    if (recList != null && recList != qqRecommended) qqRecommended = recList
                     if (vipInfo != null) qqVipInfo = vipInfo
                     if (subAlbumList != null) qqSubscribedAlbums = subAlbumList
                     if (boughtList != null) qqPurchasedAlbums = boughtList
                     if (boughtSongList != null) qqPurchasedSongs = boughtSongList
+                    persistQqStartupSnapshotAsync()
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (generation == qqGeneration) qqFailed = true }
@@ -762,7 +770,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 delay(100)
             }
         }
-        refreshLibrary()
+        refreshLibrary(useSnapshotFirst = true)
         restoreAccount()
         refreshDownloadedSongs()
         downloadsPreferences.registerOnSharedPreferenceChangeListener(downloadsListener)
@@ -861,6 +869,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         updateSortedSongs()
+        persistLocalLibrarySnapshotAsync(songs)
         refreshLibrary()
     }
     fun updateSettings(transform: (Appearance) -> Appearance) {
@@ -897,12 +906,51 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             before.blacklist != after.blacklist || before.filenameBlockRules != after.filenameBlockRules ||
             before.durationFilter != after.durationFilter || before.minimumSeconds != after.minimumSeconds) refreshLibrary(debounce = true)
     }
-    fun refreshLibrary(debounce: Boolean = false, onComplete: ((Int) -> Unit)? = null) {
+    private fun persistLocalLibrarySnapshotAsync(list: List<Song>) {
+        if (!hasPermission) return
+        val currentSettings = settings.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val blockedUris = blockedSongsStore.blockedUris()
+            val signature = LocalLibrarySnapshotStore.filterSignature(currentSettings, blockedUris)
+            localLibrarySnapshotStore.save(signature, list)
+        }
+    }
+
+    fun refreshLibraryOnResume() {
+        val granted = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (granted == lastLibraryScanPermission &&
+            (scanJob?.isActive == true || (songs.isNotEmpty() && now - lastLibraryScanCompletedAtMs < 30_000L))
+        ) {
+            return
+        }
+        if (lastLibraryScanPermission == null && scanJob?.isActive == true && granted == hasPermission) {
+            return
+        }
+        hasPermission = granted
+        refreshLibrary(debounce = false)
+    }
+
+    fun refreshLibrary(debounce: Boolean = false, useSnapshotFirst: Boolean = false, onComplete: ((Int) -> Unit)? = null) {
         hasPermission = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
+            if (useSnapshotFirst && hasPermission && songs.isEmpty()) {
+                val snapshot = withContext(Dispatchers.IO) {
+                    val blockedUris = blockedSongsStore.blockedUris()
+                    val signature = LocalLibrarySnapshotStore.filterSignature(settings.value, blockedUris)
+                    localLibrarySnapshotStore.load(signature)
+                }
+                ensureActive()
+                if (!snapshot.isNullOrEmpty() && songs.isEmpty()) {
+                    songs = snapshot
+                    updateSortedSongs()
+                    knownSongs.putAll(snapshot.associateBy { it.key })
+                    libraryHydratedFromSnapshot = true
+                }
+            }
             if (debounce) delay(300)
-            scanning = true
+            scanning = songs.isEmpty()
             try {
                 val blockedUris = withContext(Dispatchers.IO) { blockedSongsStore.blockedUris() }
                 val scanned = if (hasPermission) MediaLibrary(app).scan(settings.value, blockedUris) else emptyList()
@@ -910,10 +958,20 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 val workshopMounted = withContext(Dispatchers.IO) { app.workshop.loadMountedLocalSongs() }
                 manualImportCount = manual.size
                 val merged = mergeSongLists(mergeSongLists(scanned, manual), workshopMounted).filterNot { it.uri in blockedUris }
-                songs = merged
-                updateSortedSongs()
+                val changed = merged != songs || sortedSongs.size != merged.size
+                if (changed) {
+                    songs = merged
+                    updateSortedSongs()
+                    knownSongs.putAll(merged.associateBy { it.key })
+                }
                 if (error == tr("scan_error", "读取音乐失败，请重新扫描")) error = null
-                knownSongs.putAll(merged.associateBy { it.key })
+                if (hasPermission && (changed || !libraryHydratedFromSnapshot)) {
+                    val signature = LocalLibrarySnapshotStore.filterSignature(settings.value, blockedUris)
+                    withContext(Dispatchers.IO) { localLibrarySnapshotStore.save(signature, merged) }
+                    libraryHydratedFromSnapshot = true
+                }
+                lastLibraryScanCompletedAtMs = android.os.SystemClock.elapsedRealtime()
+                lastLibraryScanPermission = hasPermission
                 onComplete?.invoke(merged.size)
             } catch (e: CancellationException) { throw e }
             catch (_: SecurityException) {
@@ -926,6 +984,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 songs = fallback
                 updateSortedSongs()
                 knownSongs.putAll(fallback.associateBy { it.key })
+                lastLibraryScanCompletedAtMs = android.os.SystemClock.elapsedRealtime()
+                lastLibraryScanPermission = false
                 onComplete?.invoke(fallback.size)
             }
             catch (e: Exception) { android.util.Log.e("AuraMediaLibrary", "MediaStore scan failed", e); error = tr("scan_error", "读取音乐失败，请重新扫描") }
@@ -949,6 +1009,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             songs = merged
             updateSortedSongs()
             knownSongs.putAll(merged.associateBy { it.key })
+            persistLocalLibrarySnapshotAsync(merged)
             onComplete(addedCount)
         }
     }
@@ -982,6 +1043,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 updateSortedSongs()
                 if (error == tr("scan_error", "读取音乐失败，请重新扫描")) error = null
                 knownSongs.putAll(merged.associateBy { it.key })
+                persistLocalLibrarySnapshotAsync(merged)
+                lastLibraryScanCompletedAtMs = android.os.SystemClock.elapsedRealtime()
+                lastLibraryScanPermission = hasPermission
                 onComplete(result.folderSongs.size)
             } catch (e: CancellationException) {
                 throw e
@@ -1013,12 +1077,20 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 if (player.getMediaItemAt(index).mediaId in targetKeys) player.removeMediaItem(index)
             }
         }
+        val currentSettings = settings.value
+        val remainingSongs = songs
+        val canPersist = hasPermission
         viewModelScope.launch {
             val updated = withContext(Dispatchers.IO) {
                 var latest: List<BlockedSong>? = null
                 for (song in targets) {
                     val fileName = blockedSongsStore.resolveFileName(song)
                     latest = blockedSongsStore.add(song, fileName)
+                }
+                if (canPersist) {
+                    val blockedUris = blockedSongsStore.blockedUris()
+                    val signature = LocalLibrarySnapshotStore.filterSignature(currentSettings, blockedUris)
+                    localLibrarySnapshotStore.save(signature, remainingSongs)
                 }
                 latest
             }
@@ -3163,11 +3235,80 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private fun syncSavedAccounts() {
         savedAccounts = app.savedAccounts()
     }
+    private fun hydrateNeteaseStartupSnapshot(generation: Int) {
+        val scope = app.neteaseAudioCacheScope()
+        viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                CloudStartupSnapshotStore.loadNetease(app, scope)
+            } ?: return@launch
+            ensureActive()
+            if (generation != cloudGeneration || app.neteaseAudioCacheScope() != scope) return@launch
+            if (cloudHomeItems.isEmpty() && snapshot.homeItems.isNotEmpty()) cloudHomeItems = snapshot.homeItems
+            if (cloudDiscoverAlbums.isEmpty() && snapshot.discoverAlbums.isNotEmpty()) cloudDiscoverAlbums = snapshot.discoverAlbums
+            if (cloudRecommendedPlaylists.isEmpty() && snapshot.recommendedPlaylists.isNotEmpty()) cloudRecommendedPlaylists = snapshot.recommendedPlaylists
+            if (cloudPublicBanners.isEmpty() && snapshot.publicBanners.isNotEmpty()) cloudPublicBanners = snapshot.publicBanners
+            if (cloudFollowedAlbums.isEmpty() && snapshot.followedAlbums.isNotEmpty()) cloudFollowedAlbums = snapshot.followedAlbums
+            if (cloudPlaylists.isEmpty() && snapshot.playlists.isNotEmpty()) cloudPlaylists = snapshot.playlists
+        }
+    }
+
+    private fun persistNeteaseStartupSnapshotAsync() {
+        val scope = app.neteaseAudioCacheScope()
+        val snapshot = NeteaseStartupSnapshot(
+            homeItems = cloudHomeItems,
+            discoverAlbums = cloudDiscoverAlbums,
+            recommendedPlaylists = cloudRecommendedPlaylists,
+            publicBanners = cloudPublicBanners,
+            followedAlbums = cloudFollowedAlbums,
+            playlists = cloudPlaylists,
+        )
+        if (snapshot.homeItems.isEmpty() &&
+            snapshot.discoverAlbums.isEmpty() &&
+            snapshot.recommendedPlaylists.isEmpty() &&
+            snapshot.publicBanners.isEmpty() &&
+            snapshot.followedAlbums.isEmpty() &&
+            snapshot.playlists.isEmpty()
+        ) {
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            CloudStartupSnapshotStore.saveNetease(app, scope, snapshot)
+        }
+    }
+
+    private fun hydrateQqStartupSnapshot(generation: Int) {
+        val scope = app.qqAudioCacheScope()
+        viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                CloudStartupSnapshotStore.loadQq(app, scope)
+            } ?: return@launch
+            ensureActive()
+            if (generation != qqGeneration || app.qqAudioCacheScope() != scope) return@launch
+            if (qqPlaylists.isEmpty() && snapshot.playlists.isNotEmpty()) qqPlaylists = snapshot.playlists
+            if (qqRecommended.isEmpty() && snapshot.recommended.isNotEmpty()) qqRecommended = snapshot.recommended
+        }
+    }
+
+    private fun persistQqStartupSnapshotAsync() {
+        val scope = app.qqAudioCacheScope()
+        val snapshot = QqStartupSnapshot(
+            playlists = qqPlaylists,
+            recommended = qqRecommended,
+        )
+        if (snapshot.playlists.isEmpty() && snapshot.recommended.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            CloudStartupSnapshotStore.saveQq(app, scope, snapshot)
+        }
+    }
+
     private fun restoreAccount() {
         syncSavedAccounts()
         syncSavedQqAccounts()
         if (!cloudEnabled) return
         app.activeStoredAccount()?.let { account = it.toAccount() }
+        if (cloudHomeItems.isEmpty() && cloudRecommendedPlaylists.isEmpty() && cloudPlaylists.isEmpty()) {
+            hydrateNeteaseStartupSnapshot(cloudGeneration)
+        }
         if (app.cookie.isNotBlank()) cloudAction {
             val generation = cloudGeneration
             val user = app.api.account()
@@ -3179,6 +3320,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             loadCloudPlaylists(reset = true)
         }
         qqAccount = app.savedQqAccount()
+        if (qqPlaylists.isEmpty() && qqRecommended.isEmpty()) {
+            hydrateQqStartupSnapshot(qqGeneration)
+        }
         if (app.qqCookie.isNotBlank() || (app.qqEndpoint.isNotBlank() && app.qqUin.isNotBlank())) {
             validateQqAccount()
         }
@@ -3351,8 +3495,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 val toplistMeta = toplistMetaDeferred.await().orEmpty()
                 ensureActive()
                 if (generation == cloudGeneration && account?.userId == user?.userId) {
-                    cloudHomeItems = homeItems.orEmpty()
-                    if (!discoveredAlbums.isNullOrEmpty()) cloudDiscoverAlbums = discoveredAlbums
+                    if (homeItems != null && homeItems != cloudHomeItems) cloudHomeItems = homeItems
+                    if (!discoveredAlbums.isNullOrEmpty() && discoveredAlbums != cloudDiscoverAlbums) cloudDiscoverAlbums = discoveredAlbums
                     if (toplistMeta.isNotEmpty()) {
                         val existingHome = cloudHomeCharts.associateBy { it.stableKey }
                         val existingAll = cloudChartsByGroup.values.flatten().associateBy { it.stableKey }
@@ -3361,16 +3505,24 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                             applyToplistMeta(specs, toplistMeta, existingAll)
                         }
                     }
-                    val playlists = (recommendations.orEmpty() + homeItems.orEmpty().filter { it.kind == "playlist" })
-                        .sortedBy { it.section == "recommended" }.distinctBy { it.id }
-                    cloudRecommendedPlaylists = playlists
+                    val playlists = if (recommendations != null || homeItems != null) {
+                        (recommendations.orEmpty() + homeItems.orEmpty().filter { it.kind == "playlist" })
+                            .sortedBy { it.section == "recommended" }.distinctBy { it.id }
+                    } else {
+                        cloudRecommendedPlaylists
+                    }
+                    if (playlists != cloudRecommendedPlaylists) cloudRecommendedPlaylists = playlists
                     if (user == null) cloudRecentSongs = emptyList()
                     else recentTracks?.let { cloudRecentSongs = it }
-                    cloudPublicBanners = banners.await()
-                        .orEmpty()
-                    cloudFollowedAlbums = followed.await().orEmpty()
+                    val nextBanners = banners.await()
+                    if (nextBanners != null && nextBanners != cloudPublicBanners) cloudPublicBanners = nextBanners
+                    val nextFollowed = followed.await()
+                    if (nextFollowed != null && nextFollowed != cloudFollowedAlbums) cloudFollowedAlbums = nextFollowed
                     cloudHomeFailed = homeItems == null && recommendations == null && discoveredAlbums.isNullOrEmpty() && toplistMeta.isEmpty()
-                    if (!cloudHomeFailed) cloudHomeLoadedAtMs = System.currentTimeMillis()
+                    if (!cloudHomeFailed) {
+                        cloudHomeLoadedAtMs = System.currentTimeMillis()
+                        persistNeteaseStartupSnapshotAsync()
+                    }
                     val covers = playlists.filter { it.section == "radar" }.take(6).map { radar ->
                         async { radar.id to cloudSection { app.api.playlistSongs(radar.id, limit = 1).items.firstOrNull()?.artwork } }
                     }.awaitAll().toMap()
@@ -3382,8 +3534,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }.awaitAll().toMap()
                     ensureActive()
-                    cloudRecommendedPlaylists = playlists.map { item ->
+                    val updatedPlaylists = playlists.map { item ->
                         covers[item.id]?.takeIf(String::isNotBlank)?.let { item.copy(artwork = it) } ?: item
+                    }
+                    if (updatedPlaylists != cloudRecommendedPlaylists) {
+                        cloudRecommendedPlaylists = updatedPlaylists
+                        if (!cloudHomeFailed) persistNeteaseStartupSnapshotAsync()
                     }
                     if (homeChartPreviews.isNotEmpty()) {
                         cloudHomeCharts = cloudHomeCharts.map { chart ->
@@ -3672,6 +3828,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             cloudContents.clear()
             cloudHomeLoadedAtMs = 0L
             cloudRecommendedSinglesCache = emptyList()
+            CloudStartupSnapshotStore.clear(app)
             lyricRepository.clear()
         }
     }
@@ -3690,6 +3847,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 if (generation != cloudGeneration || account?.userId != user.userId) return@launch
                 cloudPlaylists = ((if (reset) emptyList() else cloudPlaylists) + page.items).distinctBy { it.id }.sortedByDescending { it.specialType == 5 && it.creatorId == user.userId }
                 cloudPlaylistOffset = page.nextOffset; cloudPlaylistsHasMore = page.hasMore
+                if (reset || offset == 0) persistNeteaseStartupSnapshotAsync()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (generation == cloudGeneration) { cloudPlaylistsFailed = true; cloudFailure(e) }

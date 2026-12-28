@@ -16,11 +16,14 @@ class CloudCacheStore(private val context: Context, private val api: NeteaseApi)
     suspend fun sizes(): Map<CloudCacheCategory, Long> = withContext(Dispatchers.IO) {
         mapOf(
             CloudCacheCategory.ARTWORK to (
-                (SingletonImageLoader.get(context).diskCache?.size ?: 0L) + (thumbnailCache?.size ?: 0L)
+                (SingletonImageLoader.get(context).diskCache?.size ?: 0L) +
+                    (thumbnailCache?.size ?: 0L) +
+                    UiVisualCacheStore.diskSizeBytes(context)
             ),
             CloudCacheCategory.METADATA to (
                 context.cacheDir.resolve("cloud-metadata").listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() } +
-                    context.cacheDir.resolve("cloud-lyrics").listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() }
+                    context.cacheDir.resolve("cloud-lyrics").listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() } +
+                    CloudStartupSnapshotStore.sizeBytes(context)
                 ),
             CloudCacheCategory.PLAYBACK_AUDIO to PlaybackAudioCache.size(context),
         )
@@ -31,10 +34,12 @@ class CloudCacheStore(private val context: Context, private val api: NeteaseApi)
             val loader = SingletonImageLoader.get(context)
             loader.diskCache?.clear()
             thumbnailCache?.clear()
+            UiVisualCacheStore.clear(context)
             loader.memoryCache?.clear()
         }
         if (CloudCacheCategory.METADATA in categories) {
             api.clearMetadataCache()
+            CloudStartupSnapshotStore.clear(context)
             context.cacheDir.resolve("cloud-lyrics").listFiles().orEmpty().filter { it.isFile }.forEach { it.delete() }
         }
         if (CloudCacheCategory.PLAYBACK_AUDIO in categories) PlaybackAudioCache.clear(context)

@@ -11,8 +11,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.tanh
+import kotlin.math.sqrt
 
 enum class AmbientPreset(
     val id: String,
@@ -272,8 +273,8 @@ class AmbientSoundscapeEngine(context: Context) {
                         (envelope - envStep).coerceAtLeast(0f)
                     }
                     synth.nextStereoSample(gVinyl, gRain, gFire, gOcean, gMaster * envelope)
-                    val sL = (tanh(synth.outL.toDouble()) * 32767.0).toInt().coerceIn(-32768, 32767)
-                    val sR = (tanh(synth.outR.toDouble()) * 32767.0).toInt().coerceIn(-32768, 32767)
+                    val sL = (fastTanh(synth.outL) * 32767f).toInt().coerceIn(-32768, 32767)
+                    val sR = (fastTanh(synth.outR) * 32767f).toInt().coerceIn(-32768, 32767)
                     pcm[i * 2] = sL.toShort()
                     pcm[i * 2 + 1] = sR.toShort()
                 }
@@ -333,13 +334,18 @@ class AmbientSoundscapeEngine(context: Context) {
         private var fireEmberEnvL = 0f; private var fireEmberEnvR = 0f
         private var fireEmberSignL = 1f; private var fireEmberSignR = -1f
 
-        // Ocean slow breathing surf swells
+        // Ocean slow breathing surf swells (2D unit-circle phasor rotation, zero per-sample trig)
         private var oceanLp1L = 0f; private var oceanLp2L = 0f
         private var oceanLp1R = 0f; private var oceanLp2R = 0f
-        private var oceanPhaseL = 0.0
-        private var oceanPhaseR = 1.15
-        private val oceanPhaseIncL = 2.0 * PI * 0.11 / sampleRate
-        private val oceanPhaseIncR = 2.0 * PI * 0.092 / sampleRate
+        private var oceanCosL = 1.0
+        private var oceanSinL = 0.0
+        private var oceanCosR = cos(1.15)
+        private var oceanSinR = sin(1.15)
+        private val oceanCosIncL = cos(2.0 * PI * 0.11 / sampleRate)
+        private val oceanSinIncL = sin(2.0 * PI * 0.11 / sampleRate)
+        private val oceanCosIncR = cos(2.0 * PI * 0.092 / sampleRate)
+        private val oceanSinIncR = sin(2.0 * PI * 0.092 / sampleRate)
+        private var oceanRenormCounter = 0
 
         private fun nextWhiteL(): Float {
             var x = rngL
@@ -452,12 +458,25 @@ class AmbientSoundscapeEngine(context: Context) {
             }
 
             if (ocean > 0.005f) {
-                oceanPhaseL += oceanPhaseIncL
-                oceanPhaseR += oceanPhaseIncR
-                if (oceanPhaseL >= 2.0 * PI) oceanPhaseL -= 2.0 * PI
-                if (oceanPhaseR >= 2.0 * PI) oceanPhaseR -= 2.0 * PI
-                val swellL = (0.35 + 0.65 * (0.5 + 0.5 * sin(oceanPhaseL))).toFloat()
-                val swellR = (0.35 + 0.65 * (0.5 + 0.5 * sin(oceanPhaseR))).toFloat()
+                val nextCosL = oceanCosL * oceanCosIncL - oceanSinL * oceanSinIncL
+                val nextSinL = oceanSinL * oceanCosIncL + oceanCosL * oceanSinIncL
+                oceanCosL = nextCosL
+                oceanSinL = nextSinL
+                val nextCosR = oceanCosR * oceanCosIncR - oceanSinR * oceanSinIncR
+                val nextSinR = oceanSinR * oceanCosIncR + oceanCosR * oceanSinIncR
+                oceanCosR = nextCosR
+                oceanSinR = nextSinR
+                if (++oceanRenormCounter >= 1024) {
+                    oceanRenormCounter = 0
+                    val invL = 1.0 / sqrt(oceanCosL * oceanCosL + oceanSinL * oceanSinL)
+                    oceanCosL *= invL
+                    oceanSinL *= invL
+                    val invR = 1.0 / sqrt(oceanCosR * oceanCosR + oceanSinR * oceanSinR)
+                    oceanCosR *= invR
+                    oceanSinR *= invR
+                }
+                val swellL = (0.35 + 0.65 * (0.5 + 0.5 * oceanSinL)).toFloat()
+                val swellR = (0.35 + 0.65 * (0.5 + 0.5 * oceanSinR)).toFloat()
                 val wL = nextWhiteL()
                 val wR = nextWhiteR()
                 val cutL = 0.04f + 0.14f * swellL
@@ -487,5 +506,14 @@ class AmbientSoundscapeEngine(context: Context) {
         const val KEY_PRESET_ID = "active_preset_id"
         const val SAMPLE_RATE = 24_000
         const val CHUNK_FRAMES = 512
+
+        fun fastTanh(x: Float): Float = when {
+            x >= 3f -> 1f
+            x <= -3f -> -1f
+            else -> {
+                val x2 = x * x
+                x * (27f + x2) / (27f + 9f * x2)
+            }
+        }
     }
 }

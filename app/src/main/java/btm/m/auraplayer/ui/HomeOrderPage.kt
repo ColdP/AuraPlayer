@@ -238,10 +238,7 @@ internal fun ItemOrderPage(
     val surfaceBg = MiuixTheme.colorScheme.surface
     val cardContainerColor = MiuixTheme.colorScheme.surfaceContainer
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
-    val listBackdrop = rememberLayerBackdrop {
-        drawRect(surfaceBg)
-        drawContent()
-    }
+    val listBackdrop = rememberAuraLayerBackdrop(surfaceBg)
     var containerWindowPos by remember { mutableStateOf(Offset.Zero) }
     var activeSlotWindowPos by remember { mutableStateOf(Offset.Zero) }
     var activeSlotWidthPx by remember { mutableIntStateOf(0) }
@@ -252,7 +249,7 @@ internal fun ItemOrderPage(
             .onGloballyPositioned { containerWindowPos = it.positionInWindow() },
     ) {
         LazyColumn(
-            modifier = pageContentModifier().layerBackdrop(listBackdrop),
+            modifier = pageContentModifier().auraLayerBackdrop(listBackdrop),
             state = listState,
             contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(itemSpacing),
@@ -454,7 +451,7 @@ internal fun ItemOrderPage(
             val glassTint = cardContainerColor.copy(alpha = if (advancedMaterial) (if (dark) 0.62f else 0.72f) else 0.94f)
             val blurSurfaceModifier = if (advancedMaterial) {
                 Modifier.drawAppGlassPlainBackdrop(
-                    backdrop = listBackdrop,
+                    backdrop = listBackdrop.backdrop,
                     shape = { cardShape },
                     effects = {
                         vibrancy()

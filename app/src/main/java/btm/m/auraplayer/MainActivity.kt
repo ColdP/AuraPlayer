@@ -15,6 +15,7 @@ import androidx.activity.viewModels
 import btm.m.auraplayer.ui.AuraRoot
 import btm.m.auraplayer.ui.ProvideAuraHaptics
 import btm.m.auraplayer.ui.ProvideHdrHighlights
+import btm.m.auraplayer.ui.applyPreferredHighRefreshRate
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
+        applyPreferredHighRefreshRate()
         mediaPlayerRequest = savedInstanceState?.getInt("mediaPlayerRequest", 0) ?: 0
         floatingLyricsSettingsRequest = savedInstanceState?.getInt("floatingLyricsSettingsRequest", 0) ?: 0
         if (savedInstanceState == null) {
@@ -60,6 +62,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        applyPreferredHighRefreshRate()
         model.app.launcherShortcuts.refresh()
     }
     override fun onSaveInstanceState(outState: Bundle) {

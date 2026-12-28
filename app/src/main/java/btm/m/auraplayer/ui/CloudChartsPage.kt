@@ -498,12 +498,9 @@ private fun CloudChartFeaturedCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(13.dp),
         ) {
-            val thumbBackdrop = rememberLayerBackdrop {
-                drawRect(cardColor)
-                drawContent()
-            }
+            val thumbBackdrop = rememberAuraLayerBackdrop(cardColor)
             Box(Modifier.size(84.dp)) {
-                Box(Modifier.fillMaxSize().layerBackdrop(thumbBackdrop)) {
+                Box(Modifier.fillMaxSize().auraLayerBackdrop(thumbBackdrop)) {
                     CloudChartArtwork(
                         chart = chart,
                         title = title,
@@ -516,7 +513,7 @@ private fun CloudChartFeaturedCard(
                 val playShape = SmoothRoundedCornerShape(10.dp)
                 val playBg = if (LocalAdvancedMaterialEnabled.current) {
                     Modifier.drawAppGlassPlainBackdrop(
-                        backdrop = thumbBackdrop,
+                        backdrop = thumbBackdrop.backdrop,
                         shape = { playShape },
                         effects = {
                             vibrancy()
@@ -685,17 +682,14 @@ private fun CloudChartGridCard(
         onClick = chart.open,
     ) {
         val coverShape = SmoothRoundedCornerShape(14.dp)
-        val tagBackdrop = rememberLayerBackdrop {
-            drawRect(cardColor)
-            drawContent()
-        }
+        val tagBackdrop = rememberAuraLayerBackdrop(cardColor)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(coverShape),
         ) {
-            Box(Modifier.fillMaxSize().layerBackdrop(tagBackdrop)) {
+            Box(Modifier.fillMaxSize().auraLayerBackdrop(tagBackdrop)) {
                 CloudChartArtwork(
                     chart = chart,
                     title = title,
@@ -709,7 +703,7 @@ private fun CloudChartGridCard(
                 val pillShape = RoundedCornerShape(999.dp)
                 val pillBg = if (LocalAdvancedMaterialEnabled.current) {
                     Modifier.drawAppGlassPlainBackdrop(
-                        backdrop = tagBackdrop,
+                        backdrop = tagBackdrop.backdrop,
                         shape = { pillShape },
                         effects = {
                             vibrancy()
@@ -740,7 +734,7 @@ private fun CloudChartGridCard(
             val playShape = SmoothRoundedCornerShape(12.dp)
             val playBg = if (LocalAdvancedMaterialEnabled.current) {
                 Modifier.drawAppGlassPlainBackdrop(
-                    backdrop = tagBackdrop,
+                    backdrop = tagBackdrop.backdrop,
                     shape = { playShape },
                     effects = {
                         vibrancy()

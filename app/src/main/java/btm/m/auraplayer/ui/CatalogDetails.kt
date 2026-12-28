@@ -124,7 +124,7 @@ internal fun PopularSongStrip(
                         val showVip = song.shouldShowVipBadge(model.settings.value)
                         Row(Modifier.fillMaxWidth().heightIn(min = rowHeight).clickable { onPlay(index) },
                             verticalAlignment = Alignment.CenterVertically) {
-                            Artwork(song.artwork, Modifier.size(40.dp * 1.35f * .88f * .93f), cornerRadius = ListArtworkCornerRadius)
+                            Artwork(song.artwork, Modifier.size(40.dp * 1.35f * .88f * .93f), cornerRadius = ListArtworkCornerRadius, useLocalThumbnail = true)
                             Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
                                 Text(song.title, color = if (model.current?.key == song.key) accent else foreground,
                                     fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -848,13 +848,13 @@ internal fun CatalogDetailPage(
             }
         } else if (immersiveAlbum && motionVideoPath != null) item("album_immersive_hero") {
             val heroHeight = (LocalAuraLayout.current.width.dp * 1.12f).coerceIn(360.dp, 540.dp)
-            val heroGlassBackdrop = rememberLayerBackdrop { drawContent() }
+            val heroGlassBackdrop = rememberAuraLayerBackdrop()
             Box(Modifier.fillMaxWidth().height(heroHeight)) {
                 val heroBackdrop = rememberMiuixLayerBackdrop { drawContent() }
                 Box(
                     Modifier
                         .matchParentSize()
-                        .then(if (nowPlayingConfig.albumActionButtonsGlass) Modifier.layerBackdrop(heroGlassBackdrop) else Modifier)
+                        .then(if (nowPlayingConfig.albumActionButtonsGlass) Modifier.auraLayerBackdrop(heroGlassBackdrop) else Modifier)
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
                             drawContent()
@@ -950,7 +950,7 @@ internal fun CatalogDetailPage(
                         accent = accent,
                         onAccent = onAccent,
                         glassEnabled = nowPlayingConfig.albumActionButtonsGlass,
-                        glassBackdrop = heroGlassBackdrop,
+                        glassBackdrop = heroGlassBackdrop.backdrop,
                         onFavorite = { model.toggleAlbumFavorite(collection, albumId, isQqAlbum, tracks) },
                         onPlay = { model.playCollection(tracks, content = cloud) },
                         onShuffle = { model.playCollection(tracks, content = cloud, shuffle = true) },
@@ -1182,18 +1182,18 @@ private fun CatalogInfoArtworkCard(
     Box(Modifier.fillMaxWidth().padding(top = topPadding)) {
         // Sample only the cover, never the parent content layer containing this button.
         // This avoids a backdrop read/write cycle inside the scrolling page.
-        val coverBackdrop = rememberLayerBackdrop { drawContent() }
+        val coverBackdrop = rememberAuraLayerBackdrop()
         Artwork(
             artwork,
             Modifier.fillMaxWidth().aspectRatio(1f)
-                .clip(RoundedCornerShape(20.dp)).layerBackdrop(coverBackdrop),
+                .clip(RoundedCornerShape(20.dp)).auraLayerBackdrop(coverBackdrop),
         )
         if (showDownloadButton) {
             Box(Modifier.align(Alignment.BottomEnd).padding(14.dp)) {
                 GlassToolbarIconButton(
                     icon = MiuixIcons.Symbol.Download.toImageVector(),
                     description = downloadDescription,
-                    backdrop = coverBackdrop,
+                    backdrop = coverBackdrop.backdrop,
                     collapsedFraction = 1f,
                     containerPadding = PaddingValues(0.dp),
                     surfaceAlpha = .24f,
