@@ -841,7 +841,8 @@ class PlaybackService : MediaSessionService() {
                 )
             } catch (t: Throwable) {
                 android.util.Log.e("PlaybackService", "Aura Native init failed, falling back to Media3", t)
-                app.effects.audio(audioEngineMode = AudioEngineMode.MEDIA3)
+                // Keep the saved Aura native preference so a transient startup failure does not
+                // rewrite the engine choice back to Media3 after process death.
                 android.widget.Toast.makeText(
                     this,
                     tr("audio_engine_native_fallback", "Aura 原生引擎初始化失败，已自动回退至 Media3 引擎"),

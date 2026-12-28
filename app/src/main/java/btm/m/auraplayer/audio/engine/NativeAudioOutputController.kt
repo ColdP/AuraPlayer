@@ -307,9 +307,10 @@ class NativeAudioOutputController(
         encoding: Int,
         channels: Int,
         sampleRate: Int,
+        allowSilenceSkip: Boolean = true,
     ): Boolean = synchronized(lock) {
         if (!native.isReady) return true
-        if (effects.skipSilenceEnabled && silenceSkip.shouldDrop(buffer, encoding, channels, sampleRate)) {
+        if (allowSilenceSkip && effects.skipSilenceEnabled && silenceSkip.shouldDrop(buffer, encoding, channels, sampleRate)) {
             return true
         }
         syncDspAndEnhancementsLocked(force = false)

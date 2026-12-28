@@ -5,6 +5,31 @@ import org.json.JSONObject
 
 /** Library is stored separately so dragging a slider does not reserialize 100 presets. */
 internal object EffectsStateCodec {
+    private const val IMPORTED_PRESET_PREFIX = "imported-"
+    private const val WORKSHOP_PRESET_PREFIX = "workshop:"
+    private const val MAX_LIBRARY_PRESET_ID_LENGTH = 192
+
+    private fun isPersistedLibraryPresetId(id: String): Boolean =
+        id.length in 1..MAX_LIBRARY_PRESET_ID_LENGTH &&
+            (id.startsWith(IMPORTED_PRESET_PREFIX) || id.startsWith(WORKSHOP_PRESET_PREFIX))
+
+    private fun decodeLibrary(library: String?, state: JSONObject): List<DspPreset> {
+        val rows = runCatching {
+            library?.let(::JSONArray) ?: state.optJSONArray("imported") ?: JSONArray()
+        }.getOrDefault(JSONArray())
+        return buildList {
+            for (i in 0 until rows.length().coerceAtMost(100)) {
+                val preset = runCatching {
+                    val row = rows.getJSONObject(i)
+                    val id = row.getString("id")
+                    require(isPersistedLibraryPresetId(id))
+                    PresetCodec.decode(row.getJSONObject("preset").toString()).copy(id = id)
+                }.getOrNull()
+                if (preset != null) add(preset)
+            }
+        }.distinctBy { it.id }
+    }
+
     fun encode(s: EffectsState): String = JSONObject().apply {
         put("selected", s.selected); put("style", s.style.name); put("custom", PresetCodec.configJson(s.custom))
         put("counts", JSONObject(s.counts)); put("recent", JSONObject(s.recent))
@@ -43,15 +68,11 @@ internal object EffectsStateCodec {
     fun decode(raw: String, library: String? = null): EffectsState = runCatching {
         val j = JSONObject(raw)
         val defaults = EffectsState()
-        val imported = library?.let(::JSONArray) ?: j.optJSONArray("imported") ?: JSONArray()
+        val imported = decodeLibrary(library, j)
         fun longs(key: String): Map<String, Long> = j.optJSONObject(key)?.let { obj -> obj.keys().asSequence().associateWith { obj.getLong(it).coerceAtLeast(0) } } ?: emptyMap()
         defaults.copy(selected = j.optString("selected", "reference"), style = SoundStyle.valueOf(j.optString("style", "ORIGINAL")),
             custom = j.optJSONObject("custom")?.let(PresetCodec::readConfig) ?: defaults.custom,
-            imported = List(imported.length().coerceAtMost(100)) { i ->
-                val row = imported.getJSONObject(i)
-                val id = row.getString("id"); require(id.startsWith("imported-") && id.length <= 80)
-                PresetCodec.decode(row.getJSONObject("preset").toString()).copy(id = id)
-            }.distinctBy { it.id }, counts = longs("counts").mapValues { it.value.coerceAtMost(1000000).toInt() }, recent = longs("recent"),
+            imported = imported, counts = longs("counts").mapValues { it.value.coerceAtMost(1000000).toInt() }, recent = longs("recent"),
             fade = j.optBoolean("fade"), fadeMs = j.optInt("fadeMs", 600).coerceIn(100, 3000), alwaysPlay = j.optBoolean("alwaysPlay"),
             antiClipping = j.optBoolean("antiClipping", defaults.antiClipping),
             decoderMode = AudioDecoderMode.entries.firstOrNull { it.name == j.optString("decoderMode") } ?: defaults.decoderMode,

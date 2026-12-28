@@ -62,13 +62,20 @@ class AuraMixManager(
         watcher = scope.launch(Dispatchers.Main.immediate) { watch() }
     }
 
+    private fun isTransportActive(): Boolean {
+        val playbackState = main.playbackState
+        return main.playWhenReady &&
+            playbackState != Player.STATE_IDLE &&
+            playbackState != Player.STATE_ENDED
+    }
+
     private suspend fun watch() {
         while (kotlin.coroutines.coroutineContext.isActive) {
             val config = settings.state.value
             val effectiveEnabled = config.enabled && config.mode != AuraMixMode.OFF
-            if (!effectiveEnabled || !main.isPlaying || engine.pauseAtEndOfMediaItems) {
+            if (!effectiveEnabled || !isTransportActive() || engine.pauseAtEndOfMediaItems) {
                 if (audioEngine.isActivelyMixing || audioEngine.currentState != AuraMixAudioEngine.State.IDLE) {
-                    if (!main.isPlaying || !effectiveEnabled || engine.pauseAtEndOfMediaItems) {
+                    if (!isTransportActive() || !effectiveEnabled || engine.pauseAtEndOfMediaItems) {
                         cancelAll(clearUpcoming = !effectiveEnabled)
                     }
                 } else if (!effectiveEnabled) {
@@ -220,7 +227,7 @@ class AuraMixManager(
                     dataSourceFactory = dataSourceFactory,
                     isMetered = metered,
                 ) ?: return@launch
-                if (plannedKey != key || !main.isPlaying || main.currentMediaItem?.mediaId != current.mediaId) return@launch
+                if (plannedKey != key || !main.playWhenReady || main.currentMediaItem?.mediaId != current.mediaId) return@launch
                 audioEngine.notifyTrackPosition(main.currentPosition.coerceAtLeast(0L))
                 audioEngine.armDeck(deck)
                 armedKey = key

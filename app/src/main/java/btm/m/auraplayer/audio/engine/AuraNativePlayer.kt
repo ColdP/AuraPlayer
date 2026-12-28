@@ -62,7 +62,12 @@ class AuraNativePlayer(
     )
 
     private sealed class EngineCommand {
-        data class LoadTrack(val index: Int, val positionMs: Long, val generation: Long) : EngineCommand()
+        data class LoadTrack(
+            val index: Int,
+            val positionMs: Long,
+            val generation: Long,
+            val mixHandoff: Boolean = false,
+        ) : EngineCommand()
         data class SeekInTrack(val positionMs: Long, val generation: Long) : EngineCommand()
         object Stop : EngineCommand()
         object Shutdown : EngineCommand()
@@ -625,14 +630,16 @@ class AuraNativePlayer(
             anchorPlaying.set(false)
             anchorPosMs.set(pos)
             bufferedPosMs.set(pos)
-            if (!sameTrack) {
+            val mixHandoff = !sameTrack && auraMix?.currentState == AuraMixAudioEngine.State.HANDOFF_FLUSHED
+            if (!sameTrack && !mixHandoff) {
                 playbackStateValue = Player.STATE_BUFFERING
             }
         }
         if (sameTrack) {
             enqueueCommand(EngineCommand.SeekInTrack(pos, loadGeneration.get()))
         } else {
-            enqueueCommand(EngineCommand.LoadTrack(idx, pos, loadGeneration.incrementAndGet()))
+            val mixHandoff = auraMix?.currentState == AuraMixAudioEngine.State.HANDOFF_FLUSHED
+            enqueueCommand(EngineCommand.LoadTrack(idx, pos, loadGeneration.incrementAndGet(), mixHandoff))
         }
         return Futures.immediateVoidFuture()
     }
@@ -670,6 +677,14 @@ class AuraNativePlayer(
         var preloadedIndex = -1
         var preloadingStarted = false
         var preloadThread: Thread? = null
+        var lastChunkEncoding = C.ENCODING_PCM_FLOAT
+        var lastChunkChannels = 2
+        var lastChunkSampleRate = 48_000
+        var lastChunkTimeUs = 0L
+        var lastChunkFrames = 0
+        var awaitingMixHandoffAlign = false
+        var mixHandoffStartedMs = 0L
+        var mixHoldStartedMs = 0L
 
         fun closeAllDecoders() {
             activeDecoder?.close()
@@ -740,6 +755,7 @@ class AuraNativePlayer(
                         output.flush()
                         auraSing?.onAudioSinkFlush()
                         auraMix?.onSinkReset()
+                        awaitingMixHandoffAlign = false
                         dec.seekTo(cmd.positionMs)
                         preloadedDecoder?.close()
                         preloadedDecoder = null
@@ -781,12 +797,29 @@ class AuraNativePlayer(
                         if (cmd.positionMs > 0L) {
                             dec.seekTo(cmd.positionMs)
                         }
-                        output.configure(dec.outputSampleRate, dec.outputChannels)
-                        output.flush()
+                        val sameMixFormat = cmd.mixHandoff &&
+                            dec.outputSampleRate == lastChunkSampleRate &&
+                            dec.outputChannels == lastChunkChannels
+                        if (cmd.mixHandoff && sameMixFormat) {
+                            // Keep the running AAudio/USB stream alive across AuraMix Track A -> B.
+                            awaitingMixHandoffAlign = true
+                            mixHandoffStartedMs = SystemClock.elapsedRealtime()
+                        } else {
+                            if (cmd.mixHandoff) {
+                                auraMix?.onHandoffFormatChanged()
+                            } else {
+                                auraMix?.onSinkReset()
+                            }
+                            awaitingMixHandoffAlign = false
+                            output.configure(dec.outputSampleRate, dec.outputChannels)
+                            output.flush()
+                            auraSing?.onAudioSinkFlush()
+                        }
                         if (!workerPaused.get()) {
                             output.start()
                         }
                         activeDecoder = dec
+                        mixHoldStartedMs = 0L
                         applyTrackMetadata(cmd.index, dec, cmd.positionMs, isAutoTransition = false)
                     } catch (t: Throwable) {
                         Log.e(TAG, "Failed to load track ${entry.mediaId}: ${t.message}", t)
@@ -860,6 +893,30 @@ class AuraNativePlayer(
             }
 
             if (chunk == null) {
+                // Keep feeding AuraMix bridge audio instead of auto-advancing in normal/gapless mode.
+                if (auraMix?.isActivelyMixing == true) {
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (mixHoldStartedMs == 0L) mixHoldStartedMs = nowMs
+                    if (nowMs - mixHoldStartedMs <= MIX_HOLD_TIMEOUT_MS) {
+                        val hold = mixHoldChunk(
+                            encoding = lastChunkEncoding,
+                            channels = lastChunkChannels,
+                            sampleRate = lastChunkSampleRate,
+                            lastTimeUs = lastChunkTimeUs,
+                            lastFrames = lastChunkFrames,
+                        )
+                        if (hold != null) {
+                            writeProcessedChunk(hold, allowSilenceSkip = false)
+                            lastChunkTimeUs = hold.timeUs
+                            lastChunkFrames = holdFrames(hold)
+                        } else {
+                            waitForWork(8L)
+                        }
+                        continue
+                    }
+                    auraMix.cancel()
+                    mixHoldStartedMs = 0L
+                }
                 // EOF reached: check sleep timer / pauseAtEndOfMediaItems first
                 if (pauseAtEndFlag) {
                     activeDecoder?.close()
@@ -952,23 +1009,107 @@ class AuraNativePlayer(
                 continue
             }
 
-            // Optional AuraSing / AuraMix pre-DSP hook
-            auraSing?.processAudioChunk(chunk.buffer, chunk.timeUs, chunk.encoding, chunk.channels, chunk.sampleRate)
-            auraMix?.processAudioChunk(chunk.buffer, chunk.timeUs, chunk.encoding, chunk.channels, chunk.sampleRate)
+            mixHoldStartedMs = 0L
+            lastChunkEncoding = chunk.encoding
+            lastChunkChannels = chunk.channels
+            lastChunkSampleRate = chunk.sampleRate
+            lastChunkTimeUs = resolvedChunkTimeUs(chunk, lastChunkTimeUs, lastChunkFrames, chunk.sampleRate)
+            lastChunkFrames = holdFrames(chunk)
 
-            // Push chunk into C++ native engine with backpressure wait
-            while (workerRunning.get() && !workerPaused.get()) {
-                val ok = output.writeChunk(chunk.buffer, chunk.encoding, chunk.channels, chunk.sampleRate)
-                if (ok) {
-                    val endMs = (chunk.timeUs / 1000L).coerceAtLeast(0L)
-                    if (endMs > bufferedPosMs.get()) bufferedPosMs.set(endMs)
-                    break
+            if (awaitingMixHandoffAlign) {
+                val elapsed = SystemClock.elapsedRealtime() - mixHandoffStartedMs
+                if (elapsed > MIX_HANDOFF_WATCHDOG_MS) {
+                    awaitingMixHandoffAlign = false
+                    auraMix?.onSinkReset()
+                    output.flush()
+                } else if (!alignMixHandoffChunk(chunk, lastChunkTimeUs)) {
+                    continue
+                } else {
+                    awaitingMixHandoffAlign = false
                 }
-                if (synchronized(cmdLock) { cmdQueue.isNotEmpty() }) break
-                runCatching { Thread.sleep(4L) }
             }
+
+            writeProcessedChunk(chunk, allowSilenceSkip = auraMix?.isAudioMixingActive != true, timeUs = lastChunkTimeUs)
         }
         closeAllDecoders()
+    }
+
+    private fun resolvedChunkTimeUs(
+        chunk: NativeTrackDecoder.PcmChunk,
+        lastTimeUs: Long,
+        lastFrames: Int,
+        sampleRate: Int,
+    ): Long {
+        if (chunk.timeUs != C.TIME_UNSET) return chunk.timeUs
+        val advanceUs = (lastFrames.coerceAtLeast(0).toLong() * 1_000_000L) / sampleRate.coerceAtLeast(1)
+        return (lastTimeUs + advanceUs).coerceAtLeast(0L)
+    }
+
+    private fun holdFrames(chunk: NativeTrackDecoder.PcmChunk): Int {
+        val frameBytes = NativeTrackDecoder.bytesPerSample(chunk.encoding) * chunk.channels.coerceAtLeast(1)
+        return if (frameBytes > 0) chunk.buffer.remaining() / frameBytes else 0
+    }
+
+    private fun mixHoldChunk(
+        encoding: Int,
+        channels: Int,
+        sampleRate: Int,
+        lastTimeUs: Long,
+        lastFrames: Int,
+    ): NativeTrackDecoder.PcmChunk? {
+        val safeRate = sampleRate.coerceAtLeast(8_000)
+        val safeCh = channels.coerceAtLeast(1)
+        val frames = (safeRate / 100).coerceAtLeast(1)
+        val bytes = frames * safeCh * NativeTrackDecoder.bytesPerSample(encoding)
+        if (bytes <= 0) return null
+        val buffer = java.nio.ByteBuffer.allocateDirect(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val advanceUs = (lastFrames.coerceAtLeast(frames).toLong() * 1_000_000L) / safeRate
+        return NativeTrackDecoder.PcmChunk(
+            buffer = buffer,
+            timeUs = lastTimeUs + advanceUs,
+            encoding = encoding,
+            channels = safeCh,
+            sampleRate = safeRate,
+        )
+    }
+
+    private fun alignMixHandoffChunk(chunk: NativeTrackDecoder.PcmChunk, timeUs: Long): Boolean {
+        val mix = auraMix ?: return true
+        val skipFrames = mix.alignHandoff(timeUs, chunk.sampleRate)
+        val frameBytes = NativeTrackDecoder.bytesPerSample(chunk.encoding) * chunk.channels.coerceAtLeast(1)
+        val skipBytes = skipFrames * frameBytes
+        if (skipBytes >= chunk.buffer.remaining()) {
+            chunk.buffer.position(chunk.buffer.limit())
+            return false
+        }
+        if (skipBytes > 0) {
+            chunk.buffer.position(chunk.buffer.position() + skipBytes)
+        }
+        return chunk.buffer.hasRemaining()
+    }
+
+    private fun writeProcessedChunk(
+        chunk: NativeTrackDecoder.PcmChunk,
+        allowSilenceSkip: Boolean,
+        timeUs: Long = chunk.timeUs.let { if (it != C.TIME_UNSET) it else 0L },
+    ) {
+        auraSing?.processAudioChunk(chunk.buffer, timeUs, chunk.encoding, chunk.channels, chunk.sampleRate)
+        auraMix?.processAudioChunk(chunk.buffer, timeUs, chunk.encoding, chunk.channels, chunk.sampleRate)
+        while (workerRunning.get() && !workerPaused.get()) {
+            val ok = output.writeChunk(
+                chunk.buffer,
+                chunk.encoding,
+                chunk.channels,
+                chunk.sampleRate,
+                allowSilenceSkip = allowSilenceSkip,
+            )
+            if (ok) {
+                val endMs = (timeUs / 1000L).coerceAtLeast(0L)
+                if (endMs > bufferedPosMs.get()) bufferedPosMs.set(endMs)
+                return
+            }
+            runCatching { Thread.sleep(4L) }
+        }
     }
 
     private fun computeNextIndex(fromIndex: Int): Int = synchronized(stateLock) {
@@ -1009,5 +1150,7 @@ class AuraNativePlayer(
 
     companion object {
         private const val TAG = "AuraNativePlayer"
+        private const val MIX_HANDOFF_WATCHDOG_MS = 450L
+        private const val MIX_HOLD_TIMEOUT_MS = 4_000L
     }
 }
