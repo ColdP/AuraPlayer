@@ -1410,6 +1410,20 @@ internal fun buildSettingsSearchEntries(
         )
         add(
             SettingsSearchEntry(
+                id = "aura_beat_lab",
+                category = SettingsSearchCategory.INFORMATION,
+                title = tr("beat_lab_title", "律动实验室"),
+                path = listOf(otherTitle, tr("other_playground", "趣味体验")),
+                keywords = listOf(
+                    "rhythm", "game", "bpm", "oracle", "fortune", "ambient", "vinyl", "rain", "easter egg",
+                    "音符", "节奏", "拍速", "乐签", "白噪音", "黑胶", "雨声", "壁炉", "潮汐", "彩蛋", "小游戏", "复读",
+                    "リズム", "ゲーム", "おみくじ", "環境音",
+                ),
+                target = SettingsSearchTarget.Route("aura_beat_lab"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
                 id = "performance_monitor",
                 category = SettingsSearchCategory.INFORMATION,
                 title = tr("performance_monitor", "性能监控"),

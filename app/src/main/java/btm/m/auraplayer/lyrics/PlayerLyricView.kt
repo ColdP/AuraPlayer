@@ -170,11 +170,16 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private val transition = LyricTransition()
     private val words = LyricWordRenderer()
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val masks = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    private val masks = object : LruCache<Long, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: Long, value: Bitmap) = value.allocationByteCount
     }
-    private val pending = mutableSetOf<String>()
+    private val pending = mutableSetOf<Long>()
     private val maskBlend = LyricMaskBlend()
+    private val blurDestRect = RectF()
+    private val edgeMaskXfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    private var cachedEdgeMaskShader: LinearGradient? = null
+    private var cachedEdgeMaskHeight = -1
+    private var cachedEdgeMaskFeather = -1f
     private var focus = -1
     private var springK = 170f
     private var lastFrame = 0L
@@ -465,18 +470,18 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
                         main.height + (if (bg == null) 0f else bg.height + 3 * d) + (if (under == null) 0f else under.height + 5 * d),
                         contentW)
                 }
-                val prepared = linkedMapOf<String, Bitmap>()
+                val prepared = linkedMapOf<Long, Bitmap>()
                 for ((i, distance) in initialLyricMaskDepths(lines, FloatArray(built.size) { built[it].height },
                     positionMs, viewportHeight, rowGapPx, 40 * d)) {
                     ensureActive()
-                    prepared["$i:$distance"] = buildDepthMask(built[i], distance, mode)
+                    prepared[lyricMaskKey(i, distance)] = buildDepthMask(built[i], distance, mode)
                 }
                 built to prepared
             }
             if (gen != generation) return@launch
             source = lines; rows = built; masks.evictAll(); pending.clear()
             prepared.forEach { (key, bitmap) -> masks.put(key, bitmap) }
-            maskBlend.reset(prepared.keys)
+            maskBlend.resetLongs(prepared.keys)
             builtWidth = targetWidth; builtMode = mode; builtScale = scale; builtBgScale = bgScale
             builtLineSpacing = spacing; builtHorizontalInsetDp = insetDp; builtLyricTheme = activeTheme
             builtFontId = activeFontId; builtFontRevision = activeFontRev; builtOverrideThemeFont = activeOverrideTheme
@@ -795,14 +800,16 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             val distance = focusDistance.coerceIn(1, 4)
             val maxBlur = LyricMotion.depthBlur(distance, d) * blurScale
             // Blend the cached depth mask and the sharp glyphs; no abrupt bitmap swap.
-            val blurred = if (blurs[i] > .01f * d && maxBlur > .01f * d) blurred(i, distance) else null
-            val readiness = maskBlend.amount("$i:$distance", blurred != null, dt)
+            val maskKey = lyricMaskKey(i, distance)
+            val blurred = if (blurs[i] > .01f * d && maxBlur > .01f * d) blurred(i, distance, maskKey) else null
+            val readiness = maskBlend.amount(maskKey, blurred != null, dt)
             if (blurred != null && readiness < 1f) moving = true
             val blurMix = if (maxBlur > .01f * d) (blurs[i] / maxBlur).coerceIn(0f, 1f) * readiness else 0f
             if (blurred != null) {
                 imagePaint.alpha = (alpha * blurMix * 255).toInt().coerceIn(0, 255)
                 val pad = 16 * d
-                canvas.drawBitmap(blurred, null, RectF(-pad, -pad, row.main.width + pad, row.height + pad), imagePaint)
+                blurDestRect.set(-pad, -pad, row.main.width + pad, row.height + pad)
+                canvas.drawBitmap(blurred, null, blurDestRect, imagePaint)
             }
             if (blurMix < .999f) {
                 val sharpAlpha = alpha * (1f - blurMix)
@@ -863,18 +870,25 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         }
         val feather = min(26f * d, height * .24f)
         if (feather > 0f) {
-            edgeMaskPaint.shader = LinearGradient(
-                0f, 0f, 0f, height.toFloat(),
-                intArrayOf(
-                    0x00000000,
-                    0xFFFFFFFF.toInt(),
-                    0xFFFFFFFF.toInt(),
-                    0x00000000,
-                ),
-                floatArrayOf(0f, feather / height, 1f - feather / height, 1f),
-                Shader.TileMode.CLAMP,
-            )
-            edgeMaskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            var shader = cachedEdgeMaskShader
+            if (shader == null || cachedEdgeMaskHeight != height || cachedEdgeMaskFeather != feather) {
+                shader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    intArrayOf(
+                        0x00000000,
+                        0xFFFFFFFF.toInt(),
+                        0xFFFFFFFF.toInt(),
+                        0x00000000,
+                    ),
+                    floatArrayOf(0f, feather / height, 1f - feather / height, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                cachedEdgeMaskShader = shader
+                cachedEdgeMaskHeight = height
+                cachedEdgeMaskFeather = feather
+            }
+            edgeMaskPaint.shader = shader
+            edgeMaskPaint.xfermode = edgeMaskXfermode
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), edgeMaskPaint)
             edgeMaskPaint.xfermode = null
             edgeMaskPaint.shader = null
@@ -887,8 +901,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     }
 
     /** Same downsampled, per-distance BlurMaskFilter cache as HyperChanger LyricView.makeBlurred. */
-    private fun blurred(index: Int, distance: Int): Bitmap? {
-        val key = "$index:$distance"
+    private fun blurred(index: Int, distance: Int, key: Long): Bitmap? {
         masks.get(key)?.let { return it }
         if (!pending.add(key)) return null
         val gen = generation; val row = rows[index]; val owner = scope ?: return null

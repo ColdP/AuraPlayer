@@ -74,6 +74,8 @@ class OutputWaveform {
         val bucketFrames = (sampleRate / 250).coerceAtLeast(1) // ~512 ms scrolling history.
         val publishInterval = (sampleRate / 30).coerceAtLeast(1)
         val channelCount = channels.coerceAtLeast(1)
+        val invChannels = 1f / channelCount
+        val capturePeaks = enabled
         val analyzeSpectrum = spectrumEnabled
         val analyzeLevel = levelEnabled
         val frameBytes = bytes * channelCount
@@ -89,7 +91,7 @@ class OutputWaveform {
                     val lo = pcm.get(idx).toInt() and 0xFF
                     val hi = pcm.get(idx + 1).toInt()
                     val sample = ((hi shl 8) or lo) / 32768f
-                    low = min(low, sample); high = max(high, sample)
+                    if (capturePeaks) { low = min(low, sample); high = max(high, sample) }
                     monoSum += sample
                 }
             } else if (fastFloatLe) {
@@ -101,7 +103,7 @@ class OutputWaveform {
                         ((pcm.get(idx + 3).toInt() and 0xFF) shl 24)
                     val raw = Float.fromBits(bits)
                     val sample = if (raw.isFinite()) raw.coerceIn(-1f, 1f) else 0f
-                    low = min(low, sample); high = max(high, sample)
+                    if (capturePeaks) { low = min(low, sample); high = max(high, sample) }
                     monoSum += sample
                 }
             } else {
@@ -116,11 +118,11 @@ class OutputWaveform {
                         C.ENCODING_PCM_8BIT -> ((pcm.get(index).toInt() and 255) - 128) / 128f
                         else -> ((value shl (32 - bytes * 8)) shr (32 - bytes * 8)).toDouble().div(1L shl (bytes * 8 - 1)).toFloat()
                     }.let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
-                    low = min(low, sample); high = max(high, sample)
+                    if (capturePeaks) { low = min(low, sample); high = max(high, sample) }
                     monoSum += sample
                 }
             }
-            val mono = monoSum / channelCount
+            val mono = monoSum * invChannels
             if (analyzeLevel) {
                 levelEnergySq += (mono * mono).toDouble()
                 levelFrames++
@@ -138,8 +140,8 @@ class OutputWaveform {
                 bandEnergySq[0] += (residual * residual).toDouble()
                 spectrumFrames++
             }
-            offset += bytes * channelCount
-            if (++frames >= bucketFrames) {
+            offset += frameBytes
+            if (capturePeaks && ++frames >= bucketFrames) {
                 ring[position] = low; ring[position + 1] = high
                 position = (position + 2) % ring.size
                 frames = 0; low = 0f; high = 0f
@@ -147,20 +149,27 @@ class OutputWaveform {
             if (++publishFrames >= publishInterval) {
                 if (analyzeLevel && levelFrames > 0) {
                     val rms = sqrt(levelEnergySq / levelFrames.toDouble()).toFloat()
-                    level = (ln(1f + rms * 16f) / ln(17f)).coerceIn(0f, 1f)
+                    level = (ln(1f + rms * 16f) / LOG_NORM_LEVEL).coerceIn(0f, 1f)
                     levelEnergySq = 0.0
                     levelFrames = 0
                 }
-                if (enabled || analyzeSpectrum) {
-                    val ordered = FloatArray(ring.size) { ring[(position + it) % ring.size] }
+                if (capturePeaks || analyzeSpectrum) {
+                    val ordered = if (capturePeaks) {
+                        FloatArray(ring.size).also { out ->
+                            val tail = ring.size - position
+                            System.arraycopy(ring, position, out, 0, tail)
+                            if (position > 0) System.arraycopy(ring, 0, out, tail, position)
+                        }
+                    } else {
+                        EMPTY_PEAKS
+                    }
                     val spectrum = FloatArray(SPECTRUM_BANDS)
                     if (analyzeSpectrum && spectrumFrames > 0) {
                         val frameCount = spectrumFrames.toDouble()
-                        val logNorm = ln(19f)
                         for (b in 0 until SPECTRUM_BANDS) {
                             val rms = sqrt(bandEnergySq[b] / frameCount).toFloat()
                             val tilt = 1f + b * 0.12f
-                            spectrum[b] = (ln(1f + rms * tilt * 18f) / logNorm).coerceIn(0f, 1f)
+                            spectrum[b] = (ln(1f + rms * tilt * 18f) / LOG_NORM_SPECTRUM).coerceIn(0f, 1f)
                         }
                         bandEnergySq.fill(0.0)
                         spectrumFrames = 0
@@ -176,12 +185,14 @@ class OutputWaveform {
         if (!enabled && !spectrumEnabled && !levelEnabled) return
         if (levelEnabled) {
             val safeRms = if (rmsLevel.isFinite()) rmsLevel.coerceIn(0f, 1f) else 0f
-            level = (ln(1f + safeRms * 16f) / ln(17f)).coerceIn(0f, 1f)
+            level = (ln(1f + safeRms * 16f) / LOG_NORM_LEVEL).coerceIn(0f, 1f)
         }
         if (enabled || spectrumEnabled) {
-            val orderedPeaks = if (peaks.size == ring.size) peaks.copyOf() else FloatArray(ring.size) { i ->
-                if (i < peaks.size) peaks[i] else 0f
-            }
+            val orderedPeaks = if (enabled) {
+                if (peaks.size == ring.size) peaks.copyOf() else FloatArray(ring.size) { i ->
+                    if (i < peaks.size) peaks[i] else 0f
+                }
+            } else EMPTY_PEAKS
             val orderedSpectrum = if (spectrum.size == SPECTRUM_BANDS) spectrum.copyOf() else FloatArray(SPECTRUM_BANDS) { i ->
                 if (i < spectrum.size) spectrum[i] else 0f
             }
@@ -191,6 +202,9 @@ class OutputWaveform {
 
     companion object {
         const val SPECTRUM_BANDS = 8
+        private val LOG_NORM_LEVEL = ln(17f)
+        private val LOG_NORM_SPECTRUM = ln(19f)
+        private val EMPTY_PEAKS = FloatArray(0)
         // Cascaded descending low-pass cutoffs split audio into 8 logarithmic frequency bands.
         private val BAND_CUTOFFS_HZ = floatArrayOf(7000f, 3500f, 1760f, 880f, 440f, 220f, 110f)
     }

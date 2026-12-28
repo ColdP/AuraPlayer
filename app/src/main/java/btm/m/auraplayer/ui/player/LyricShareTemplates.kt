@@ -1459,7 +1459,7 @@ private fun PosterBackgroundLayer(
                     PlayerLyricThemeBackdrop(
                         theme = lyricTheme,
                         blend = 1f,
-                        phase = SHARE_THEME_STATIC_PHASE,
+                        phaseProvider = { SHARE_THEME_STATIC_PHASE },
                         palette = coverPalette,
                         tokyoSceneTime = tokyoSceneTime,
                         tokyoSceneLandmark = tokyoSceneLandmark,

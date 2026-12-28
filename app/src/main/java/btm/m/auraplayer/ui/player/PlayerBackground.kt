@@ -125,14 +125,34 @@ private fun recordArtworkSeed(artwork: String, seed: Int, useOklab: Boolean = fa
 
 private fun coverMonetSeed(bitmap: Bitmap?): Int {
     val fallback = DEFAULT_ARTWORK_SEED
-    if (bitmap == null) return fallback
-    val pixels = ArrayList<Int>(4096)
-    for (y in 0 until 64) for (x in 0 until 64) {
-        val pixel = bitmap.getPixel(x * bitmap.width / 64, y * bitmap.height / 64)
-        if (android.graphics.Color.alpha(pixel) >= 128) pixels.add(pixel or 0xFF000000.toInt())
+    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) return fallback
+    val w = bitmap.width
+    val h = bitmap.height
+    val pixels = IntArray(4096)
+    var count = 0
+    if (w.toLong() * h.toLong() <= 65_536L) {
+        val all = IntArray(w * h)
+        bitmap.getPixels(all, 0, w, 0, 0, w, h)
+        for (y in 0 until 64) {
+            val rowOffset = (y * h / 64) * w
+            for (x in 0 until 64) {
+                val pixel = all[rowOffset + (x * w / 64)]
+                if ((pixel ushr 24) >= 128) pixels[count++] = pixel or 0xFF000000.toInt()
+            }
+        }
+    } else {
+        val row = IntArray(w)
+        for (y in 0 until 64) {
+            bitmap.getPixels(row, 0, w, 0, y * h / 64, w, 1)
+            for (x in 0 until 64) {
+                val pixel = row[x * w / 64]
+                if ((pixel ushr 24) >= 128) pixels[count++] = pixel or 0xFF000000.toInt()
+            }
+        }
     }
-    if (pixels.isEmpty()) return fallback
-    return Score.score(QuantizerCelebi.quantize(pixels.toIntArray(), 128), 1, fallback, true).firstOrNull() ?: fallback
+    if (count == 0) return fallback
+    val sample = if (count == pixels.size) pixels else pixels.copyOf(count)
+    return Score.score(QuantizerCelebi.quantize(sample, 128), 1, fallback, true).firstOrNull() ?: fallback
 }
 
 @Composable

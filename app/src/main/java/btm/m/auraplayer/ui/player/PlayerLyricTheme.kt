@@ -435,7 +435,7 @@ private data class BackdropParticle(
 internal fun PlayerLyricThemeBackdrop(
     theme: LyricTheme,
     blend: Float,
-    phase: Float,
+    phaseProvider: () -> Float,
     palette: CorePalettes,
     spatialTilt: Offset = Offset.Zero,
     tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
@@ -456,14 +456,14 @@ internal fun PlayerLyricThemeBackdrop(
             )
         }
     }
-    var previousWalkBlend by remember { mutableStateOf(resolveTokyoWalkBlend(tokyoSceneLandmark, phase)) }
+    var previousWalkBlend by remember { mutableStateOf(resolveTokyoWalkBlend(tokyoSceneLandmark, phaseProvider())) }
     var initializedLandmark by remember { mutableStateOf(tokyoSceneLandmark) }
     val walkMorph = remember { Animatable(1f) }
     LaunchedEffect(tokyoSceneLandmark) {
         if (initializedLandmark != tokyoSceneLandmark) {
             previousWalkBlend = lerpWalkBlend(
                 previousWalkBlend,
-                resolveTokyoWalkBlend(initializedLandmark, phase),
+                resolveTokyoWalkBlend(initializedLandmark, phaseProvider()),
                 walkMorph.value,
             )
             initializedLandmark = tokyoSceneLandmark
@@ -489,11 +489,6 @@ internal fun PlayerLyricThemeBackdrop(
             }
             val activeTintA = tokyoLighting?.let { it.zenithColor.copy(alpha = it.daylight) } ?: tintA
             val activeTintB = tokyoLighting?.let { it.horizonColor.copy(alpha = it.nightness) } ?: tintB
-            val activeWalkBlend = if (current == LyricTheme.TOKYO_CITYSCAPE) {
-                lerpWalkBlend(previousWalkBlend, resolveTokyoWalkBlend(tokyoSceneLandmark, phase), walkMorph.value)
-            } else {
-                null
-            }
             Box(Modifier.fillMaxSize()) {
                 Canvas(
                     Modifier
@@ -510,6 +505,7 @@ internal fun PlayerLyricThemeBackdrop(
                             }
                         },
                 ) {
+                    val phase = phaseProvider()
                     val drewShader = shaderRenderer?.draw(
                         scope = this,
                         time = phase,
@@ -534,7 +530,7 @@ internal fun PlayerLyricThemeBackdrop(
                             lighting = checkNotNull(tokyoLighting),
                             phase = phase,
                             spatialTilt = spatialTilt,
-                            walkBlend = checkNotNull(activeWalkBlend),
+                            walkBlend = lerpWalkBlend(previousWalkBlend, resolveTokyoWalkBlend(tokyoSceneLandmark, phase), walkMorph.value),
                             drawFallbackSky = !drewShader,
                             scratch = checkNotNull(tokyoScratch),
                         )
@@ -542,7 +538,7 @@ internal fun PlayerLyricThemeBackdrop(
                 }
                 if (hasSpatial && current != LyricTheme.TOKYO_CITYSCAPE) {
                     Canvas(Modifier.fillMaxSize()) {
-                        drawSpatialDepthMidPlane(current, phase, particles, spatialTilt)
+                        drawSpatialDepthMidPlane(current, phaseProvider(), particles, spatialTilt)
                     }
                 }
             }

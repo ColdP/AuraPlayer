@@ -131,6 +131,16 @@ class DspEngine(val config: DspConfig, private val sampleRate: Int, private val 
     private val limiterAttack: Double
     private val limiterRelease: Double
     private val crossPole: Double
+    private val oneMinusCrossPole: Double
+    private val hasSaturation: Boolean
+    private val satDry: Double
+    private val satWetScale: Double
+    private val satDriveOverSafety: Double
+    private val hasCrossfeed: Boolean
+    private val crossfeed: Double
+    private val invOnePlusCrossfeed: Double
+    private val hasWidth: Boolean
+    private val halfWidth: Double
     private val hasCompressor: Boolean
     private val thresholdLinear: Double
     private val compSlope: Double
@@ -140,7 +150,7 @@ class DspEngine(val config: DspConfig, private val sampleRate: Int, private val 
     private var limiterGain = 1.0
     init {
         config.validate(); require(sampleRate in 8000..384000 && channels in 1..32)
-        filters = config.bands.map { Biquad(it, sampleRate, channels) }.toTypedArray()
+        filters = config.bands.filter { abs(it.gainDb) > 1e-9 }.map { Biquad(it, sampleRate, channels) }.toTypedArray()
         // Reserve for the combined response, rather than adding boosts at unrelated frequencies.
         // A dense response grid + band centers + 0.1 dB margin is an estimate, not a peak guarantee;
         // the final linked limiter still guards transients and high-Q custom responses.
@@ -154,6 +164,17 @@ class DspEngine(val config: DspConfig, private val sampleRate: Int, private val 
         limiterAttack = exp(-1 / (sampleRate * .0005))
         limiterRelease = exp(-1 / (sampleRate * .08))
         crossPole = exp(-2 * PI * 700 / sampleRate)
+        oneMinusCrossPole = 1.0 - crossPole
+        hasSaturation = config.saturation > 0.0
+        val satDrive = 1.0 + 4.0 * config.saturation
+        satDry = 1.0 - config.saturation
+        satWetScale = config.saturation * safetyGain / satDrive
+        satDriveOverSafety = satDrive / safetyGain
+        crossfeed = config.crossfeed
+        hasCrossfeed = crossfeed > 0.0
+        invOnePlusCrossfeed = 1.0 / (1.0 + crossfeed)
+        hasWidth = abs(config.width - 1.0) > 1e-9
+        halfWidth = 0.5 * config.width
         hasCompressor = config.ratio > 1.0
         thresholdLinear = safetyGain * 10.0.pow(config.thresholdDb / 20.0)
         compSlope = 1.0 - 1.0 / config.ratio
@@ -174,28 +195,41 @@ class DspEngine(val config: DspConfig, private val sampleRate: Int, private val 
     }
     fun processFrame(input: DoubleArray, output: DoubleArray) {
         if (config.bypass) { input.copyInto(output, endIndex = channels); return }
+        val filterCount = filters.size
         for (ch in 0 until channels) {
             var x = input[ch] * gain
-            for (filter in filters) x = filter.process(x, ch)
-            if (config.saturation > 0) {
-                val drive = 1 + 4 * config.saturation
+            var fIdx = 0
+            while (fIdx < filterCount) {
+                x = filters[fIdx].process(x, ch)
+                fIdx++
+            }
+            if (hasSaturation) {
                 // Safety attenuation must not starve the nonlinear stage. The explicit user
                 // preamp still changes its drive; reapply safety gain before the output stage.
-                val driven = x / safetyGain
-                x = (1 - config.saturation) * x + config.saturation * safetyGain * tanh(driven * drive) / drive
+                x = satDry * x + satWetScale * tanh(x * satDriveOverSafety)
             }
             output[ch] = x
         }
-        if (channels == 2) {
-            val l = output[0]; val r = output[1]
-            lowL = (1 - crossPole) * l + crossPole * lowL
-            lowR = (1 - crossPole) * r + crossPole * lowR
-            val cf = config.crossfeed
-            val left = (l + cf * lowR) / (1 + cf)
-            val right = (r + cf * lowL) / (1 + cf)
-            val mid = (left + right) * .5
-            val side = (left - right) * .5 * config.width
-            output[0] = mid + side; output[1] = mid - side
+        if (channels == 2 && (hasCrossfeed || hasWidth)) {
+            var left = output[0]
+            var right = output[1]
+            if (hasCrossfeed) {
+                lowL = oneMinusCrossPole * left + crossPole * lowL
+                lowR = oneMinusCrossPole * right + crossPole * lowR
+                val nextL = (left + crossfeed * lowR) * invOnePlusCrossfeed
+                val nextR = (right + crossfeed * lowL) * invOnePlusCrossfeed
+                left = nextL
+                right = nextR
+            }
+            if (hasWidth) {
+                val mid = (left + right) * 0.5
+                val side = (left - right) * halfWidth
+                output[0] = mid + side
+                output[1] = mid - side
+            } else {
+                output[0] = left
+                output[1] = right
+            }
         }
         var peak = 0.0
         for (ch in 0 until channels) peak = max(peak, abs(output[ch]))

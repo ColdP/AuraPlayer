@@ -213,6 +213,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     internal var usesCustomPlaybackSpeed by mutableStateOf(playbackPreferences.usesCustomSpeed); private set
     var sleepRemaining by mutableLongStateOf(0L); private set
     internal var sleepTimerEnd by mutableStateOf<SleepTimerEnd?>(null); private set
+    var abLoopSongKey by mutableStateOf<String?>(null); private set
+    var abLoopStartMs by mutableLongStateOf(-1L); private set
+    var abLoopEndMs by mutableLongStateOf(-1L); private set
+    val isAbLoopActive: Boolean
+        get() = abLoopSongKey != null && abLoopSongKey == current?.key && abLoopStartMs >= 0L && abLoopEndMs > abLoopStartMs
     var downloadBusy by mutableStateOf(false); private set
     var downloadedSongs by mutableStateOf<List<Song>>(emptyList()); private set
     private val downloadsPreferences = btm.m.auraplayer.download.MusicDownloads.completedPreferences(application)
@@ -706,7 +711,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
             loadLyrics(current)
             if (current?.cloud == false) localAudioDetails = (localAudioBase ?: btm.m.auraplayer.playback.AudioDetails()).withFormat(audioFormat)
+            if (abLoopSongKey != null && abLoopSongKey != current?.key) clearAbLoop()
             playing = player.isPlaying
+            app.ambientSoundscape.onMusicPlayingChanged(playing)
             playbackRequested = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             buffering = player.playbackState == Player.STATE_BUFFERING
             playbackSpeed = player.playbackParameters.speed
@@ -717,7 +724,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            knownSongs[mediaItem?.mediaId]?.let(history::record)
+            val transitioned = knownSongs[mediaItem?.mediaId]
+            transitioned?.let(history::record)
+            if (abLoopSongKey != null && abLoopSongKey != mediaItem?.mediaId) clearAbLoop()
         }
         override fun onPlayerError(e: PlaybackException) {
             val song = current
@@ -744,6 +753,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     streamInfo = current?.let(btm.m.auraplayer.playback.PlaybackStreams::forSong)
                     position = player.currentPosition.coerceAtLeast(0)
                     duration = player.duration.takeIf { it > 0 } ?: current?.duration ?: 0
+                    if (isAbLoopActive && player.isPlaying && position >= abLoopEndMs) {
+                        seekTo(abLoopStartMs)
+                    }
                     sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
                     sleepTimerEnd = PlaybackService.activeInstance?.sleepTimerEnd
                 }
@@ -1274,6 +1286,77 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun seekTo(value: Long) { controller?.seekTo(value.coerceIn(0L, duration.coerceAtLeast(0))); position = value.coerceIn(0L, duration.coerceAtLeast(0)) }
+
+    fun setAbLoopPointA(ms: Long = position) {
+        val songKey = current?.key ?: return
+        val maxMs = duration.coerceAtLeast(0L)
+        val clamped = ms.coerceIn(0L, maxMs)
+        if (abLoopSongKey != songKey) {
+            abLoopEndMs = -1L
+        }
+        abLoopSongKey = songKey
+        abLoopStartMs = clamped
+        if (abLoopEndMs in 0L..(clamped + 499L)) {
+            abLoopEndMs = -1L
+        }
+    }
+
+    fun setAbLoopPointB(ms: Long = position) {
+        val songKey = current?.key ?: return
+        val maxMs = duration.coerceAtLeast(0L)
+        val currentA = if (abLoopSongKey == songKey && abLoopStartMs >= 0L) abLoopStartMs else (ms - 10_000L).coerceAtLeast(0L)
+        val minB = currentA + 500L
+        val effectiveMax = maxOf(maxMs, minB)
+        abLoopSongKey = songKey
+        abLoopStartMs = currentA.coerceIn(0L, effectiveMax)
+        abLoopEndMs = ms.coerceIn(minB, effectiveMax)
+        if (position >= abLoopEndMs) seekTo(abLoopStartMs)
+    }
+
+    fun nudgeAbLoopA(deltaMs: Long) {
+        if (abLoopSongKey != current?.key || abLoopStartMs < 0L) return
+        val maxMs = duration.coerceAtLeast(0L)
+        val upper = if (abLoopEndMs > 0L) (abLoopEndMs - 500L).coerceAtLeast(0L) else maxMs
+        abLoopStartMs = (abLoopStartMs + deltaMs).coerceIn(0L, upper)
+    }
+
+    fun nudgeAbLoopB(deltaMs: Long) {
+        if (abLoopSongKey != current?.key || abLoopEndMs <= 0L) return
+        val maxMs = duration.coerceAtLeast(0L)
+        val minB = (abLoopStartMs.coerceAtLeast(0L) + 500L).coerceAtMost(maxOf(maxMs, 500L))
+        abLoopEndMs = (abLoopEndMs + deltaMs).coerceIn(minB, maxOf(maxMs, minB))
+    }
+
+    fun loopCurrentLyricLine(): Boolean {
+        val songKey = current?.key ?: return false
+        val lines = lyrics
+        if (lines.isEmpty()) return false
+        val nowMs = position.coerceAtLeast(0L)
+        val index = lines.indexOfLast { it.start.toLong() <= nowMs }.coerceAtLeast(0)
+        val line = lines[index]
+        val startMs = line.start.toLong().coerceAtLeast(0L)
+        val nextStart = lines.getOrNull(index + 1)?.start?.toLong() ?: -1L
+        val lineEnd = line.end.toLong()
+        val rawEnd = when {
+            nextStart > startMs -> nextStart
+            lineEnd > startMs -> lineEnd
+            duration > startMs -> duration
+            else -> startMs + 3_000L
+        }
+        val maxMs = duration.coerceAtLeast(startMs + 800L)
+        val endMs = rawEnd.coerceAtLeast(startMs + 800L).coerceAtMost(maxMs)
+        abLoopSongKey = songKey
+        abLoopStartMs = startMs.coerceIn(0L, maxMs)
+        abLoopEndMs = endMs
+        if (position >= endMs || position < abLoopStartMs) seekTo(abLoopStartMs)
+        return true
+    }
+
+    fun clearAbLoop() {
+        abLoopSongKey = null
+        abLoopStartMs = -1L
+        abLoopEndMs = -1L
+    }
     fun queueTo(index: Int) { controller?.let { if (index in 0 until it.mediaItemCount) { it.seekToDefaultPosition(index); it.play() } } }
     fun removeQueue(index: Int) { controller?.let { if (index in 0 until it.mediaItemCount) it.removeMediaItem(index) } }
     fun moveQueue(from: Int, to: Int) { controller?.let {

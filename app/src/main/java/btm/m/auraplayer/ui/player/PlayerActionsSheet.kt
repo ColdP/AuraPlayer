@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -14,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.AuraApplication
+import btm.m.auraplayer.audio.AmbientPreset
 import btm.m.auraplayer.data.WorkshopPack
 import btm.m.auraplayer.data.WorkshopShortcut
 import btm.m.auraplayer.data.creditedArtists
@@ -39,6 +41,7 @@ import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.Text as MochiText
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -430,6 +433,236 @@ internal fun PlayerActionsSheet(
                     },
                 )
             }
+            SheetActionCard(effectiveExpressive) {
+                val loopSongMatches = model.abLoopSongKey == song.key
+                val loopA = if (loopSongMatches) model.abLoopStartMs else -1L
+                val loopB = if (loopSongMatches) model.abLoopEndMs else -1L
+                val abSummary = when {
+                    loopA >= 0L && loopB > loopA -> "A ${loopClockText(loopA)} ↔ B ${loopClockText(loopB)}"
+                    loopA >= 0L -> "A ${loopClockText(loopA)} …"
+                    else -> tr("timer_off", "未开启")
+                }
+                MochiSheetPageLink(
+                    title = tr("ab_loop_title", "A-B 复读"),
+                    enabled = model.duration > 0L,
+                    anchor = { onClick, enabled ->
+                        MochiSheetListRow(
+                            title = tr("ab_loop_title", "A-B 复读"),
+                            value = abSummary,
+                            leading = {
+                                ui.feice.mochi.icons.MochiIonicon(
+                                    "repeat",
+                                    style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                                    tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                                )
+                            },
+                            chevron = true,
+                            enabled = enabled,
+                            onClick = onClick,
+                        )
+                    },
+                ) {
+                    val fg = effectiveExpressive?.onSurface ?: sheetForeground()
+                    AuraSheetListCard {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    MochiText(tr("ab_loop_point_a", "起点 A"), color = fg.copy(alpha = 0.65f), style = TextStyle(fontSize = 12.sp))
+                                    MochiText(if (loopA >= 0L) loopClockText(loopA) else "--:--", color = fg, style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold))
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    MochiText(tr("ab_loop_point_b", "终点 B"), color = fg.copy(alpha = 0.65f), style = TextStyle(fontSize = 12.sp))
+                                    MochiText(if (loopB > 0L) loopClockText(loopB) else "--:--", color = fg, style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold))
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MochiButton(
+                                    onClick = { model.setAbLoopPointA() },
+                                    modifier = Modifier.weight(1f),
+                                    style = MochiButtonStyle.Filled,
+                                ) { MochiText(tr("ab_loop_set_a", "设起点 A")) }
+                                MochiButton(
+                                    onClick = { model.setAbLoopPointB() },
+                                    modifier = Modifier.weight(1f),
+                                    style = MochiButtonStyle.Filled,
+                                ) { MochiText(tr("ab_loop_set_b", "设终点 B")) }
+                            }
+                            if (loopA >= 0L) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MochiButton(onClick = { model.nudgeAbLoopA(-1000L) }, modifier = Modifier.weight(1f), style = MochiButtonStyle.Tonal) { MochiText("A -1s") }
+                                    MochiButton(onClick = { model.nudgeAbLoopA(1000L) }, modifier = Modifier.weight(1f), style = MochiButtonStyle.Tonal) { MochiText("A +1s") }
+                                    if (loopB > 0L) {
+                                        MochiButton(onClick = { model.nudgeAbLoopB(-1000L) }, modifier = Modifier.weight(1f), style = MochiButtonStyle.Tonal) { MochiText("B -1s") }
+                                        MochiButton(onClick = { model.nudgeAbLoopB(1000L) }, modifier = Modifier.weight(1f), style = MochiButtonStyle.Tonal) { MochiText("B +1s") }
+                                    }
+                                }
+                            }
+                            MochiButton(
+                                onClick = { model.loopCurrentLyricLine() },
+                                enabled = model.lyrics.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth(),
+                                style = MochiButtonStyle.Tonal,
+                            ) { MochiText(tr("ab_loop_current_lyric", "循环当前歌词句")) }
+                            if (loopA >= 0L || loopB > 0L) {
+                                MochiButton(
+                                    onClick = { model.clearAbLoop() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    style = MochiButtonStyle.Tonal,
+                                ) { MochiText(tr("ab_loop_clear", "清除循环")) }
+                            }
+                        }
+                    }
+                }
+                run {
+                    val ambientEngine = model.app.ambientSoundscape
+                    val ambient by ambientEngine.state.collectAsState()
+                    val ambientSummary = when {
+                        !ambient.enabled -> tr("timer_off", "未开启")
+                        ambient.activePresetId != null -> ambientPresetLabel(ambient.activePresetId)
+                        ambient.activeLayerCount > 0 -> tr("ambient_layers_active", "%d 层氛围").format(ambient.activeLayerCount)
+                        else -> tr("timer_off", "未开启")
+                    }
+                    MochiSheetPageLink(
+                        title = tr("ambient_title", "伴听氛围"),
+                        enabled = true,
+                        anchor = { onClick, enabled ->
+                            MochiSheetListRow(
+                                title = tr("ambient_title", "伴听氛围"),
+                                value = ambientSummary,
+                                leading = {
+                                    ui.feice.mochi.icons.MochiIonicon(
+                                        "rainy",
+                                        style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                                        tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                chevron = true,
+                                enabled = enabled,
+                                onClick = onClick,
+                            )
+                        },
+                    ) {
+                        AuraSheetListCard {
+                            MochiSheetListRow(
+                                title = tr("ambient_enable", "开启伴听氛围"),
+                                subtitle = tr("ambient_enable_hint", "实时合成环境声，不占用音频焦点"),
+                                trailing = { MochiSwitch(checked = ambient.enabled, onCheckedChange = ambientEngine::setEnabled) },
+                                onClick = { ambientEngine.setEnabled(!ambient.enabled) },
+                            )
+                            MochiSheetListRow(
+                                title = tr("ambient_follow_playback", "跟随音乐启停"),
+                                trailing = { MochiSwitch(checked = ambient.followPlayback, onCheckedChange = ambientEngine::setFollowPlayback) },
+                                onClick = { ambientEngine.setFollowPlayback(!ambient.followPlayback) },
+                            )
+                        }
+                        AuraSheetListCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (preset in listOf(AmbientPreset.VINYL_CAFE, AmbientPreset.RAINY_STUDY)) {
+                                        MochiButton(
+                                            onClick = {
+                                                ambientEngine.applyPreset(preset)
+                                                if (!ambient.enabled) ambientEngine.setEnabled(true)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            style = if (ambient.activePresetId == preset.id) MochiButtonStyle.Filled else MochiButtonStyle.Tonal,
+                                        ) { MochiText(ambientPresetLabel(preset.id)) }
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (preset in listOf(AmbientPreset.WINTER_HEARTH, AmbientPreset.DEEP_TIDE)) {
+                                        MochiButton(
+                                            onClick = {
+                                                ambientEngine.applyPreset(preset)
+                                                if (!ambient.enabled) ambientEngine.setEnabled(true)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            style = if (ambient.activePresetId == preset.id) MochiButtonStyle.Filled else MochiButtonStyle.Tonal,
+                                        ) { MochiText(ambientPresetLabel(preset.id)) }
+                                    }
+                                }
+                            }
+                        }
+                        AuraSheetListCard {
+                            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                EditableSliderPreference(
+                                    title = tr("ambient_master", "氛围总音量"),
+                                    value = ambient.masterVolume,
+                                    valueText = "${(ambient.masterVolume * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0.45f,
+                                    onValueChange = ambientEngine::setMasterVolume,
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("ambient_vinyl", "黑胶底噪"),
+                                    value = ambient.vinylLevel,
+                                    valueText = "${(ambient.vinylLevel * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0f,
+                                    onValueChange = ambientEngine::setVinylLevel,
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("ambient_rain", "窗外细雨"),
+                                    value = ambient.rainLevel,
+                                    valueText = "${(ambient.rainLevel * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0f,
+                                    onValueChange = ambientEngine::setRainLevel,
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("ambient_fire", "壁炉噼啪"),
+                                    value = ambient.fireLevel,
+                                    valueText = "${(ambient.fireLevel * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0f,
+                                    onValueChange = ambientEngine::setFireLevel,
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("ambient_ocean", "深海潮汐"),
+                                    value = ambient.oceanLevel,
+                                    valueText = "${(ambient.oceanLevel * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0f,
+                                    onValueChange = ambientEngine::setOceanLevel,
+                                    onValueChangeFinished = {},
+                                )
+                            }
+                        }
+                    }
+                }
+                MochiSheetListRow(
+                    title = tr("beat_lab_title", "律动实验室"),
+                    subtitle = tr("beat_lab_subtitle", "音符捕手 · 拍速雷达 · 今日乐签"),
+                    leading = {
+                        ui.feice.mochi.icons.MochiIonicon(
+                            "sparkles",
+                            style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                            tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                        )
+                    },
+                    chevron = true,
+                    onClick = {
+                        dismiss()
+                        closePlayer()
+                        openPage("aura_beat_lab")
+                    },
+                )
+            }
         }
     }
     if (!song.cloud) {
@@ -574,5 +807,16 @@ internal fun cloudDownloadText(value: CloudQuality, song: btm.m.auraplayer.data.
     return "${qualityName(value.quality)} · $size"
 }
 private fun timerText(ms: Long) = "${(ms + 999) / 60_000}:${((ms + 999) / 1000 % 60).toString().padStart(2, '0')}"
+private fun loopClockText(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L)
+    return "${totalSec / 60}:${(totalSec % 60).toString().padStart(2, '0')}"
+}
+internal fun ambientPresetLabel(id: String?): String = when (id) {
+    AmbientPreset.VINYL_CAFE.id -> tr("ambient_preset_vinyl_cafe", "黑胶咖啡馆")
+    AmbientPreset.RAINY_STUDY.id -> tr("ambient_preset_rainy_study", "雨夜书房")
+    AmbientPreset.WINTER_HEARTH.id -> tr("ambient_preset_winter_hearth", "炉火冬夜")
+    AmbientPreset.DEEP_TIDE.id -> tr("ambient_preset_deep_tide", "深海潮汐")
+    else -> tr("ambient_title", "伴听氛围")
+}
 private fun speedText(speed: Float) = speed.toString().removeSuffix(".0") + "×"
 private fun multiplierText(value: Float) = String.format(Locale.US, "%.2f×", value)

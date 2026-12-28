@@ -113,6 +113,65 @@ internal fun Modifier.playerScrubGesture(
     }
 }
 
+private class GlowProgressDrawScratch {
+    val crestPath = Path()
+    val fillPath = Path()
+    val hyperGlowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    var hyperBlurPx = Float.NaN
+    var hyperFillWidth = Float.NaN
+    var hyperCy = Float.NaN
+    var hyperStartArgb = 0
+    var hyperEndArgb = 0
+    val oneBloomPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    var oneBlurPx = Float.NaN
+    var oneCrestStrokeWidthPx = Float.NaN
+    var oneCrestStroke: Stroke? = null
+
+    fun hyperPaint(blurPx: Float, fillWidth: Float, cy: Float, startArgb: Int, endArgb: Int): android.graphics.Paint {
+        if (blurPx != hyperBlurPx) {
+            hyperBlurPx = blurPx
+            hyperGlowPaint.maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+        val clampedWidth = fillWidth.coerceAtLeast(1f)
+        if (clampedWidth != hyperFillWidth || cy != hyperCy || startArgb != hyperStartArgb || endArgb != hyperEndArgb) {
+            hyperFillWidth = clampedWidth
+            hyperCy = cy
+            hyperStartArgb = startArgb
+            hyperEndArgb = endArgb
+            hyperGlowPaint.shader = LinearGradient(
+                0f, cy, clampedWidth, cy,
+                intArrayOf(startArgb, endArgb),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        return hyperGlowPaint
+    }
+
+    fun oneBloomPaint(blurPx: Float, strokeWidthPx: Float, colorArgb: Int): android.graphics.Paint {
+        if (blurPx != oneBlurPx) {
+            oneBlurPx = blurPx
+            oneBloomPaint.maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+        }
+        oneBloomPaint.strokeWidth = strokeWidthPx
+        oneBloomPaint.color = colorArgb
+        return oneBloomPaint
+    }
+
+    fun oneCrestStroke(widthPx: Float): Stroke {
+        val cached = oneCrestStroke
+        if (cached != null && widthPx == oneCrestStrokeWidthPx) return cached
+        return Stroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round).also {
+            oneCrestStrokeWidthPx = widthPx
+            oneCrestStroke = it
+        }
+    }
+}
+
 /**
  * Renders the user-selected glowing progress bar (`HYPER` capsule bloom or `ONE` live wave + glowing ring thumb)
  * for any Now Playing theme.
@@ -143,6 +202,7 @@ internal fun GlowProgressSlider(
     var phasePrimary by remember { mutableFloatStateOf(0f) }
     var phaseSecondary by remember { mutableFloatStateOf(0f) }
     val smoothedBands = remember { FloatArray(OutputWaveform.SPECTRUM_BANDS) }
+    val drawScratch = remember { GlowProgressDrawScratch() }
     var hasSpectrum by remember { mutableStateOf(false) }
     var avgEnergy by remember { mutableFloatStateOf(0f) }
 
@@ -245,6 +305,7 @@ internal fun GlowProgressSlider(
                 trackColor = trackColor,
                 isLightSurface = isLightSurface,
                 hdrPeakGain = hdrPeakGain,
+                scratch = drawScratch,
             )
             GlowProgressStyle.ONE -> drawOneGlowProgress(
                 fraction = displayed,
@@ -259,6 +320,7 @@ internal fun GlowProgressSlider(
                 trackColor = trackColor,
                 isLightSurface = isLightSurface,
                 hdrPeakGain = hdrPeakGain,
+                scratch = drawScratch,
             )
             GlowProgressStyle.OFF -> Unit
         }
@@ -273,6 +335,7 @@ private fun DrawScope.drawHyperGlowProgress(
     trackColor: Color,
     isLightSurface: Boolean,
     hdrPeakGain: Float,
+    scratch: GlowProgressDrawScratch,
 ) {
     val cy = size.height / 2f
     val top = cy - thicknessPx / 2f
@@ -298,16 +361,13 @@ private fun DrawScope.drawHyperGlowProgress(
     val auraEnd = if (isLightSurface) accentColor.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.72f)
 
     drawIntoCanvas { canvas ->
-        val glowPaint = android.graphics.Paint().apply {
-            isAntiAlias = true
-            maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-            shader = LinearGradient(
-                0f, cy, fillWidth.coerceAtLeast(1f), cy,
-                intArrayOf(auraStart.toArgb(), auraEnd.toArgb()),
-                floatArrayOf(0f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
+        val glowPaint = scratch.hyperPaint(
+            blurPx = blurPx,
+            fillWidth = fillWidth,
+            cy = cy,
+            startArgb = auraStart.toArgb(),
+            endArgb = auraEnd.toArgb(),
+        )
         canvas.nativeCanvas.drawRoundRect(
             0f,
             top - expandY,
@@ -369,6 +429,7 @@ private fun DrawScope.drawOneGlowProgress(
     trackColor: Color,
     isLightSurface: Boolean,
     hdrPeakGain: Float,
+    scratch: GlowProgressDrawScratch,
 ) {
     val trackStroke = 4.5.dp.toPx().coerceAtMost(size.height * 0.3f)
     val trackY = (size.height * 0.72f).coerceIn(thumbRadiusPx + 2.dp.toPx(), (size.height - thumbRadiusPx).coerceAtLeast(size.height * 0.5f))
@@ -395,8 +456,8 @@ private fun DrawScope.drawOneGlowProgress(
     if (span > 4.dp.toPx() && lenFade > 0.01f) {
         val stepPx = 2.dp.toPx()
         val steps = ceil(span / stepPx).toInt().coerceAtLeast(16)
-        val crestPath = Path()
-        val fillPath = Path()
+        val crestPath = scratch.crestPath.apply { rewind() }
+        val fillPath = scratch.fillPath.apply { rewind() }
         fillPath.moveTo(waveStart, trackY)
 
         val bandLast = (spectrum.size - 1).coerceAtLeast(1)
@@ -445,22 +506,18 @@ private fun DrawScope.drawOneGlowProgress(
 
         val blurPx = 4.dp.toPx()
         drawIntoCanvas { canvas ->
-            val bloomPaint = android.graphics.Paint().apply {
-                isAntiAlias = true
-                style = android.graphics.Paint.Style.STROKE
-                strokeWidth = 3.2.dp.toPx()
-                strokeCap = android.graphics.Paint.Cap.ROUND
-                strokeJoin = android.graphics.Paint.Join.ROUND
-                color = lerp(accentColor, Color.White, 0.45f).copy(alpha = 0.56f).toArgb()
-                maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
-            }
+            val bloomPaint = scratch.oneBloomPaint(
+                blurPx = blurPx,
+                strokeWidthPx = 3.2.dp.toPx(),
+                colorArgb = lerp(accentColor, Color.White, 0.45f).copy(alpha = 0.56f).toArgb(),
+            )
             canvas.nativeCanvas.drawPath(crestPath.asAndroidPath(), bloomPaint)
         }
 
         drawPath(
             path = crestPath,
             color = lerp(accentColor, Color.White, 0.76f).copy(alpha = 0.92f).hdrHighlight(hdrPeakGain),
-            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = scratch.oneCrestStroke(1.6.dp.toPx()),
         )
     }
 

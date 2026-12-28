@@ -32,6 +32,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var llmTranslation: btm.m.auraplayer.lyrics.LlmTranslationSettings; private set
     lateinit var rearPrivilege: btm.m.auraplayer.rear.RearScreenPrivilegeManager; private set
     lateinit var effects: btm.m.auraplayer.audio.EffectsStore; private set
+    internal val ambientSoundscape by lazy { btm.m.auraplayer.audio.AmbientSoundscapeEngine(this) }
     lateinit var auraSing: btm.m.auraplayer.sing.AuraSingEngine; private set
     lateinit var auraMix: btm.m.auraplayer.auramix.AuraMixSettings; private set
     lateinit var settings: AuraSettings; private set

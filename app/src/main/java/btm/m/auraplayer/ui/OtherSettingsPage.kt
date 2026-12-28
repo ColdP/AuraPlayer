@@ -28,7 +28,11 @@ internal fun OtherSettingsPage(
     val hapticTitle = tr("haptic_strength", "触感强度")
     val listState = rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
-        if (targetId == "enter_oobe") 1 else null
+        when (targetId) {
+            "aura_beat_lab" -> 1
+            "enter_oobe" -> 2
+            else -> null
+        }
     }
 
     LazyColumn(
@@ -75,6 +79,16 @@ internal fun OtherSettingsPage(
                         steps = range.last - range.first - 1,
                         defaultValue = DEFAULT_HAPTIC_STRENGTH_TENTHS / 10f,
                     )
+                }
+            }
+        }
+        item("playground") {
+            Group(tr("other_playground", "趣味体验")) {
+                SettingsHighlightItem("aura_beat_lab") {
+                    Preference(
+                        tr("beat_lab_title", "律动实验室"),
+                        tr("beat_lab_subtitle", "音符捕手 · 拍速雷达 · 今日乐签"),
+                    ) { open("aura_beat_lab") }
                 }
             }
         }
