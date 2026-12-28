@@ -228,12 +228,14 @@ internal fun PlayerActionsSheet(
             SheetActionCard(effectiveExpressive) {
                 val timerEnd = model.sleepTimerEnd
                 val timerRunning = model.sleepRemaining > 0
+                val trackEnd = tr("sleep_timer_track_end", "当前歌曲播完")
                 val albumEnd = tr("sleep_timer_album_end", "当前专辑播完")
                 val queueEnd = tr("sleep_timer_queue_end", "当前队列播完")
                 SheetDropdown(
                     icon = MiuixIcons.Symbol.Timer.toImageVector(),
                     title = tr("sleep_timer", "定时关闭"),
                     summary = when (timerEnd) {
+                        SleepTimerEnd.TRACK -> trackEnd
                         SleepTimerEnd.ALBUM -> albumEnd
                         SleepTimerEnd.QUEUE -> queueEnd
                         null -> if (timerRunning) timerText(model.sleepRemaining) else tr("timer_off", "未开启")
@@ -241,6 +243,8 @@ internal fun PlayerActionsSheet(
                     entry = DropdownEntry(buildList {
                         add(DropdownItem(tr("cancel_timer", "取消定时关闭"),
                             selected = !timerRunning && timerEnd == null, onClick = { model.setSleepTimer(0) }))
+                        add(DropdownItem(trackEnd, selected = timerEnd == SleepTimerEnd.TRACK,
+                            onClick = { model.setSleepTimerEnd(SleepTimerEnd.TRACK) }))
                         add(DropdownItem(albumEnd, selected = timerEnd == SleepTimerEnd.ALBUM,
                             onClick = { model.setSleepTimerEnd(SleepTimerEnd.ALBUM) }))
                         add(DropdownItem(queueEnd, selected = timerEnd == SleepTimerEnd.QUEUE,
@@ -512,6 +516,86 @@ internal fun PlayerActionsSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     style = MochiButtonStyle.Tonal,
                                 ) { MochiText(tr("ab_loop_clear", "清除循环")) }
+                            }
+                        }
+                    }
+                }
+                run {
+                    val lyricOffsetRevision = model.app.lyricOffsets.revision
+                    val lyricOffsetMs = remember(song.key, lyricOffsetRevision) {
+                        model.app.lyricOffsets.offsetMs(song.key)
+                    }
+                    val offsetSummary = when {
+                        lyricOffsetMs > 0 -> tr("lyric_offset_later_value", "延后 %1$.1f 秒").format(lyricOffsetMs / 1000f)
+                        lyricOffsetMs < 0 -> tr("lyric_offset_earlier_value", "提前 %1$.1f 秒").format(-lyricOffsetMs / 1000f)
+                        else -> tr("timer_off", "未开启")
+                    }
+                    MochiSheetPageLink(
+                        title = tr("lyric_offset", "歌词校准"),
+                        enabled = true,
+                        anchor = { onClick, enabled ->
+                            MochiSheetListRow(
+                                title = tr("lyric_offset", "歌词校准"),
+                                value = offsetSummary,
+                                leading = {
+                                    ui.feice.mochi.icons.MochiIonicon(
+                                        "timer",
+                                        style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                                        tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                chevron = true,
+                                enabled = enabled,
+                                onClick = onClick,
+                            )
+                        },
+                    ) {
+                        val fg = effectiveExpressive?.onSurface ?: sheetForeground()
+                        AuraSheetListCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                MochiText(
+                                    tr("lyric_offset_summary", "歌词比歌声快或慢时，按歌曲单独微调。正值让歌词延后出现，并同步到悬浮歌词、歌词岛和蓝牙歌词。"),
+                                    color = fg.copy(alpha = 0.72f),
+                                    style = TextStyle(fontSize = 13.sp),
+                                )
+                                MochiText(
+                                    offsetSummary,
+                                    color = fg,
+                                    style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MochiButton(
+                                        onClick = { model.adjustCurrentLyricOffset(-btm.m.auraplayer.lyrics.LYRIC_OFFSET_COARSE_STEP_MS) },
+                                        modifier = Modifier.weight(1f),
+                                        style = MochiButtonStyle.Tonal,
+                                    ) { MochiText(tr("lyric_offset_earlier_coarse", "提前 0.5 秒")) }
+                                    MochiButton(
+                                        onClick = { model.adjustCurrentLyricOffset(btm.m.auraplayer.lyrics.LYRIC_OFFSET_COARSE_STEP_MS) },
+                                        modifier = Modifier.weight(1f),
+                                        style = MochiButtonStyle.Tonal,
+                                    ) { MochiText(tr("lyric_offset_later_coarse", "延后 0.5 秒")) }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MochiButton(
+                                        onClick = { model.adjustCurrentLyricOffset(-btm.m.auraplayer.lyrics.LYRIC_OFFSET_STEP_MS) },
+                                        modifier = Modifier.weight(1f),
+                                        style = MochiButtonStyle.Filled,
+                                    ) { MochiText(tr("lyric_offset_earlier_fine", "提前 0.1 秒")) }
+                                    MochiButton(
+                                        onClick = { model.adjustCurrentLyricOffset(btm.m.auraplayer.lyrics.LYRIC_OFFSET_STEP_MS) },
+                                        modifier = Modifier.weight(1f),
+                                        style = MochiButtonStyle.Filled,
+                                    ) { MochiText(tr("lyric_offset_later_fine", "延后 0.1 秒")) }
+                                }
+                                MochiButton(
+                                    onClick = { model.resetCurrentLyricOffset() },
+                                    enabled = lyricOffsetMs != 0,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    style = MochiButtonStyle.Tonal,
+                                ) { MochiText(tr("lyric_offset_reset", "恢复同步")) }
                             }
                         }
                     }

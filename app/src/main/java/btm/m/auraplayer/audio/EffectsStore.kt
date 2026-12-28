@@ -81,6 +81,7 @@ data class EffectsState(
     val nativeDitherEnabled: Boolean = true,
     val nativeOutputGainDb: Float = 0f,
     val nativePreviousBehavior: Boolean = true,
+    val skipSilence: Boolean = false,
     val usbExclusive: Boolean = false,
     val usbBufferMs: Int = 100,
     val usbLockFixedFormat: Boolean = false,
@@ -160,6 +161,7 @@ class EffectsStore(context: Context) {
     @Volatile var nativeReplayGainMode: NativeReplayGainMode = mutable.value.nativeReplayGainMode; private set
     @Volatile var nativeStereoBalance: Float = mutable.value.nativeStereoBalance.coerceIn(-1f, 1f); private set
     @Volatile var nativeMonoDownmix: Boolean = mutable.value.nativeMonoDownmix; private set
+    @Volatile var skipSilenceEnabled: Boolean = mutable.value.skipSilence; private set
     @Volatile var nativeDitherEnabled: Boolean = mutable.value.nativeDitherEnabled; private set
     @Volatile var nativeOutputGainDb: Float = mutable.value.nativeOutputGainDb.coerceIn(0f, 12f); private set
     @Volatile var usbExclusiveEnabled: Boolean = mutable.value.usbExclusive; private set
@@ -215,6 +217,7 @@ class EffectsStore(context: Context) {
         nativeDitherEnabled: Boolean = state.value.nativeDitherEnabled,
         nativeOutputGainDb: Float = state.value.nativeOutputGainDb,
         nativePrevious: Boolean = state.value.nativePreviousBehavior,
+        skipSilence: Boolean = state.value.skipSilence,
         usbExclusive: Boolean = state.value.usbExclusive,
         usbBufferMs: Int = state.value.usbBufferMs,
         usbLockFixedFormat: Boolean = state.value.usbLockFixedFormat,
@@ -241,6 +244,7 @@ class EffectsStore(context: Context) {
             nativeDitherEnabled = nativeDitherEnabled,
             nativeOutputGainDb = nativeOutputGainDb.takeIf { v -> v.isFinite() }?.coerceIn(0f, 12f) ?: 0f,
             nativePreviousBehavior = nativePrevious,
+            skipSilence = skipSilence,
             usbExclusive = usbExclusive,
             usbBufferMs = normalizeUsbBufferMs(usbBufferMs),
             usbLockFixedFormat = usbLockFixedFormat,
@@ -365,6 +369,7 @@ class EffectsStore(context: Context) {
         nativeReplayGainMode = next.nativeReplayGainMode
         nativeStereoBalance = next.nativeStereoBalance.coerceIn(-1f, 1f)
         nativeMonoDownmix = next.nativeMonoDownmix
+        skipSilenceEnabled = next.skipSilence
         nativeDitherEnabled = next.nativeDitherEnabled
         nativeOutputGainDb = next.nativeOutputGainDb.coerceIn(0f, 12f)
         usbExclusiveEnabled = next.usbExclusive

@@ -738,7 +738,13 @@ fun RearPlayerScreen(
                         }
                         RearEmbeddedLyricView(
                             lyrics = model.lyrics,
-                            position = model.position,
+                            position = btm.m.auraplayer.lyrics.lyricLookupPositionMs(
+                                model.position,
+                                model.app.lyricOffsets.let { store ->
+                                    store.revision
+                                    store.offsetMs(model.current?.key)
+                                },
+                            ),
                             playing = model.playing,
                             playbackSpeed = model.playbackSpeed,
                             showTranslation = rearConfig.showTranslation,
@@ -755,7 +761,12 @@ fun RearPlayerScreen(
                             overrideThemeFont = rearFontConfig.overrideThemeFont,
                             lyricFontRevision = rearFontRevision,
                             ink = ink,
-                            onSeek = model::seekTo,
+                            onSeek = { targetMs ->
+                                val offsetMs = model.app.lyricOffsets.offsetMs(model.current?.key)
+                                model.seekTo(
+                                    btm.m.auraplayer.lyrics.playbackSeekForLyricMs(targetMs, offsetMs, model.duration),
+                                )
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }

@@ -294,7 +294,7 @@ class AuraNativePlayer(
         } else {
             ((SystemClock.elapsedRealtime() - anchorElapsedMs.get()).coerceAtLeast(0L) * speed).roundToLong()
         }
-        return (base + deltaMs).coerceAtLeast(0L)
+        return (base + deltaMs + output.skippedSilenceMs()).coerceAtLeast(0L)
     }
 
     private fun updateAnchorPlaying() {

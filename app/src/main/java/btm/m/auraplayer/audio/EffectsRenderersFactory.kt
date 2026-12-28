@@ -47,6 +47,8 @@ class EffectsRenderersFactory(
             trackGeneration = { store.trackGeneration },
             onSmartConfig = { store.liveSmartConfig = it },
             antiClipping = { store.antiClippingEnabled },
+            skipSilence = { store.skipSilenceEnabled },
+            monoDownmix = { store.nativeMonoDownmix },
         ) { store.realtimeConfig }
     }
 }

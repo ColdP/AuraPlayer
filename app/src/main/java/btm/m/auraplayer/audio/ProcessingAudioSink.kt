@@ -20,11 +20,14 @@ internal class ProcessingAudioSink(
     trackGeneration: () -> Long = { 0L },
     onSmartConfig: (DspConfig) -> Unit = {},
     antiClipping: () -> Boolean = { false },
+    private val skipSilence: () -> Boolean = { false },
+    private val monoDownmix: () -> Boolean = { false },
     config: () -> DspConfig,
 ) : ForwardingAudioSink(sink) {
     // Process before DefaultAudioSink's format conversion, so 24/32-bit sources are not
     // needlessly reduced to 16-bit to enter Media3's integer-only processor chain.
     private val processor = AuraAudioProcessor(config, smartStyle, trackGeneration, onSmartConfig, antiClipping)
+    private val silenceSkip = SilenceSkipGate()
     private var pendingInput: ByteBuffer? = null
     private var pendingOutput: ByteBuffer? = null
     private var singScratch: ByteBuffer? = null
@@ -55,7 +58,8 @@ internal class ProcessingAudioSink(
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         if (awaitingHandoffFirstBuffer) return AudioSink.CURRENT_POSITION_NOT_SET
         val raw = super.getCurrentPositionUs(sourceEnded)
-        return if (raw == AudioSink.CURRENT_POSITION_NOT_SET) raw else (raw - ptsOffsetUs).coerceAtLeast(0L)
+        if (raw == AudioSink.CURRENT_POSITION_NOT_SET) return raw
+        return (raw - ptsOffsetUs + silenceSkip.skippedUs(sampleRate)).coerceAtLeast(0L)
     }
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
@@ -88,6 +92,7 @@ internal class ProcessingAudioSink(
         encoding = inputFormat.pcmEncoding
         channels = inputFormat.channelCount
         waveform?.reset()
+        silenceSkip.reset()
         chunkBytes = (sampleRate / 100).coerceAtLeast(1) * frameSize
         configured = true
         pendingInput = null; pendingOutput = null
@@ -170,7 +175,17 @@ internal class ProcessingAudioSink(
                 }
                 processor.queueInput(inputForProcessor)
                 pendingOutput = processor.output
-                waveform?.offer(pendingOutput!!, encoding, channels, sampleRate)
+                val processed = pendingOutput!!
+                if (monoDownmix() && channels >= 2) {
+                    downmixPcmToMono(processed, encoding, channels)
+                }
+                val mixActive = auraMix?.isAudioMixingActive == true
+                if (skipSilence() && !mixActive && silenceSkip.shouldDrop(processed, encoding, channels, sampleRate)) {
+                    pendingOutput = null
+                    readPosition = end
+                    continue
+                }
+                waveform?.offer(processed, encoding, channels, sampleRate)
                 readPosition = end
             }
             val outBuf = pendingOutput!!
@@ -199,6 +214,7 @@ internal class ProcessingAudioSink(
         awaitingHandoffFirstBuffer = false
         lastDownstreamEndPtsUs = Long.MIN_VALUE
         waveform?.reset()
+        silenceSkip.reset()
         auraSing?.onAudioSinkFlush()
         auraMix?.onSinkReset()
         pendingInput = null; pendingOutput = null
@@ -211,6 +227,7 @@ internal class ProcessingAudioSink(
         awaitingHandoffFirstBuffer = false
         lastDownstreamEndPtsUs = Long.MIN_VALUE
         waveform?.reset()
+        silenceSkip.reset()
         auraSing?.onAudioSinkFlush()
         auraMix?.onSinkReset()
         pendingInput = null; pendingOutput = null; configured = false

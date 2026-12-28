@@ -292,6 +292,13 @@ class HyperIslandLyricsController(
         }
     }
 
+    fun notifyAiWordLyricsChanged() {
+        currentLyricSongKey = null
+        if (store.state.value.enabled) {
+            mainHandler.post { refreshIslandNotification(forceImmediate = true) }
+        }
+    }
+
     internal fun dispatchPlaybackAction(action: String) {
         val activeService = PlaybackService.activeInstance
         val intent = Intent(app, PlaybackService::class.java).setAction(action)
@@ -845,7 +852,11 @@ class HyperIslandLyricsController(
         if (!snapshot.isPlaying) return base
         val elapsedDelta = (SystemClock.elapsedRealtime() - snapshot.capturedElapsedMs).coerceAtLeast(0L)
         val raw = base + (elapsedDelta * snapshot.playbackSpeed.coerceAtLeast(0.01f)).toLong()
-        return if (snapshot.durationMs > 0L) raw.coerceIn(0L, snapshot.durationMs) else raw
+        val playbackMs = if (snapshot.durationMs > 0L) raw.coerceIn(0L, snapshot.durationMs) else raw
+        return btm.m.auraplayer.lyrics.lyricLookupPositionMs(
+            playbackMs,
+            app.lyricOffsets.offsetMs(snapshot.song?.key),
+        )
     }
 
     private fun findActiveLyricIndex(lines: List<LyricLine>, posMs: Int): Int {

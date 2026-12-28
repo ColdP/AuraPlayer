@@ -22,6 +22,7 @@ internal class BluetoothLyrics(
     private val isEnabled: () -> Boolean,
     private val onlyWhenBluetoothConnected: () -> Boolean,
     private val isUsbExclusiveActive: () -> Boolean,
+    private val lyricOffsetMs: () -> Int = { 0 },
 ) {
     private val mediaAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -46,7 +47,7 @@ internal class BluetoothLyrics(
 
         job = scope.launch {
             while (true) {
-                val position = player.currentPosition
+                val position = btm.m.auraplayer.lyrics.lyricLookupPositionMs(player.currentPosition, lyricOffsetMs())
                 val shouldPublish = !onlyWhenBluetoothConnected() || hasBluetoothRoute()
                 val index = if (shouldPublish) lines.indexOfLast { it.start <= position } else -1
                 val line = lines.getOrNull(index)?.text?.lineSequence()?.joinToString(" ")?.trim()

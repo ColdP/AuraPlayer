@@ -59,8 +59,10 @@ internal fun LyricOptionsMenu(
     val expandDown = expandDownTo != null
     val availableWidth = if (expandDown) anchorX + buttonSize - expandLeftTo else screenWidth - anchorX - 16.dp
     val menuWidth = (minOf(260.dp, availableWidth) * .9f).coerceAtLeast(buttonSize)
+    val showAiWordLyrics = model.showAiWordLyricsOption
     val baseMenuHeight = (if (showLyricSize) 348.dp else 92.dp) +
-        (if (model.hasDualTranslationSources) 120.dp else 0.dp)
+        (if (model.hasDualTranslationSources) 120.dp else 0.dp) +
+        (if (showAiWordLyrics) 44.dp else 0.dp)
     val availableHeight = if (expandDownTo != null) expandDownTo - anchorY else anchorY + buttonSize - topInset
     val menuHeight = minOf(baseMenuHeight, availableHeight.coerceAtLeast(buttonSize))
     val width = buttonSize + (menuWidth - buttonSize) * p
@@ -86,6 +88,12 @@ internal fun LyricOptionsMenu(
                     .graphicsLayer { alpha = ((p - .2f) / .8f).coerceIn(0f, 1f) }
                     .blur(((1f - p) * 12).dp)
                     .verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 0.dp)) {
+                    if (showAiWordLyrics) {
+                        OptionRow(
+                            tr("ai_word_lyrics", "AI 逐字歌词"),
+                            model.aiWordLyrics, enabled = expanded, inkColor = menuInk,
+                        ) { model.changeAiWordLyrics(!model.aiWordLyrics) }
+                    }
                     OptionRow(
                         if (model.showPronunciation) tr("hide_pronunciation", "隐藏发音") else tr("show_pronunciation", "显示发音"),
                         model.showPronunciation, enabled = expanded, inkColor = menuInk,

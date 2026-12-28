@@ -200,6 +200,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private val pvPath = Path()
     private val pvRect = RectF()
     private val timestampPaint = paint(12f, 600).apply { textAlign = Paint.Align.RIGHT }
+    private val introDotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastPosition = 0L
     private var jumped = false
     private var primeAppearance = true
@@ -507,6 +508,8 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         val dt = if (lastFrame == 0L) 1f / 60f else ((now - lastFrame) / 1000f).coerceIn(0f, .05f)
         lastFrame = now
         val ms = interpolatedPosition(now).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val introActive = LyricIntro.active(source, ms) && !dragging && now >= manualUntil
+        val introHandoff = LyricIntro.handoff(source, ms)
         val index = source.indexOfLast { it.start <= ms }.coerceAtLeast(0)
         val previousCount = singing.count
         val groupChanged = singing.update(source, ms, LyricFocus.DEFAULT_LIMIT, index)
@@ -569,12 +572,15 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         var prevStarY = 0f
         for ((i, row) in rows.withIndex()) {
             moving = LyricMotion.step(i, scroll, aim, next, velocity, aimAt, now, dt, false, springK, c, height * LyricMotion.SEEK_SPEED_BANDS) != 0 || moving
-            val focused = if (visualFocus >= 0) i == visualFocus else singing.contains(i)
-            val focusDistance = if (visualFocus >= 0) abs(i - visualFocus) else singing.distance(i)
+            val focused = if (introActive && !introHandoff) false
+                else if (visualFocus >= 0) i == visualFocus else singing.contains(i)
+            val focusDistance = if (introActive && !introHandoff) i + 1
+                else if (visualFocus >= 0) abs(i - visualFocus) else singing.distance(i)
             val targetBlur = LyricMotion.depthBlur(focusDistance, d) * blurScale
             moving = LyricMotion.appearance(i, emphasis, lit, scales, blurs, focused, visualFocus >= 0, ms, row.line.start,
                 now >= aimAt[i], dt, singing.count, heights[i], height.toFloat(), targetBlur) != 0 || moving
-            val y = anchor + singing.position(i, base) - scroll[i] + manual
+            val y = anchor + singing.position(i, base) - scroll[i] + manual +
+                if (introActive) 46f * d else 0f
             if (y + row.height < -40 * d || y > height + 40 * d) continue
             if (i == browseSelected && browseAlpha > 0f) {
                 val boxHorizontalInset = kotlin.math.max(0f, horizontalInsetDp - 14f) * d
@@ -868,6 +874,10 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             }
             canvas.restoreToCount(save)
         }
+        if (introActive) {
+            drawIntroDots(canvas, ms, introHandoff)
+            moving = true
+        }
         val feather = min(26f * d, height * .24f)
         if (feather > 0f) {
             var shader = cachedEdgeMaskShader
@@ -896,8 +906,34 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         canvas.restoreToCount(lyricLayer)
         lastPosition = ms.toLong()
         val keepCityWalkAlive = lyricTheme == LyricTheme.TOKYO_CITYSCAPE && browseAlpha < 0.95f
-        if (playing || moving || keepCityWalkAlive || pending.isNotEmpty()) postInvalidateOnAnimation()
+        if (playing || moving || introActive || keepCityWalkAlive || pending.isNotEmpty()) postInvalidateOnAnimation()
         else if (browsing && !dragging) postInvalidateDelayed((manualUntil - now + 1).coerceAtLeast(1))
+    }
+
+    private fun drawIntroDots(canvas: Canvas, positionMs: Int, handoff: Boolean) {
+        val firstStart = LyricIntro.firstSungStartMs(source).coerceAtLeast(1)
+        val remaining = (firstStart - positionMs).coerceAtLeast(0)
+        val progress = (positionMs.toFloat() / firstStart).coerceIn(0f, 1f)
+        val breath = 0.5f + 0.5f * sin((positionMs % LyricIntro.BREATH_MS.toInt()) / LyricIntro.BREATH_MS * (Math.PI * 2.0)).toFloat()
+        val pulse = if (handoff) {
+            val t = 1f - remaining / LyricIntro.HANDOFF_MS.toFloat()
+            if (t < .45f) 1f + .28f * (t / .45f) else (1.28f - .63f * ((t - .45f) / .55f)).coerceAtLeast(.65f)
+        } else {
+            .92f + .16f * breath
+        }
+        val fade = if (handoff) (remaining / LyricIntro.HANDOFF_MS.toFloat()).coerceIn(0f, 1f) else 1f
+        val radius = 5.4f * d * pulse
+        val gap = 16.5f * d
+        val originX = horizontalInsetDp * d + radius
+        val originY = height * .15f + radius + 6f * d
+        for (i in 0 until 3) {
+            val fill = ((progress * 3.15f) - i).coerceIn(0f, 1f)
+            val cx = originX + i * gap
+            introDotPaint.style = Paint.Style.FILL
+            introDotPaint.color = inkArgb
+            introDotPaint.alpha = ((.22f + .78f * fill) * fade * 255).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, originY, radius, introDotPaint)
+        }
     }
 
     /** Same downsampled, per-distance BlurMaskFilter cache as HyperChanger LyricView.makeBlurred. */

@@ -6,7 +6,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 
-internal enum class SleepTimerEnd { ALBUM, QUEUE }
+internal enum class SleepTimerEnd { TRACK, ALBUM, QUEUE }
 
 @UnstableApi
 internal class PlaybackSleepTimer(private val engine: AuraPlaybackEngine) : Player.Listener {
@@ -102,6 +102,7 @@ internal class PlaybackSleepTimer(private val engine: AuraPlaybackEngine) : Play
     private fun matches(timeline: Timeline, index: Int, target: SleepTimerEnd): Boolean {
         val item = timeline.getWindow(index, window)
         return when (target) {
+            SleepTimerEnd.TRACK -> item.uid == startWindow
             SleepTimerEnd.ALBUM -> album?.let { item.mediaItem.albumKey() == it } ?: (item.uid == startWindow)
             SleepTimerEnd.QUEUE -> item.uid in queueWindows
         }

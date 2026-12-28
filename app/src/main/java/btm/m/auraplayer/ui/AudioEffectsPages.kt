@@ -663,7 +663,8 @@ private fun decimal(v: Double) = String.format(Locale.ROOT, "%.1f", v)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
-            "audio_fade", "audio_always_play", "audio_native_previous", "audio_anti_clipping" -> 0
+            "audio_fade", "audio_always_play", "audio_native_previous", "audio_anti_clipping",
+            "audio_skip_silence", "audio_mono_downmix" -> 0
             "aura_mix" -> 1
             "audio_engine_mode", "audio_decoder_mode" -> 2
             "audio_usb_exclusive" -> 3
@@ -711,6 +712,20 @@ private fun decimal(v: Double) = String.format(Locale.ROOT, "%.1f", v)
                         summary = tr("audio_anti_clipping_summary", "平滑抑制高响度音轨的真峰值削波与爆音；关闭以在原声直通下无损直出"),
                         checked = state.antiClipping,
                     ) { store.audio(antiClipping = it) }
+                }
+                SettingsHighlightItem("audio_skip_silence") {
+                    SwitchPreference(
+                        title = tr("audio_skip_silence", "跳过静音"),
+                        summary = tr("audio_skip_silence_summary", "自动跳过曲首、曲尾和中间超过约 0.7 秒的静音，保留短暂气口"),
+                        checked = state.skipSilence,
+                    ) { store.audio(skipSilence = it) }
+                }
+                SettingsHighlightItem("audio_mono_downmix") {
+                    SwitchPreference(
+                        title = tr("audio_native_mono", "单声道混音"),
+                        summary = tr("audio_native_mono_summary", "将左右声道合并输出，适合单耳佩戴场景"),
+                        checked = state.nativeMonoDownmix,
+                    ) { store.audio(nativeMonoDownmix = it) }
                 }
             }
         }
@@ -985,11 +1000,6 @@ private fun decimal(v: Double) = String.format(Locale.ROOT, "%.1f", v)
                         ) { value ->
                             store.audio(nativeStereoBalance = value)
                         }
-                        SwitchPreference(
-                            title = tr("audio_native_mono", "单声道混音"),
-                            summary = tr("audio_native_mono_summary", "将左右声道合并输出，适合单耳佩戴场景"),
-                            checked = state.nativeMonoDownmix,
-                        ) { store.audio(nativeMonoDownmix = it) }
                         SwitchPreference(
                             title = tr("audio_native_dither", "TPDF 抖动降噪"),
                             summary = tr("audio_native_dither_summary", "在 64 位浮点 DSP 输出末端叠加三角概率密度抖动以减少量化失真"),

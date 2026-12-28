@@ -66,6 +66,9 @@ class PlaybackPreferences(context: Context) {
     var pronunciation: Boolean
         get() = prefs.getBoolean("pronunciation", true)
         set(value) { prefs.edit().putBoolean("pronunciation", value).apply() }
+    var aiWordLyrics: Boolean
+        get() = prefs.getBoolean("ai_word_lyrics", false)
+        set(value) { prefs.edit().putBoolean("ai_word_lyrics", value).apply() }
     internal var bluetoothLyricsEnabled: Boolean
         get() = prefs.getBoolean("bluetooth_lyrics_enabled", false)
         set(value) { prefs.edit().putBoolean("bluetooth_lyrics_enabled", value).apply() }

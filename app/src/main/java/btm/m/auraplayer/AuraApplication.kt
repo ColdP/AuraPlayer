@@ -52,6 +52,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var history: LibraryHistory; private set
     lateinit var neteaseFavorites: NeteaseFavoriteStore; private set
     lateinit var lyricBookmarks: LyricBookmarkStore; private set
+    lateinit var lyricOffsets: btm.m.auraplayer.lyrics.LyricOffsetStore; private set
     lateinit var neteaseListenStore: NeteaseListenStore; private set
     lateinit var listeningProfileStore: ListeningProfileStore; private set
     lateinit var session: SecureSession; private set
@@ -82,6 +83,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         history = LibraryHistory(this)
         neteaseFavorites = NeteaseFavoriteStore(this)
         lyricBookmarks = LyricBookmarkStore(this)
+        lyricOffsets = btm.m.auraplayer.lyrics.LyricOffsetStore(this)
         neteaseListenStore = NeteaseListenStore(this)
         listeningProfileStore = ListeningProfileStore(this)
         session = SecureSession(this)
@@ -125,6 +127,9 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
                         WorkshopClient.sourceLyricsBlocking(source, workshop.getSourceCredentials(id), song)
                     }
                 }
+            },
+            aiWordLyricsProvider = {
+                btm.m.auraplayer.playback.PlaybackPreferences(this).aiWordLyrics
             },
         )
         floatingLyrics = FloatingLyricsSettings(this)

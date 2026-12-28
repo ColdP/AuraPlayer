@@ -183,6 +183,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var showPronunciation by mutableStateOf(playbackPreferences.pronunciation); private set
     var lyricTranslationSource by mutableStateOf(playbackPreferences.translationSource); private set
     var hasDualTranslationSources by mutableStateOf(false); private set
+    var aiWordLyrics by mutableStateOf(playbackPreferences.aiWordLyrics); private set
+    var nativeWordLyrics by mutableStateOf(false); private set
+    var aiWordLyricsSupported by mutableStateOf(false); private set
+    val showAiWordLyricsOption: Boolean
+        get() = lyrics.isNotEmpty() && !nativeWordLyrics && aiWordLyricsSupported
     private var resolvedLyricsVariant: btm.m.auraplayer.lyrics.ResolvedLyrics? = null
     private val lyricPreferences = btm.m.auraplayer.lyrics.LyricPreferences(application)
     val lyricReaderPreferences = btm.m.auraplayer.lyrics.LyricReaderPreferences(application)
@@ -1241,20 +1246,37 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val detail = withContext(Dispatchers.IO) { btm.m.auraplayer.playback.AudioDetails.inspect(app, song) }
             if (current?.key == song.key) { localAudioBase = detail; localAudioDetails = detail.withFormat(audioFormat) }
         }
-        lyricKey = song?.key; lyricJob?.cancel(); lyrics = emptyList(); resolvedLyricsVariant = null; hasDualTranslationSources = false; lyricsLoading = song != null
+        lyricKey = song?.key; lyricJob?.cancel(); lyrics = emptyList(); resolvedLyricsVariant = null; hasDualTranslationSources = false; nativeWordLyrics = false; aiWordLyricsSupported = false; lyricsLoading = song != null
         if (song == null) return
         lyricJob = viewModelScope.launch {
             try {
                 lyricRepository.resolveLyrics(song).collect { resolved ->
-                    resolvedLyricsVariant = resolved
-                    hasDualTranslationSources = resolved.hasDualTranslationSources
-                    lyrics = resolved.select(lyricTranslationSource)
-                    if (lyrics.isNotEmpty()) lyricsLoading = false
+                    if (lyricKey != song.key) return@collect
+                    applyResolvedLyrics(resolved)
+                }
+                if (lyricKey == song.key && aiWordLyrics) {
+                    val currentResolved = resolvedLyricsVariant
+                    if (currentResolved != null && !currentResolved.nativeWordTiming &&
+                        lyrics.none { it.hasWordTiming() }
+                    ) {
+                        applyResolvedLyrics(lyricRepository.applyAiWordLyrics(song, currentResolved))
+                    }
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { android.util.Log.w("AuraLyrics", "Lyrics lookup failed", e) }
             finally { if (lyricKey == song.key) lyricsLoading = false }
         }
+    }
+    private fun applyResolvedLyrics(resolved: btm.m.auraplayer.lyrics.ResolvedLyrics) {
+        val next = resolved.select(lyricTranslationSource)
+        val showingAiWords = aiWordLyrics && lyrics.any { it.hasWordTiming() } && !nativeWordLyrics
+        if (showingAiWords && next.none { it.hasWordTiming() } && lyrics.isNotEmpty()) return
+        resolvedLyricsVariant = resolved
+        hasDualTranslationSources = resolved.hasDualTranslationSources
+        nativeWordLyrics = resolved.nativeWordTiming
+        aiWordLyricsSupported = btm.m.auraplayer.lyrics.AiWordLyrics.supports(resolved.primaryLines)
+        lyrics = next
+        if (lyrics.isNotEmpty()) lyricsLoading = false
     }
     fun lyricsOptions(translation: Boolean, pronunciation: Boolean) {
         showTranslation = translation; showPronunciation = pronunciation
@@ -1266,6 +1288,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         resolvedLyricsVariant?.let { lyrics = it.select(source) }
         app.floatingLyricsController.notifyTranslationSourceChanged()
         app.hyperIslandLyricsController.notifyTranslationSourceChanged()
+    }
+    fun changeAiWordLyrics(enabled: Boolean) {
+        if (aiWordLyrics == enabled) return
+        aiWordLyrics = enabled
+        playbackPreferences.aiWordLyrics = enabled
+        val song = current ?: return
+        lyricKey = null
+        loadLyrics(song)
+        app.floatingLyricsController.notifyAiWordLyricsChanged()
+        app.hyperIslandLyricsController.notifyAiWordLyricsChanged()
+        btm.m.auraplayer.playback.PlaybackService.activeInstance?.refreshSessionLyrics()
     }
     internal suspend fun generateCurrentLlmTranslation(
         song: Song,
@@ -1286,7 +1319,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             forceRefresh = true,
             additionalStylePrompt = additionalStylePrompt,
         ) ?: return false
-        val updated = resolved.copy(llmLines = translated)
+        val updated = lyricRepository.applyAiWordLyrics(song, resolved.copy(llmLines = translated, nativeWordTiming = resolved.nativeWordTiming))
         if (current?.key == song.key && lyricKey == song.key) {
             lyricJob?.cancel()
             resolvedLyricsVariant = updated
@@ -1359,6 +1392,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun seekTo(value: Long) { controller?.seekTo(value.coerceIn(0L, duration.coerceAtLeast(0))); position = value.coerceIn(0L, duration.coerceAtLeast(0)) }
 
+    fun currentLyricOffsetMs(): Int {
+        app.lyricOffsets.revision
+        return app.lyricOffsets.offsetMs(current?.key)
+    }
+
+    fun adjustCurrentLyricOffset(deltaMs: Int): Int = app.lyricOffsets.adjust(current?.key, deltaMs)
+
+    fun resetCurrentLyricOffset() {
+        app.lyricOffsets.setOffsetMs(current?.key, 0)
+    }
+
     fun setAbLoopPointA(ms: Long = position) {
         val songKey = current?.key ?: return
         val maxMs = duration.coerceAtLeast(0L)
@@ -1403,12 +1447,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val songKey = current?.key ?: return false
         val lines = lyrics
         if (lines.isEmpty()) return false
-        val nowMs = position.coerceAtLeast(0L)
+        val offsetMs = currentLyricOffsetMs()
+        val nowMs = btm.m.auraplayer.lyrics.lyricLookupPositionMs(position.coerceAtLeast(0L), offsetMs)
         val index = lines.indexOfLast { it.start.toLong() <= nowMs }.coerceAtLeast(0)
         val line = lines[index]
-        val startMs = line.start.toLong().coerceAtLeast(0L)
-        val nextStart = lines.getOrNull(index + 1)?.start?.toLong() ?: -1L
-        val lineEnd = line.end.toLong()
+        val startMs = btm.m.auraplayer.lyrics.playbackSeekForLyricMs(line.start.toLong().coerceAtLeast(0L), offsetMs, duration)
+        val nextStart = lines.getOrNull(index + 1)?.start?.toLong()?.let {
+            btm.m.auraplayer.lyrics.playbackSeekForLyricMs(it, offsetMs, duration)
+        } ?: -1L
+        val lineEnd = line.end.toLong().takeIf { it > 0L }?.let {
+            btm.m.auraplayer.lyrics.playbackSeekForLyricMs(it, offsetMs, duration)
+        } ?: -1L
         val rawEnd = when {
             nextStart > startMs -> nextStart
             lineEnd > startMs -> lineEnd
@@ -1434,6 +1483,24 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun moveQueue(from: Int, to: Int) { controller?.let {
         if (from in 0 until it.mediaItemCount && to in 0 until it.mediaItemCount && from != to) it.moveMediaItem(from, to)
     } }
+    fun shuffleUpcoming() {
+        val player = controller ?: return
+        val start = player.currentMediaItemIndex + 1
+        val count = player.mediaItemCount
+        if (start < 0 || start >= count) return
+        val upcoming = (start until count).map { player.getMediaItemAt(it) }.shuffled()
+        player.removeMediaItems(start, count)
+        player.addMediaItems(start, upcoming)
+    }
+    fun saveQueueAsLocalPlaylist(name: String): Pair<Int, Int> {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return 0 to 0
+        val savable = queue.filter { !it.cloud }
+        val skipped = queue.size - savable.size
+        if (savable.isEmpty()) return 0 to skipped
+        createLocalPlaylistWithSongs(trimmed, savable)
+        return savable.size to skipped
+    }
     fun cyclePlaybackMode() {
         val player = controller ?: return
         radioStartJob?.cancel()

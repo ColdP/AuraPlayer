@@ -22,6 +22,7 @@ internal object EffectsStateCodec {
         put("nativeOutputGainDb", s.nativeOutputGainDb.coerceIn(0f, 12f).toDouble())
         put("nativeEnginePrefsVersion", 2)
         put("nativePreviousBehavior", s.nativePreviousBehavior)
+        put("skipSilence", s.skipSilence)
         put("usbExclusive", s.usbExclusive)
         put("usbBufferMs", EffectsStore.normalizeUsbBufferMs(s.usbBufferMs))
         put("usbLockFixedFormat", s.usbLockFixedFormat)
@@ -76,6 +77,7 @@ internal object EffectsStateCodec {
             nativeDitherEnabled = j.optBoolean("nativeDitherEnabled", defaults.nativeDitherEnabled),
             nativeOutputGainDb = j.optDouble("nativeOutputGainDb", defaults.nativeOutputGainDb.toDouble()).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 12f) else defaults.nativeOutputGainDb },
             nativePreviousBehavior = j.optBoolean("nativePreviousBehavior", defaults.nativePreviousBehavior),
+            skipSilence = j.optBoolean("skipSilence", defaults.skipSilence),
             usbExclusive = j.optBoolean("usbExclusive", defaults.usbExclusive),
             usbBufferMs = EffectsStore.normalizeUsbBufferMs(j.optInt("usbBufferMs", defaults.usbBufferMs)),
             usbLockFixedFormat = j.optBoolean("usbLockFixedFormat", defaults.usbLockFixedFormat),

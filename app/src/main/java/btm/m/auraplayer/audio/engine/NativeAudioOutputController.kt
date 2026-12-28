@@ -14,6 +14,7 @@ import androidx.media3.common.util.UnstableApi
 import btm.m.auraplayer.audio.BuiltInPresets
 import btm.m.auraplayer.audio.DspConfig
 import btm.m.auraplayer.audio.EffectsStore
+import btm.m.auraplayer.audio.SilenceSkipGate
 import btm.m.auraplayer.audio.NativeEngineTelemetry
 import btm.m.auraplayer.audio.NativeOutputMode
 import btm.m.auraplayer.audio.SmartTuningAnalyzer
@@ -78,6 +79,7 @@ class NativeAudioOutputController(
     private val wavePeaks = FloatArray(NativeAudioEngine.WAVEFORM_RING_SIZE)
     private val waveSpectrum = FloatArray(NativeAudioEngine.SPECTRUM_BANDS)
     private var lastWavePollMs = 0L
+    private val silenceSkip = SilenceSkipGate()
     private var lastTelemetryMs = 0L
 
     // Track position anchor (in output frames)
@@ -89,6 +91,7 @@ class NativeAudioOutputController(
         if (!native.isReady) return false
         val safeRate = sourceSampleRate.coerceIn(8000, 384000)
         val safeCh = channels.coerceIn(1, 2)
+        silenceSkip.reset()
         val targetRate = effects.nativeTargetSampleRate
         val outputModeEnum = effects.nativeOutputMode
         val resamplerQ = effects.nativeResamplerQuality.ordinal
@@ -213,8 +216,11 @@ class NativeAudioOutputController(
             }
             externalFramesWritten = 0L
             usbStartFrame = usbStream?.framesWritten ?: 0L
+            silenceSkip.reset()
         }
     }
+
+    fun skippedSilenceMs(): Long = synchronized(lock) { silenceSkip.skippedMs(configuredSourceRate) }
 
     fun setVolume(v: Float) = synchronized(lock) {
         volume = v.coerceIn(0f, 1f)
@@ -303,6 +309,9 @@ class NativeAudioOutputController(
         sampleRate: Int,
     ): Boolean = synchronized(lock) {
         if (!native.isReady) return true
+        if (effects.skipSilenceEnabled && silenceSkip.shouldDrop(buffer, encoding, channels, sampleRate)) {
+            return true
+        }
         syncDspAndEnhancementsLocked(force = false)
 
         val wf = effects.outputWaveform

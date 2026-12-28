@@ -794,6 +794,10 @@ class PlaybackService : MediaSessionService() {
         bluetoothLyrics?.refresh()
     }
 
+    internal fun refreshSessionLyrics() {
+        playerInstance?.let(::updateSessionLyrics)
+    }
+
     private fun notifyAuraSingTrack(app: AuraApplication, player: androidx.media3.common.Player) {
         val item = player.currentMediaItem
         val key = trackKey(item)
@@ -1055,6 +1059,10 @@ class PlaybackService : MediaSessionService() {
             isEnabled = { playbackPreferences.bluetoothLyricsEnabled },
             onlyWhenBluetoothConnected = { playbackPreferences.bluetoothLyricsOnlyWhenConnected },
             isUsbExclusiveActive = { app.effects.isUsbExclusiveActive },
+            lyricOffsetMs = {
+                val key = player.currentMediaItem?.mediaId
+                app.lyricOffsets.offsetMs(key)
+            },
         )
         updateSessionLyrics(player)
         prefetchCurrentSongFavoriteState(player)

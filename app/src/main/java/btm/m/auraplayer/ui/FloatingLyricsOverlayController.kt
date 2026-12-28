@@ -368,6 +368,11 @@ class FloatingLyricsOverlayController(
         }
     }
 
+    fun notifyAiWordLyricsChanged() {
+        currentLyricSongKey = null
+        mainHandler.post { refreshRenderState() }
+    }
+
     /** Called when the user taps the injected "词" button in Android SystemUI media controls. */
     fun toggleFromMediaControl() {
         mainHandler.post {
@@ -748,7 +753,10 @@ class FloatingLyricsOverlayController(
             return
         }
 
-        val posMs = playback?.positionMs ?: 0L
+        val posMs = btm.m.auraplayer.lyrics.lyricLookupPositionMs(
+            playback?.positionMs ?: 0L,
+            app.lyricOffsets.offsetMs(song?.key),
+        )
         val posInt = posMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val lines = currentLyrics
 
