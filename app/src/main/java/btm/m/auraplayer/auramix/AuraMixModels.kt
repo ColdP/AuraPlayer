@@ -208,8 +208,8 @@ object CrossfadeCurve {
 object TransitionPlanner {
     private const val MIN_BPM = 65.0
     private const val MAX_BPM = 175.0
-    private const val MIN_TEMPO_RATIO = 0.92
-    private const val MAX_TEMPO_RATIO = 1.087
+    private const val MIN_TEMPO_RATIO = 0.88
+    private const val MAX_TEMPO_RATIO = 1.136
 
     /** Legacy Phase-1 planner overload retained for backward compatibility. */
     fun plan(mode: AuraMixMode, configuredMs: Long, current: AudioFeatures?, next: AudioFeatures?): TransitionPlan {
@@ -316,30 +316,31 @@ object TransitionPlanner {
         val availableB = (next.contentEndMs - next.contentStartMs).coerceAtLeast(0L)
 
         // 1. Try beat-matched DJ mix using joint multi-candidate tempo-pair selection & regularity QA
-        val regularA = current.beatRegularity == 0.0 || current.beatRegularity >= 0.52
-        val regularB = next.beatRegularity == 0.0 || next.beatRegularity >= 0.52
+        val regularA = current.beatRegularity == 0.0 || current.beatRegularity >= 0.40
+        val regularB = next.beatRegularity == 0.0 || next.beatRegularity >= 0.40
         if (config.beatMatch &&
             current.durationMs >= 20_000L && next.durationMs >= 20_000L &&
             current.bpm in MIN_BPM..MAX_BPM && next.bpm in MIN_BPM..MAX_BPM &&
-            current.beatConfidence >= 0.42 && next.beatConfidence >= 0.42 &&
+            current.beatConfidence >= 0.34 && next.beatConfidence >= 0.34 &&
             regularA && regularB
         ) {
             val (chosenBpmA, matchedBpmB) = selectTempoPair(current, next)
             val ratio = chosenBpmA / matchedBpmB
             if (ratio in MIN_TEMPO_RATIO..MAX_TEMPO_RATIO) {
                 val beatMs = 60_000.0 / chosenBpmA
-                val maxOverlap = min(14_000L, (min(availableA, availableB) * 0.4).toLong())
+                val maxOverlap = min(16_000L, (min(availableA, availableB) * 0.42).toLong())
                 val outVocalSafe = max(current.outroVocalSafeEndMs, current.outroVocalEndMs)
                     .coerceIn(current.contentStartMs, current.contentEndMs)
                 val outroRoom = (current.contentEndMs - outVocalSafe).coerceAtLeast(0L)
                 val introRoom = (next.introVocalStartMs - next.contentStartMs).coerceAtLeast(0L)
 
                 val preferredBeats = when {
-                    harmonicScore >= 0.65 && (outroRoom + introRoom) >= (beatMs * 10.0) -> 16
-                    harmonicScore >= 0.50 -> 12
+                    harmonicScore >= 0.70 && (outroRoom + introRoom) >= (beatMs * 16.0) -> 24
+                    harmonicScore >= 0.55 && (outroRoom + introRoom) >= (beatMs * 8.0) -> 16
+                    harmonicScore >= 0.42 -> 12
                     else -> 8
                 }
-                val candidateBeatCounts = listOf(preferredBeats, 12, 8).filter { it <= preferredBeats }
+                val candidateBeatCounts = listOf(preferredBeats, 16, 12, 8).distinct().filter { it <= preferredBeats }
                 var chosenBeats = 0
                 var overlapMs = 0L
                 for (count in candidateBeatCounts) {
@@ -352,7 +353,7 @@ object TransitionPlanner {
                 }
                 if (overlapMs == 0L && maxOverlap >= 3_200L) {
                     chosenBeats = max(4, (maxOverlap / beatMs).roundToInt())
-                    overlapMs = min(maxOverlap, (chosenBeats * beatMs).roundToLong()).coerceIn(3_200L, 14_000L)
+                    overlapMs = min(maxOverlap, (chosenBeats * beatMs).roundToLong()).coerceIn(3_200L, 16_000L)
                 }
 
                 if (overlapMs >= 3_200L) {
@@ -378,7 +379,16 @@ object TransitionPlanner {
                     if (actualOverlap >= 3_200L) {
                         val rawVocalOutP = (outVocalSafe - snappedOutStart).toDouble() / actualOverlap.toDouble()
                         val vocalOutEndProgress = rawVocalOutP.coerceIn(0.45, 0.72)
-                        val cueProgress = (vocalOutEndProgress + 0.04).coerceIn(0.46, 0.68)
+                        val rawCueP = (vocalOutEndProgress + 0.04).coerceIn(0.46, 0.68)
+                        // Snap the Bass Swap / Drop to an exact 4-beat bar downbeat when we have >= 2 bars
+                        // so Track B's kick and bass slam in cleanly on Beat 1 of a musical bar.
+                        val totalBars = chosenBeats / 4
+                        val cueProgress = if (totalBars >= 2) {
+                            val targetBar = (rawCueP * totalBars).roundToInt().coerceIn(1, totalBars - 1)
+                            (targetBar.toDouble() / totalBars.toDouble()).coerceIn(0.46, 0.68)
+                        } else {
+                            rawCueP
+                        }
 
                         val bSourceSpanMs = (actualOverlap * ratio).roundToLong()
                         val maxBStart = (next.contentEndMs - bSourceSpanMs).coerceAtLeast(next.contentStartMs)
@@ -438,27 +448,27 @@ object TransitionPlanner {
             }
         }
 
-        // 2. Harmonic blend (vocal-safe asymmetric role blend + echo tail without stretching)
+        // 2. DJ Filter-Wash Echo-Out -> Clean Phrase Drop for incompatible tempos
         if (current.durationMs >= 12_000L && next.durationMs >= 12_000L) {
             val outVocalSafe = max(current.outroVocalSafeEndMs, current.outroVocalEndMs)
                 .coerceIn(current.contentStartMs, current.contentEndMs)
             val baseOverlap = when {
-                harmonicScore >= 0.70 -> 6_500L
-                harmonicScore >= 0.50 -> 5_000L
-                else -> 3_500L
+                harmonicScore >= 0.70 -> 7_200L
+                harmonicScore >= 0.50 -> 5_800L
+                else -> 4_800L
             }
             val vocalHeadroom = (current.contentEndMs - outVocalSafe) + (next.introVocalStartMs - next.contentStartMs)
             val targetOverlap = if (vocalHeadroom >= 5_500L) {
                 min(8_500L, max(baseOverlap, min(vocalHeadroom, 8_500L)))
             } else {
-                baseOverlap.coerceAtMost(4_500L)
+                baseOverlap.coerceAtMost(5_400L)
             }
             val maxAllowed = (min(availableA, availableB) * 0.35).toLong()
             val overlap = min(targetOverlap, maxAllowed).coerceAtLeast(0L)
             if (overlap >= 1_800L) {
                 val maxFadeStart = (current.contentEndMs - overlap).coerceAtLeast(current.contentStartMs)
                 val fadeStart = if (current.outroCueMs < current.contentEndMs - 1_500L) {
-                    max(current.outroCueMs, outVocalSafe - (overlap * 0.25).toLong())
+                    max(current.outroCueMs, outVocalSafe - (overlap * 0.28).toLong())
                         .coerceIn(current.contentStartMs, maxFadeStart)
                 } else {
                     maxFadeStart
@@ -467,8 +477,34 @@ object TransitionPlanner {
                 val actualOverlap = (fadeEnd - fadeStart).coerceAtLeast(0L)
                 if (actualOverlap >= 1_800L) {
                     val eqProfile = if (config.eqTransition) MixEqProfile.FILTER_SWEEP else MixEqProfile.EQUAL_POWER
-                    val vocalOutEndP = ((outVocalSafe - fadeStart).toDouble() / actualOverlap.toDouble()).coerceIn(0.45, 0.72)
-                    val cueP = (vocalOutEndP + 0.02).coerceIn(0.45, 0.68)
+                    val vocalOutEndP = ((outVocalSafe - fadeStart).toDouble() / actualOverlap.toDouble()).coerceIn(0.42, 0.66)
+                    val cueP = (vocalOutEndP + 0.02).coerceIn(0.44, 0.62)
+                    // Cue Track B near its intro drop / first strong downbeat so Track B enters cleanly
+                    // right as Track A's drums dissolve into the resonant HPF + stereo echo tail.
+                    val maxBStart = (next.contentEndMs - actualOverlap).coerceAtLeast(next.contentStartMs)
+                    val dropTarget = next.rhythmCueCandidatesMs
+                        .firstOrNull { cand ->
+                            val candidateStart = cand - (actualOverlap * cueP).roundToLong()
+                            candidateStart in next.contentStartMs..maxBStart
+                        }
+                        ?: next.introDropMs.takeIf { drop ->
+                            val candidateStart = drop - (actualOverlap * cueP).roundToLong()
+                            candidateStart in next.contentStartMs..maxBStart
+                        }
+                    val nextStart = if (dropTarget != null) {
+                        val idealStart = (dropTarget - (actualOverlap * cueP).roundToLong())
+                            .coerceIn(next.contentStartMs, maxBStart)
+                        val bBeatTol = if (next.bpm in MIN_BPM..MAX_BPM) (60_000.0 / next.bpm * 1.5).toLong() else 600L
+                        snapToNearestBeat(
+                            candidates = next.downbeatsMs.ifEmpty { next.beatsMs },
+                            targetMs = idealStart,
+                            minMs = next.contentStartMs,
+                            maxMs = maxBStart,
+                            toleranceMs = bBeatTol,
+                        ) ?: idealStart
+                    } else {
+                        next.contentStartMs.coerceIn(0L, next.durationMs)
+                    }
                     return TransitionPlan(
                         strategy = TransitionStrategy.HARMONIC_BLEND,
                         overlapMs = actualOverlap,
@@ -477,7 +513,7 @@ object TransitionPlanner {
                         reason = if (hasKeys) "harmonic:${current.key!!.camelotCode}->${next.key!!.camelotCode}" else "phrase-blend",
                         fadeStartMs = fadeStart,
                         fadeEndMs = fadeEnd,
-                        nextStartMs = next.contentStartMs.coerceIn(0L, next.durationMs),
+                        nextStartMs = nextStart,
                         eqProfile = eqProfile,
                         tempoRatio = 1.0,
                         nextLoudnessGainDb = nextGainDb,

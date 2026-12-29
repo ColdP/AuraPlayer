@@ -43,7 +43,7 @@ data class PreparedMixDeck(
 @UnstableApi
 object MixDeckDecoder {
     private const val BRIDGE_TAIL_MS = 5_000L
-    private const val MAX_DECK_OUTPUT_SECONDS = 24
+    private const val MAX_DECK_OUTPUT_SECONDS = 26
 
     suspend fun prepare(
         context: Context,

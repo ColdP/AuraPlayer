@@ -101,7 +101,7 @@ class AuraMixManager(
                 if (targetId != null) {
                     val elapsed = android.os.SystemClock.elapsedRealtime() - handoffTargetSetAtMs
                     val switched = main.currentMediaItem?.mediaId == targetId
-                    if ((!switched || elapsed < 250L) && elapsed < 1_500L) {
+                    if ((!switched || elapsed < 420L) && elapsed < 1_800L) {
                         delay(16L)
                         continue
                     }
@@ -294,7 +294,7 @@ class AuraMixManager(
         val next = main.getMediaItemAt(nextIndex)
         handoffTargetMediaId = deck.nextMediaId
         handoffTargetSetAtMs = android.os.SystemClock.elapsedRealtime()
-        val lockedVisual = lastPublishedVisual?.copy(progress = 1f) ?: AuraMixVisualTransition(
+        val lockedVisual = (lastPublishedVisual ?: AuraMixVisualTransition(
             fromArtwork = current?.mediaMetadata?.artworkUri?.toString().orEmpty(),
             fromTitle = current?.mediaMetadata?.title?.toString().orEmpty(),
             fromArtist = current?.mediaMetadata?.artist?.toString().orEmpty(),
@@ -308,6 +308,10 @@ class AuraMixManager(
             beatMatched = deck.plan.strategy == TransitionStrategy.BEAT_MATCH_MIX,
             harmonicMatch = deck.plan.harmonicScore >= 0.65,
             fromMediaId = current?.mediaId.orEmpty(),
+            toMediaId = next.mediaId,
+        )).copy(
+            progress = 1f,
+            fromMediaId = current?.mediaId.orEmpty().ifBlank { lastPublishedVisual?.fromMediaId.orEmpty() },
             toMediaId = next.mediaId,
         )
         visualActive = true
@@ -383,7 +387,7 @@ class AuraMixManager(
         audioEngine.notifyTrackPosition(main.currentPosition.coerceAtLeast(0L))
         val targetId = handoffTargetMediaId
         val keepVisualForLatch = targetId != null &&
-            (android.os.SystemClock.elapsedRealtime() - handoffTargetSetAtMs) < 250L
+            (android.os.SystemClock.elapsedRealtime() - handoffTargetSetAtMs) < 420L
         if (visualActive && !audioEngine.isActivelyMixing && !keepVisualForLatch) {
             visualActive = false
             handoffTargetMediaId = null

@@ -183,8 +183,8 @@ class AuraMixProfileCache(context: Context) {
     }
 
     companion object {
-        private const val CACHE_FILE_NAME = "auramix-profiles-v3.json"
-        private const val CACHE_VERSION = "v3"
+        private const val CACHE_FILE_NAME = "auramix-profiles-v4.json"
+        private const val CACHE_VERSION = "v4"
         private const val MAX_ENTRIES = 600
     }
 }

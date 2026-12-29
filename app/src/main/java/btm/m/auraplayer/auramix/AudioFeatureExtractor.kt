@@ -536,25 +536,57 @@ class AudioFeatureExtractor(
 
     private fun computeBeatRegularity(beats: List<Int>): Double {
         if (beats.size < 5) return 0.0
-        val intervals = DoubleArray(beats.size - 1) { i -> (beats[i + 1] - beats[i]).toDouble() }
-        val sorted = intervals.sortedArray()
+        // Restrict regularity measurement to active energetic beats so quiet fading outros
+        // do not falsely penalize an otherwise steady rhythm grid.
+        val activeBeats = if (frameEnergy.isNotEmpty()) {
+            val sortedE = DoubleArray(frameEnergy.size) { frameEnergy[it] }.apply { sort() }
+            val energyFloor = sortedE[((sortedE.size - 1) * 0.75).toInt()] * 0.14
+            val filtered = beats.filter { f -> f in frameEnergy.indices && frameEnergy[f] >= energyFloor }
+            if (filtered.size >= 5) filtered else beats
+        } else {
+            beats
+        }
+        val intervals = ArrayList<Double>(activeBeats.size - 1)
+        for (i in 0 until activeBeats.size - 1) {
+            val delta = (activeBeats[i + 1] - activeBeats[i]).toDouble()
+            if (delta > 0.0) intervals += delta
+        }
+        if (intervals.size < 4) return 0.0
+        val sorted = intervals.sorted()
         val median = sorted[sorted.size / 2].coerceAtLeast(1e-6)
+        // Ignore isolated gap jumps (>1.65x median) caused by filtering out a quiet breakdown bar.
+        val contiguous = intervals.filter { it <= median * 1.65 && it >= median * 0.55 }
+        val target = if (contiguous.size >= 4) contiguous else intervals
         var varSum = 0.0
-        for (v in intervals) {
+        for (v in target) {
             val d = v - median
             varSum += d * d
         }
-        val std = sqrt(varSum / intervals.size)
+        val std = sqrt(varSum / target.size)
         return (1.0 - (std / median)).coerceIn(0.0, 1.0)
     }
 
     private fun regularizeSparseBeats(beats: List<Int>, bpm: Double, hopMs: Double, totalFrames: Int): List<Int> {
         if (beats.size < 6 || bpm !in 65.0..175.0 || hopMs <= 0.0) return beats
         val periodFrames = (60_000.0 / bpm / hopMs).coerceAtLeast(4.0)
-        // Anchor the regularized grid at the median phase of tracked beats (automix-engine drum_beat_grid idea).
-        val phases = DoubleArray(beats.size) { i -> beats[i] - i * periodFrames }
-        phases.sort()
-        val anchorPhase = phases[phases.size / 2]
+        val anchorSource = if (frameEnergy.isNotEmpty()) {
+            val sortedE = DoubleArray(frameEnergy.size) { frameEnergy[it] }.apply { sort() }
+            val energyFloor = sortedE[((sortedE.size - 1) * 0.75).toInt()] * 0.14
+            beats.filter { f -> f in frameEnergy.indices && frameEnergy[f] >= energyFloor }
+                .takeIf { it.size >= 5 } ?: beats
+        } else {
+            beats
+        }
+        // Circular median phase mod periodFrames so beat phase locks tightly to active drums.
+        var cosSum = 0.0
+        var sinSum = 0.0
+        for (b in anchorSource) {
+            val angle = 2.0 * PI * ((b % periodFrames) / periodFrames)
+            cosSum += cos(angle)
+            sinSum += sin(angle)
+        }
+        val meanAngle = kotlin.math.atan2(sinSum, cosSum)
+        val anchorPhase = (((meanAngle / (2.0 * PI)) * periodFrames) % periodFrames + periodFrames) % periodFrames
         val startIdx = kotlin.math.ceil((0.0 - anchorPhase) / periodFrames).toInt()
         val out = ArrayList<Int>((totalFrames / periodFrames).toInt() + 2)
         var k = startIdx

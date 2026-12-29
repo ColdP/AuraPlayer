@@ -152,4 +152,16 @@ class AuraMixModelsTest {
         assertTrue(plan.cueProgress in 0.46..0.68)
         assertEquals(0.78, plan.tempoGlideStartProgress, 1e-4)
     }
+
+    @Test fun beatMatchSupportsWiderDjTempoWindowAndDownbeatSnappedCue() {
+        val cfg = AuraMixConfig(enabled = true, mode = AuraMixMode.SMART, autoCalculate = true)
+        val a = profile("a", bpm = 112.0, beatConfidence = 0.36).copy(beatRegularity = 0.48)
+        val b = profile("b", bpm = 124.0, beatConfidence = 0.36).copy(beatRegularity = 0.48)
+        val plan = TransitionPlanner.plan(cfg, a, b)
+        assertEquals(TransitionStrategy.BEAT_MATCH_MIX, plan.strategy)
+        assertEquals(MixEqProfile.BASS_SWAP, plan.eqProfile)
+        assertEquals(112.0 / 124.0, plan.tempoRatio, 1e-3)
+        assertTrue("Expected multi-bar beat count >= 12, got ${plan.beatCount}", plan.beatCount >= 12)
+        assertTrue("Expected cueProgress within bar-snapped range, got ${plan.cueProgress}", plan.cueProgress in 0.46..0.68)
+    }
 }

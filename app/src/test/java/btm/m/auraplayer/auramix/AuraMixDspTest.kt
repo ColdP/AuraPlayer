@@ -137,7 +137,39 @@ class AuraMixDspTest {
         val filter = SweepingDjFilter(44_100, 2)
         val x = 0.42
         assertEquals(x, filter.processOutgoingLowPass(x, 0, 0.0), 0.0)
+        assertEquals(x, filter.processOutgoingHighPass(x, 0, 0.0), 0.0)
         assertEquals(x, filter.processIncomingHighPass(x, 1, 0.0), 0.0)
+    }
+
+    @Test fun bassSwapHoldsCleanSingleBassOutsideTightSwapWindow() {
+        val before = MixChannelDsp.gains(MixEqProfile.BASS_SWAP, 0.35, cueProgress = 0.50)
+        assertEquals(1.0, before.outGains.low, 1e-3)
+        assertEquals(0.0, before.inGains.low, 1e-3)
+
+        val after = MixChannelDsp.gains(MixEqProfile.BASS_SWAP, 0.65, cueProgress = 0.50)
+        assertEquals(0.0, after.outGains.low, 1e-3)
+        assertEquals(1.0, after.inGains.low, 1e-3)
+    }
+
+    @Test fun beatSyncEchoTailProducesAudiblePingPongAndTapersToZeroInWashMode() {
+        val echo = BeatSyncEchoTail(44_100, 2)
+        echo.reset(bpm = 120.0)
+        var peakWet = 0.0
+        var lastL = 0.0
+        var lastR = 0.0
+        val total = 44_100 * 3
+        for (i in 0 until total) {
+            val p = (i.toDouble() / total).coerceIn(0.0, 1.0)
+            val s = if (p in 0.15..0.55) 0.6 * sin(2.0 * PI * 880.0 * i / 44_100.0) else 0.0
+            lastL = echo.processAndFeed(s, 0, p, vocalOutEndProgress = 0.50, intensity = 1.35)
+            lastR = echo.processAndFeed(s, 1, p, vocalOutEndProgress = 0.50, intensity = 1.35)
+            if (p in 0.56..0.85) {
+                peakWet = maxOf(peakWet, abs(lastL), abs(lastR))
+            }
+        }
+        assertTrue("Expected audible echo tail after source stops, got $peakWet", peakWet >= 0.04)
+        assertEquals(0.0, lastL, 1e-6)
+        assertEquals(0.0, lastR, 1e-6)
     }
 
     @Test fun wsolaStretchReturnsNonEmptyColaTail() {

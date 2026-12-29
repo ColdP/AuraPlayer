@@ -233,7 +233,7 @@ class AuraMixAudioEngine {
         armedDeck = null
         handoffRequested = false
         outIsolatorWarmed = false
-        liveProgress = 0f
+        liveProgress = 1f
         state = State.IDLE
     }
 
@@ -308,7 +308,7 @@ class AuraMixAudioEngine {
             activeDeck = null
             armedDeck = null
             outIsolatorWarmed = false
-            liveProgress = 0f
+            liveProgress = 1f
             State.IDLE
         }
         return skipFrames
@@ -546,16 +546,21 @@ class AuraMixAudioEngine {
                     val remainingOverlap = overlapFrames - deckCursor
                     val useExitBlend = remainingOverlap <= exitRamp
                     val exitWet = if (useExitBlend) (remainingOverlap.toDouble() / exitRamp).coerceIn(0.0, 1.0) else 1.0
-                    val outLpfAmount = when (eqProfile) {
-                        MixEqProfile.FILTER_SWEEP -> ((progress - 0.25) / 0.75).coerceIn(0.0, 1.0)
-                        MixEqProfile.BASS_SWAP -> (((progress - 0.55) / 0.45).coerceIn(0.0, 1.0)) * 0.55
+                    val outHpfWashAmount = when (eqProfile) {
+                        // Pioneer DJM Color-FX HPF wash lifts Track A off the beat into rhythmic echoes.
+                        MixEqProfile.FILTER_SWEEP -> ((progress - 0.14) / 0.72).coerceIn(0.0, 1.0) * 0.94
+                        MixEqProfile.BASS_SWAP -> ((progress - (cueP - 0.04)) / (1.0 - (cueP - 0.04)).coerceAtLeast(0.20))
+                            .coerceIn(0.0, 1.0) * 0.80
                         else -> 0.0
                     }
-                    val inHpfAmount = when (eqProfile) {
-                        MixEqProfile.FILTER_SWEEP -> (1.0 - (progress / 0.70)).coerceIn(0.0, 1.0)
-                        MixEqProfile.BASS_SWAP -> (1.0 - (progress / cueP.coerceAtLeast(0.25))).coerceIn(0.0, 1.0) * 0.60
+                    val inHpfOpenAmount = when (eqProfile) {
+                        // Incoming track opens through a resonant HPF bloom right into the bass drop.
+                        MixEqProfile.FILTER_SWEEP -> (1.0 - (progress / 0.56)).coerceIn(0.0, 1.0) * 0.92
+                        MixEqProfile.BASS_SWAP -> (1.0 - (progress / (cueP + 0.04).coerceIn(0.25, 0.75)))
+                            .coerceIn(0.0, 1.0) * 0.82
                         else -> 0.0
                     }
+                    val echoIntensity = if (eqProfile == MixEqProfile.FILTER_SWEEP) 1.35 else 1.0
 
                     var mixedPowerSq = 0.0
                     for (ch in 0 until chCount) {
@@ -569,14 +574,14 @@ class AuraMixAudioEngine {
                         var aProc = outEq?.processSample(aSample, ch, outG.low, outG.mid, outG.high) ?: (aSample * outG.mid)
                         var bProc = inEq?.processSample(bSample, ch, inG.low, inG.mid, inG.high) ?: (bSample * inG.mid)
                         val echoContribution = if (useEchoAndFilter && echo != null && ch < 2) {
-                            val midHigh = if (outEq != null) (outEq.lastMid + outEq.lastHigh * 0.65) else aSample
-                            echo.processAndFeed(midHigh, ch, progress, vocalOutEndP)
+                            val midHigh = if (outEq != null) (outEq.lastMid + outEq.lastHigh * 0.72) else aSample
+                            echo.processAndFeed(midHigh, ch, progress, vocalOutEndP, echoIntensity)
                         } else {
                             0.0
                         }
                         if (useEchoAndFilter) {
-                            aProc = outSweep?.processOutgoingLowPass(aProc, ch, outLpfAmount) ?: aProc
-                            bProc = inSweep?.processIncomingHighPass(bProc, ch, inHpfAmount) ?: bProc
+                            aProc = outSweep?.processOutgoingHighPass(aProc, ch, outHpfWashAmount) ?: aProc
+                            bProc = inSweep?.processIncomingHighPass(bProc, ch, inHpfOpenAmount) ?: bProc
                         }
                         val aFinal = if (useEntryBlend) aSample * (1.0 - entryWet) + aProc * entryWet else aProc
                         val bFinal = if (useExitBlend) bSample * (1.0 - exitWet) + bProc * exitWet else bProc

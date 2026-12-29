@@ -1101,6 +1101,7 @@ internal fun PlayerCoverflowStage(
     )
     val latestTargetIndex by rememberUpdatedState(targetIndex)
     val latestStageVisible by rememberUpdatedState(params.stageVisible)
+    val latestMixVisual by rememberUpdatedState(mixVisual)
     var syncingExternalTarget by remember { mutableStateOf(false) }
 
     LaunchedEffect(targetIndex, tracks.size) {
@@ -1109,7 +1110,11 @@ internal fun PlayerCoverflowStage(
         if (pagerState.currentPage != clamped || pagerState.settledPage != clamped) {
             syncingExternalTarget = true
             try {
-                if (latestStageVisible && abs(pagerState.currentPage - clamped) <= 3) {
+                val mv = latestMixVisual
+                val isMixHandoffSnap = mv != null &&
+                    mv.toMediaId.isNotBlank() &&
+                    tracks.getOrNull(clamped)?.key == mv.toMediaId
+                if (!isMixHandoffSnap && latestStageVisible && abs(pagerState.currentPage - clamped) <= 3) {
                     pagerState.animateScrollToPage(clamped)
                 } else {
                     pagerState.scrollToPage(clamped)
@@ -1332,6 +1337,15 @@ internal fun PlayerCoverflowStage(
                             )
                             .clip(cardShape),
                     ) {
+                        val cardMixVisual = when {
+                            isActiveTrack -> mixVisual
+                            mixVisual != null &&
+                                mixVisual.progress >= 0.99f &&
+                                mixVisual.fromMediaId.isNotBlank() &&
+                                track.key == mixVisual.fromMediaId &&
+                                song.key == mixVisual.toMediaId -> mixVisual
+                            else -> null
+                        }
                         // Single persistent Cover composable keyed by card page/track so toggling isActiveTrack never drops the bitmap.
                         Cover(
                             uri = effectiveUri,
@@ -1343,7 +1357,7 @@ internal fun PlayerCoverflowStage(
                             transitionKey = track.key,
                             hdrEligible = isActiveTrack,
                             hdrLabel = track.hdrCoverLabel(),
-                            mixVisual = if (isActiveTrack) mixVisual else null,
+                            mixVisual = cardMixVisual,
                             placeholderTint = activeInk.copy(alpha = 0.3f),
                             spatialState = if (isActiveTrack) spatialCoverState else SpatialCoverResolveState.Idle,
                             spatialActive = isActiveTrack && spatialCoverRendering,

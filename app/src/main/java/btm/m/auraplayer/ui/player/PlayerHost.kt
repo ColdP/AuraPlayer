@@ -162,7 +162,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, workshopPlayer
         val targetId = latched.toMediaId
         if (targetId.isBlank() ||
             song.key == targetId ||
-            latched.progress < 0.85f ||
+            latched.progress < 0.50f ||
             (latched.fromMediaId.isNotBlank() && song.key != latched.fromMediaId)
         ) {
             latchedMixVisual = null
@@ -170,7 +170,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, workshopPlayer
     }
     LaunchedEffect(rawMixVisual, song.key) {
         if (rawMixVisual == null && latchedMixVisual != null) {
-            kotlinx.coroutines.delay(1_500L)
+            kotlinx.coroutines.delay(2_000L)
             latchedMixVisual = null
         }
     }
@@ -253,7 +253,12 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, workshopPlayer
     val isOneTheme = appearance.theme == PlayerTheme.ONE
     val lyricThemeActiveOnScreen = appearance.lyricTheme != btm.m.auraplayer.playback.LyricTheme.BLUR && lyricsOpen && !queueOpen
     val effectivePlayerDark = appearance.resolveDarkTheme(dark) || lyricThemeActiveOnScreen
-    val coverSeed = rememberPlayerArtworkColorSeed(song.artwork, useOklab = colorStyle.isOklab)
+    val effectiveVisualArtwork = if (mixVisual != null && mixVisual.progress >= 0.50f && mixVisual.toArtwork.isNotBlank()) {
+        mixVisual.toArtwork
+    } else {
+        song.artwork
+    }
+    val coverSeed = rememberPlayerArtworkColorSeed(effectiveVisualArtwork, useOklab = colorStyle.isOklab)
     val coverPalette = remember(coverSeed) { monetCorePalettes(coverSeed) }
     val oklabAmbient = remember(colorStyle, coverSeed, effectivePlayerDark) {
         if (colorStyle.isOklab) {
@@ -561,7 +566,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, workshopPlayer
                             effectivePlayerDark, playerBaseColor)
                     } else null
                     Box(backgroundModifier) {
-                        PlayerThemeBackground(song.artwork, coverPalette, appearance, lyricProgress.value.coerceIn(0f, 1f),
+                        PlayerThemeBackground(effectiveVisualArtwork, coverPalette, appearance, lyricProgress.value.coerceIn(0f, 1f),
                             weatherScene = weatherScene,
                             animate = open && foreground && !gesturing && !shareActive,
                             queueBlend = queueBlend.value.coerceIn(0f, 1f),
@@ -2389,6 +2394,20 @@ private fun FullPlayerMetadataAndActionsLayer(
     val mixToAlpha = mixEased?.coerceIn(0f, 1f) ?: 0f
     val sharedMetaVis = if (m.usesStageDock) m.coverflowSharedVis else 1f
     val landscapeMetaChrome = (if (landscapeGeom != null) 1f - m.e * m.p * (1f - m.controlsVisibility) else 1f) * sharedMetaVis
+    val sharedMetaInteractive = !m.shareActive &&
+        !tiledWallDragging &&
+        landscapeMetaChrome > 0.1f &&
+        (!m.usesStageDock || m.coverflowSharedVis > 0.5f)
+    val sharedMetaInteractionSource = remember { MutableInteractionSource() }
+    val sharedMetaClickModifier = if (sharedMetaInteractive) {
+        Modifier.clickable(
+            interactionSource = sharedMetaInteractionSource,
+            indication = null,
+            onClick = m.sharedClick,
+        )
+    } else {
+        Modifier
+    }
     Box(
         Modifier
             .offset(lerp(miniTextX, fullTextX, m.e), miniTextY + (fullTextY - miniTextY) * m.e)
@@ -2411,12 +2430,7 @@ private fun FullPlayerMetadataAndActionsLayer(
                     scaleY = textScale
                     this.alpha = m.miniAlpha * if (mixVisual == null) 1f else mixFromAlpha
                 }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    enabled = !m.shareActive && !tiledWallDragging && landscapeMetaChrome > 0.1f && (!m.usesStageDock || m.coverflowSharedVis > 0.5f),
-                    onClick = m.sharedClick,
-                ),
+                .then(sharedMetaClickModifier),
         ) {
             Text(
                 mixVisual?.fromTitle ?: song.title,
@@ -2469,16 +2483,6 @@ private fun FullPlayerMetadataAndActionsLayer(
                 )
             }
         }
-        Box(
-            Modifier
-                .matchParentSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    enabled = !m.shareActive && !tiledWallDragging && landscapeMetaChrome > 0.1f && (!m.usesStageDock || m.coverflowSharedVis > 0.5f),
-                    onClick = m.sharedClick,
-                ),
-        )
     }
 
     if (m.alpha > 0f) {
@@ -3373,20 +3377,29 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
     val progress = mixVisual?.progress?.coerceIn(0f, 1f)
     val mixEased = progress?.let { p -> p * p * (3f - 2f * p) } ?: 0f
     val context = LocalContext.current
-    var lastMixToArtwork by remember { mutableStateOf<String?>(null) }
-    var lastMixToTransitionKey by remember { mutableStateOf<String?>(null) }
-    if (mixVisual != null && mixVisual.toArtwork.isNotBlank()) {
-        lastMixToArtwork = mixVisual.toArtwork
-    }
-    LaunchedEffect(uri, transitionKey, mixVisual == null) {
-        if (mixVisual == null && lastMixToArtwork != null && uri == lastMixToArtwork) {
-            lastMixToTransitionKey = transitionKey
-            lastMixToArtwork = null
+    var completedMixToMediaId by remember { mutableStateOf<String?>(null) }
+    var completedMixToArtwork by remember { mutableStateOf<String?>(null) }
+    if (mixVisual != null && mixVisual.progress >= 0.50f) {
+        if (mixVisual.toMediaId.isNotBlank()) completedMixToMediaId = mixVisual.toMediaId
+        if (mixVisual.toArtwork.isNotBlank()) completedMixToArtwork = mixVisual.toArtwork
+    } else if (mixVisual == null) {
+        val matchesCompletedTarget = (completedMixToMediaId != null && transitionKey == completedMixToMediaId) ||
+            (completedMixToArtwork != null && uri == completedMixToArtwork)
+        if (!matchesCompletedTarget) {
+            completedMixToMediaId = null
+            completedMixToArtwork = null
         }
     }
-    val baseUri = if (mixVisual != null) mixVisual.fromArtwork.ifBlank { uri } else uri
-    val baseTransitionKey = if (mixVisual != null) mixVisual.fromArtwork.ifBlank { transitionKey } else transitionKey
-    val allowBaseAnimate = animate && mixVisual == null && transitionKey != lastMixToTransitionKey
+    val settledToTargetUnderOverlay = mixVisual != null &&
+        mixVisual.progress >= 0.99f &&
+        ((mixVisual.toMediaId.isNotBlank() && transitionKey == mixVisual.toMediaId) ||
+            (mixVisual.toArtwork.isNotBlank() && uri == mixVisual.toArtwork))
+    val suppressPostMixAnim = mixVisual == null &&
+        ((completedMixToMediaId != null && transitionKey == completedMixToMediaId) ||
+            (completedMixToArtwork != null && uri == completedMixToArtwork))
+    val baseUri = if (mixVisual != null && !settledToTargetUnderOverlay) mixVisual.fromArtwork.ifBlank { uri } else uri
+    val baseTransitionKey = if (mixVisual != null && !settledToTargetUnderOverlay) mixVisual.fromArtwork.ifBlank { transitionKey } else transitionKey
+    val allowBaseAnimate = animate && mixVisual == null && !suppressPostMixAnim
     val isGenerating = spatialActive && spatialState is SpatialCoverResolveState.Generating && mixVisual == null
     val generatingProgress = (spatialState as? SpatialCoverResolveState.Generating)?.progress ?: 0f
     val spatialAssets = (spatialState as? SpatialCoverResolveState.Ready)?.assets
