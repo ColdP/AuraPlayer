@@ -186,6 +186,9 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private var playhead = 0L
     private var sampledAt = 0L
     private var playbackSpeed = 1f
+    private var catchUpRate = 1f
+    private var monotonicFloorMs = 0L
+    private var hasPlayhead = false
     private var playing = false
     private var manual = 0f
     private var manualUntil = 0L
@@ -352,14 +355,45 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     fun position(ms: Long, isPlaying: Boolean, speed: Float = 1f) {
         val now = SystemClock.uptimeMillis()
         val expected = interpolatedPosition(now)
-        if (abs(ms - expected) > 800) jumped = true
-        playhead = ms; sampledAt = now; playing = isPlaying
+        val speedChanged = abs(speed - playbackSpeed) > 0.001f
+        val isSeek = hasPlayhead && abs(ms - expected) > 800L
+        if (!hasPlayhead || !isPlaying || speedChanged || isSeek) {
+            if (isSeek) jumped = true
+            playhead = ms
+            sampledAt = now
+            monotonicFloorMs = ms
+            catchUpRate = 1f
+            hasPlayhead = true
+        } else if (ms >= expected) {
+            playhead = ms
+            sampledAt = now
+            monotonicFloorMs = max(monotonicFloorMs, ms)
+            catchUpRate = 1f
+        } else {
+            // Ignore small backward jitter from async position polling while playing; hold the
+            // monotonic rendered position and slightly dampen the extrapolation rate until audio catches up.
+            val aheadMs = expected - ms
+            playhead = expected
+            sampledAt = now
+            monotonicFloorMs = max(monotonicFloorMs, expected)
+            catchUpRate = when {
+                aheadMs > 180L -> 0.5f
+                aheadMs > 60L -> 0.8f
+                else -> 0.94f
+            }
+        }
+        playing = isPlaying
         playbackSpeed = speed
         invalidate()
     }
 
-    private fun interpolatedPosition(now: Long): Long =
-        playhead + if (playing) ((now - sampledAt) * playbackSpeed).toLong() else 0L
+    private fun interpolatedPosition(now: Long): Long {
+        if (!playing) return playhead
+        val raw = playhead + ((now - sampledAt).coerceAtLeast(0L) * playbackSpeed * catchUpRate).toLong()
+        val clamped = max(monotonicFloorMs, raw)
+        monotonicFloorMs = clamped
+        return clamped
+    }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w != oldw) rebuild()

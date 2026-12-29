@@ -1,11 +1,8 @@
 package btm.m.auraplayer
 
 import android.app.Application
-import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.util.Log
 import btm.m.auraplayer.data.*
 import btm.m.auraplayer.ui.I18n
 import coil3.ImageLoader
@@ -17,6 +14,7 @@ import okio.Path.Companion.toOkioPath
 
 class AuraApplication : Application(), SingletonImageLoader.Factory {
     internal val launcherShortcuts by lazy { LauncherShortcuts(this) { !settings.value.cloudDisabled } }
+    private lateinit var launcherIconController: LauncherIconController
     internal val globalMaterial by lazy { btm.m.auraplayer.ui.GlobalMaterialStore(this) }
     internal val hdrCoverDatabase by lazy { HdrCoverDatabase(this) }
 
@@ -71,7 +69,12 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         AppLogManager.installCrashHandler(this)
         UiVisualCacheStore.warmAsync(this)
         settings = AuraSettings(this)
-        applyLauncherIconMode(settings.value.launcherIconMode, resources.configuration)
+        launcherIconController = LauncherIconController(
+            app = this,
+            modeProvider = { settings.value.launcherIconMode },
+            onAliasesChanged = { launcherShortcuts.refresh() },
+        )
+        launcherIconController.onApplicationCreated(settings.value.launcherIconMode, resources.configuration)
         navigationMaterial = btm.m.auraplayer.ui.navigation.NavigationMaterialStore(this)
         nowPlaying = btm.m.auraplayer.playback.NowPlayingSettings(this)
         rearScreen = btm.m.auraplayer.rear.RearScreenSettings(this)
@@ -146,10 +149,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (settings.value.launcherIconMode == LauncherIconMode.SYSTEM) {
-            applyLauncherIconMode(LauncherIconMode.SYSTEM, newConfig)
-            launcherShortcuts.refresh()
-        }
+        launcherIconController.onConfigurationChanged(newConfig)
         cutoutRingController.onConfigurationChanged()
         floatingLyricsController.onConfigurationChanged()
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
@@ -158,31 +158,10 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     }
 
     internal fun setLauncherIconMode(mode: LauncherIconMode): Boolean {
-        if (!applyLauncherIconMode(mode, resources.configuration)) return false
+        val appliedOrScheduled = launcherIconController.onModeChanged(mode, resources.configuration)
+        if (!appliedOrScheduled) return false
         settings.update { it.copy(launcherIconMode = mode) }
-        launcherShortcuts.refresh()
         return true
-    }
-
-    private fun applyLauncherIconMode(mode: LauncherIconMode, configuration: Configuration): Boolean {
-        val systemDark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        val useDarkIcon = mode.usesDarkIcon(systemDark)
-        val enabled = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        val disabled = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        // Give the launcher the same fixed icon for both manual and system-driven selection.
-        val aliases = listOf(
-            "LauncherLight" to if (useDarkIcon) disabled else enabled,
-            "LauncherDark" to if (useDarkIcon) enabled else disabled,
-        )
-        return runCatching {
-            val pm = packageManager
-            val changes = aliases.mapNotNull { (alias, state) ->
-                val component = ComponentName(packageName, "${MainActivity::class.java.packageName}.$alias")
-                if (pm.getComponentEnabledSetting(component) == state) null
-                else PackageManager.ComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
-            }
-            if (changes.isNotEmpty()) pm.setComponentEnabledSettings(changes)
-        }.onFailure { Log.w("AuraLauncherIcon", "Could not apply launcher icon mode $mode", it) }.isSuccess
     }
 
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)

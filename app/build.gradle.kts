@@ -44,7 +44,7 @@ android {
         applicationId = "btm.m.auraplayer"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1030039
+        versionCode = 1000339
         versionName = "1.0.3"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk {

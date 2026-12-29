@@ -1163,6 +1163,7 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
                 btm.m.auraplayer.playback.StreamQuality.HIGHER,
                 btm.m.auraplayer.playback.StreamQuality.HIGH,
                 btm.m.auraplayer.playback.StreamQuality.LOSSLESS,
+                btm.m.auraplayer.playback.StreamQuality.HIRES,
                 null,
             )
             val cellularLabels = listOf(
@@ -1170,6 +1171,7 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
                 tr("quality_higher", "较高"),
                 tr("quality_high", "极高"),
                 tr("quality_lossless", "无损"),
+                tr("quality_hires", "Hi-Res"),
                 tr("cellular_quality_follow", "跟随默认音质"),
             )
             GlassDropdownPreference(

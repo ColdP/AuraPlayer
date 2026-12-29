@@ -67,28 +67,45 @@ public final class LyricLine {
         // this end and stops drawing the word path at it, so an end ahead of the last syllable
         // cuts its fill off mid-sweep: on a line whose next one starts within a second, the
         // last word gets no sweep at all and the line leaves just as it begins.
-        if (words) this.end = Math.max(this.end, sylEnd[sylEnd.length - 1]);
+        if (words) {
+            int maxEnd = this.end;
+            for (int e : sylEnd) {
+                if (e > maxEnd) maxEnd = e;
+            }
+            this.end = maxEnd;
+        }
     }
 
     /**
      * How far through the text the singing is at ms, in characters, fractional inside the
      * syllable being sung. 0 before the line, text.length() after it; a line-timed file is
-     * all-or-nothing.
+     * all-or-nothing. Guarded against overlapping or out-of-order syllable timing so progress
+     * never jumps backwards as ms advances.
      */
     float sungChars(int ms) {
         int n = text.length();
         if (sylStart == null) return ms >= start ? n : 0f;
-        if (ms <= sylStart[0]) return 0f;
         int count = sylStart.length;
+        int prevChar = 0;
+        float progress = 0f;
+        boolean anyActive = false;
         for (int k = 0; k < count; k++) {
-            int from = k == 0 ? 0 : charEnd[k - 1];
-            if (ms < sylStart[k]) return from;
-            if (ms < sylEnd[k]) {
-                float f = (ms - sylStart[k]) / (float) Math.max(1, sylEnd[k] - sylStart[k]);
-                return from + f * (charEnd[k] - from);
+            int to = Math.max(prevChar, Math.min(n, charEnd[k]));
+            int from = prevChar;
+            int s = sylStart[k];
+            int e = Math.max(s + 1, sylEnd[k]);
+            if (ms >= e) {
+                if (to > progress) progress = to;
+            } else if (ms > s) {
+                float f = (ms - s) / (float) (e - s);
+                float partial = from + f * (to - from);
+                if (partial > progress) progress = partial;
+                anyActive = true;
             }
+            prevChar = to;
         }
-        return n;
+        if (!anyActive && progress == 0f) return ms >= start && ms >= sylStart[0] ? n : 0f;
+        return Math.max(0f, Math.min(n, progress));
     }
 
     boolean hasWords() {

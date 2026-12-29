@@ -65,4 +65,41 @@ class AiWordLyricsTest {
         val immediate = LyricParse.parse("[00:00.40]Too soon")
         assertFalse(LyricIntro.enabled(immediate))
     }
+
+    @Test fun rejectsMismatchedLineAndKeepsMonotonicBorrowedTiming() {
+        val own = LyricParse.parse("[00:01.00]Hello world\n[00:03.00]Different lyric\n[00:05.00]Again now")
+        val other = LyricParse.parse(
+            "[1000,2500](1000,1000,0)Hello (2000,1500,0)world\n" +
+                "[3100,2500](3100,1000,0)Unrelated (4100,1500,0)line\n" +
+                "[5000,2000](5000,1000,0)Again (6000,1000,0)now",
+        )
+        val borrowed = AiWordLyrics.borrowWordTiming(own, other)
+        assertNotNull(borrowed)
+        assertTrue(borrowed!![0].hasWordTiming())
+        assertFalse(borrowed[1].hasWordTiming())
+        assertTrue(borrowed[2].hasWordTiming())
+        assertTrue(borrowed[0].syllableEnds!!.last() <= borrowed[2].syllableStarts!!.first())
+    }
+
+    @Test fun sanitizesOverlappingTimingAndPreventsSungCharsRollback() {
+        val dirty = AiWordTiming(
+            sylStart = intArrayOf(1000, 1200, 1100),
+            sylEnd = intArrayOf(1600, 1500, 2500),
+            charEnd = intArrayOf(1, 2, 3),
+        )
+        val clean = AiWordLyrics.sanitizeTiming(dirty, textLength = 3, minStartMs = 1000, maxEndMs = 2000)
+        assertNotNull(clean)
+        for (i in 1 until clean!!.sylStart.size) {
+            assertTrue(clean.sylStart[i] >= clean.sylEnd[i - 1])
+        }
+        assertTrue(clean.sylEnd.last() <= 2000)
+
+        val line = LyricLine("月亮心", null, 1000, 2500, false, dirty.sylStart, dirty.sylEnd, dirty.charEnd)
+        var prev = 0f
+        for (ms in 900..2600 step 25) {
+            val cur = line.sungCharProgress(ms)
+            assertTrue("progress went backwards at $ms: $cur < $prev", cur >= prev)
+            prev = cur
+        }
+    }
 }

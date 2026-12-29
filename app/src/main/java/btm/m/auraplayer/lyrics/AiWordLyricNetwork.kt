@@ -9,18 +9,16 @@ import btm.m.auraplayer.data.qqMid
 
 /** Looks up existing word-timed lyrics from the same catalogues the player already uses. */
 internal object AiWordLyricNetwork {
-    fun search(context: Context, song: Song): List<LyricLine> {
+    fun search(context: Context, song: Song): List<LyricLine> =
+        searchAll(context, song).firstOrNull().orEmpty()
+
+    fun searchAll(context: Context, song: Song): List<List<LyricLine>> {
         val query = queryOf(song)
         val candidates = ArrayList<List<LyricLine>>()
         fun consider(lines: List<LyricLine>) {
             if (AiWordLyrics.hasNativeWordTiming(lines)) candidates.add(lines)
         }
         if (song.cloud && !song.isQq) {
-            runCatching {
-                NcmLyrics.lyricsOf(song.id.toString(), SystemClock.uptimeMillis())?.let {
-                    consider(LyricParse.parse(it.body, it.translation, it.roma))
-                }
-            }
             listOf(
                 "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/ncm-lyrics/${song.id}.ttml",
                 "https://cdn.jsdelivr.net/gh/amll-dev/amll-ttml-db@main/ncm-lyrics/${song.id}.ttml",
@@ -32,6 +30,11 @@ internal object AiWordLyricNetwork {
             runCatching { TtmlHub.lookup(context, "ncm-lyrics", song.id.toString())?.let(LyricParse::parse).orEmpty() }
                 .getOrDefault(emptyList())
                 .let(::consider)
+            runCatching {
+                NcmLyrics.lyricsOf(song.id.toString(), SystemClock.uptimeMillis())?.let {
+                    consider(LyricParse.parse(it.body, it.translation, it.roma))
+                }
+            }
         }
         val order = if (song.isQq) {
             listOf(OnlineLyrics.Src.QQ, OnlineLyrics.Src.NETEASE, OnlineLyrics.Src.KUWO, OnlineLyrics.Src.KUGOU)
@@ -42,9 +45,9 @@ internal object AiWordLyricNetwork {
             val found = runCatching { OnlineLyrics.ask(source, query) }.getOrNull() ?: continue
             if (!found.words) continue
             consider(LyricParse.parse(found.body, found.translation, found.roma))
-            if (candidates.isNotEmpty()) break
+            if (candidates.size >= 3) break
         }
-        return candidates.firstOrNull().orEmpty()
+        return candidates
     }
 
     private fun queryOf(song: Song): NcmLyrics.Query {

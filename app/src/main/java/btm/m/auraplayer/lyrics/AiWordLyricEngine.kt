@@ -13,6 +13,10 @@ import java.io.File
 
 /** Builds word-timed lyrics from network copies or on-device acoustic alignment. */
 internal class AiWordLyricEngine(private val context: Context) {
+    companion object {
+        private const val CACHE_VERSION = 2
+    }
+
     private val mutex = Mutex()
     private val memory = object : LinkedHashMap<String, List<LyricLine>>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<LyricLine>>) = size > 16
@@ -25,17 +29,19 @@ internal class AiWordLyricEngine(private val context: Context) {
     fun cached(song: Song, lines: List<LyricLine>): List<LyricLine>? {
         if (lines.isEmpty()) return null
         val key = song.key + ":" + AiWordLyrics.fingerprint(lines)
-        synchronized(memory) { memory[key] }?.let { return reuseTimed(lines, it) ?: it }
+        synchronized(memory) { memory[key] }?.let { cachedLines ->
+            reuseTimed(lines, cachedLines)?.let { return it }
+        }
         synchronized(memoryBySong) { memoryBySong[song.key] }?.let { timed ->
             reuseTimed(lines, timed)?.let { return it }
         }
         readDisk(key)?.let { timed ->
             remember(song, key, timed)
-            return reuseTimed(lines, timed) ?: timed
+            reuseTimed(lines, timed)?.let { return it }
         }
         readDisk(song.key)?.let { timed ->
             remember(song, key, timed)
-            return reuseTimed(lines, timed)
+            reuseTimed(lines, timed)?.let { return it }
         }
         return null
     }
@@ -48,17 +54,15 @@ internal class AiWordLyricEngine(private val context: Context) {
         val key = song.key + ":" + AiWordLyrics.fingerprint(lines)
         mutex.withLock {
             cached(song, lines)?.let { return@withLock it }
-            readDisk(key)?.let { cached ->
-                remember(song, key, cached)
-                return@withLock reuseTimed(lines, cached) ?: cached
-            }
-            readDisk(song.key)?.let { cached ->
-                remember(song, key, cached)
-                reuseTimed(lines, cached)?.let { return@withLock it }
-            }
-            val networked = AiWordLyricNetwork.search(context, song)
-            val borrowed = AiWordLyrics.borrowWordTiming(lines, networked)
-            val aligned = borrowed ?: alignFromAudio(song, lines)
+            val candidates = AiWordLyricNetwork.searchAll(context, song)
+            val bestBorrow = candidates
+                .mapNotNull { AiWordLyrics.borrowWordTimingResult(lines, it) }
+                .maxWithOrNull(
+                    compareBy<AiWordBorrowResult> { it.exactLines }
+                        .thenBy { it.matchedLines }
+                        .thenBy { -it.medianAbsErrorMs },
+                )
+            val aligned = bestBorrow?.lines ?: alignFromAudio(song, lines)
             val result = aligned ?: lines
             if (result !== lines && AiWordLyrics.hasNativeWordTiming(result)) {
                 remember(song, key, result)
@@ -79,15 +83,18 @@ internal class AiWordLyricEngine(private val context: Context) {
         if (lines.size == timed.size && lines.indices.all { lines[it].text == timed[it].text }) {
             return lines.mapIndexed { index, line ->
                 val source = timed[index]
-                if (line.hasWordTiming() || !source.hasWordTiming()) line
-                else AiWordLyrics.withWordTiming(
-                    line,
-                    AiWordTiming(
-                        source.syllableStarts ?: return@mapIndexed line,
-                        source.syllableEnds ?: return@mapIndexed line,
-                        source.characterEnds ?: return@mapIndexed line,
-                    ),
-                )
+                if (line.hasWordTiming() || !source.hasWordTiming()) return@mapIndexed line
+                val starts = source.syllableStarts ?: return@mapIndexed line
+                val ends = source.syllableEnds ?: return@mapIndexed line
+                val chars = source.characterEnds ?: return@mapIndexed line
+                val maxEnd = AiWordLyrics.nextStrictlyLaterStart(lines, index)
+                val sanitized = AiWordLyrics.sanitizeTiming(
+                    AiWordTiming(starts, ends, chars),
+                    line.text.length,
+                    line.start.coerceAtLeast(0),
+                    maxEnd,
+                ) ?: return@mapIndexed line
+                AiWordLyrics.withWordTiming(line, sanitized)
             }.takeIf { AiWordLyrics.hasNativeWordTiming(it) }
         }
         return AiWordLyrics.borrowWordTiming(lines, timed)
@@ -121,15 +128,18 @@ internal class AiWordLyricEngine(private val context: Context) {
         }
         return lines.mapIndexed { index, line ->
             val source = timed[index]
-            if (line.hasWordTiming() || !source.hasWordTiming() || line.text != source.text) line
-            else AiWordLyrics.withWordTiming(
-                line,
-                AiWordTiming(
-                    source.syllableStarts ?: return@mapIndexed line,
-                    source.syllableEnds ?: return@mapIndexed line,
-                    source.characterEnds ?: return@mapIndexed line,
-                ),
-            )
+            if (line.hasWordTiming() || !source.hasWordTiming() || line.text != source.text) return@mapIndexed line
+            val starts = source.syllableStarts ?: return@mapIndexed line
+            val ends = source.syllableEnds ?: return@mapIndexed line
+            val chars = source.characterEnds ?: return@mapIndexed line
+            val maxEnd = AiWordLyrics.nextStrictlyLaterStart(lines, index)
+            val sanitized = AiWordLyrics.sanitizeTiming(
+                AiWordTiming(starts, ends, chars),
+                line.text.length,
+                line.start.coerceAtLeast(0),
+                maxEnd,
+            ) ?: return@mapIndexed line
+            AiWordLyrics.withWordTiming(line, sanitized)
         }
     }
 
@@ -144,6 +154,10 @@ internal class AiWordLyricEngine(private val context: Context) {
         val file = cacheFile(key)
         if (!file.isFile) return@runCatching null
         val obj = JSONObject(file.readText())
+        if (obj.optInt("v", 1) < CACHE_VERSION) {
+            file.delete()
+            return@runCatching null
+        }
         val age = System.currentTimeMillis() - obj.optLong("savedAt", 0L)
         if (age < 0L || age > 30L * 24 * 60 * 60 * 1000) {
             file.delete()
@@ -160,7 +174,11 @@ internal class AiWordLyricEngine(private val context: Context) {
             val target = cacheFile(key)
             val tmp = File(cacheDir, "${target.name}.tmp")
             val arr = JSONArray().apply { lines.forEach { put(encodeLine(it)) } }
-            tmp.writeText(JSONObject().put("savedAt", System.currentTimeMillis()).put("lines", arr).toString())
+            val payload = JSONObject()
+                .put("v", CACHE_VERSION)
+                .put("savedAt", System.currentTimeMillis())
+                .put("lines", arr)
+            tmp.writeText(payload.toString())
             java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
     }

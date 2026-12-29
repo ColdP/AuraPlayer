@@ -1,5 +1,10 @@
 package btm.m.auraplayer.ui
 
+import android.content.pm.PackageManager
+import btm.m.auraplayer.LauncherIconAlias
+import btm.m.auraplayer.LauncherIconAliasChange
+import btm.m.auraplayer.isLauncherAliasEffectivelyEnabled
+import btm.m.auraplayer.planLauncherIconChanges
 import btm.m.auraplayer.data.Appearance
 import btm.m.auraplayer.data.AppGlassMaterial
 import btm.m.auraplayer.data.AuraSettings
@@ -40,6 +45,57 @@ class UiStyleAndNavigationTest {
         assertTrue(LauncherIconMode.SYSTEM.usesDarkIcon(systemDark = true))
         assertFalse(LauncherIconMode.LIGHT.usesDarkIcon(systemDark = true))
         assertTrue(LauncherIconMode.DARK.usesDarkIcon(systemDark = false))
+    }
+
+    @Test
+    fun launcherAliasEffectiveStateHonorsManifestDefaults() {
+        assertTrue(
+            isLauncherAliasEffectivelyEnabled(
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                LauncherIconAlias.LIGHT.defaultEnabled,
+            )
+        )
+        assertFalse(
+            isLauncherAliasEffectivelyEnabled(
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                LauncherIconAlias.DARK.defaultEnabled,
+            )
+        )
+        assertTrue(
+            isLauncherAliasEffectivelyEnabled(
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                LauncherIconAlias.DARK.defaultEnabled,
+            )
+        )
+        assertFalse(
+            isLauncherAliasEffectivelyEnabled(
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                LauncherIconAlias.LIGHT.defaultEnabled,
+            )
+        )
+    }
+
+    @Test
+    fun planLauncherIconChangesEnablesTargetBeforeDisablingPreviousAndSkipsNoOps() {
+        val lightActive: (LauncherIconAlias) -> Boolean = { it == LauncherIconAlias.LIGHT }
+        val darkActive: (LauncherIconAlias) -> Boolean = { it == LauncherIconAlias.DARK }
+
+        assertEquals(emptyList<LauncherIconAliasChange>(), planLauncherIconChanges(useDarkIcon = false, lightActive))
+        assertEquals(
+            listOf(
+                LauncherIconAliasChange(LauncherIconAlias.DARK, enable = true),
+                LauncherIconAliasChange(LauncherIconAlias.LIGHT, enable = false),
+            ),
+            planLauncherIconChanges(useDarkIcon = true, lightActive),
+        )
+        assertEquals(
+            listOf(
+                LauncherIconAliasChange(LauncherIconAlias.LIGHT, enable = true),
+                LauncherIconAliasChange(LauncherIconAlias.DARK, enable = false),
+            ),
+            planLauncherIconChanges(useDarkIcon = false, darkActive),
+        )
+        assertEquals(emptyList<LauncherIconAliasChange>(), planLauncherIconChanges(useDarkIcon = true, darkActive))
     }
 
     @Test

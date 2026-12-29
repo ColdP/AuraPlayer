@@ -9,7 +9,6 @@ import android.media.MediaFormat
 import android.net.Uri
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.data.Song
-import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.qqMid
 import btm.m.auraplayer.playback.PlaybackAudioCache
 import btm.m.auraplayer.playback.PlaybackPreferences
@@ -20,6 +19,7 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
+import kotlin.math.floor
 import kotlin.math.min
 
 /** Decodes the current song to 16 kHz mono PCM for lyric alignment. */
@@ -34,6 +34,8 @@ internal object AiWordLyricAudio {
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
     }
+
+    private class ResampleState(var phase: Double = 0.0, var alignedToPts: Boolean = false)
 
     fun decode(context: Context, song: Song): AiWordPcm? {
         if (song.duration > MAX_DURATION_MS) return null
@@ -138,6 +140,7 @@ internal object AiWordLyricAudio {
             }
             val info = MediaCodec.BufferInfo()
             val collected = ArrayList<Float>(TARGET_RATE * 30)
+            val state = ResampleState()
             var inputDone = false
             var outputDone = false
             var decodedMs = 0
@@ -169,7 +172,14 @@ internal object AiWordLyricAudio {
                     else -> if (outIndex >= 0) {
                         val buffer = codec.getOutputBuffer(outIndex)
                         if (buffer != null && info.size > 0) {
-                            appendMono(buffer, info, channels, encoding, sampleRate, collected)
+                            // Align initial PCM frame to presentationTimeUs so leading silence/gaps
+                            // don't cause systematic offset against lyric timestamps.
+                            if (!state.alignedToPts && info.presentationTimeUs > 50_000L && info.presentationTimeUs < 10_000_000L) {
+                                val padSamples = (info.presentationTimeUs * TARGET_RATE / 1_000_000L).toInt()
+                                repeat(padSamples) { collected.add(0f) }
+                            }
+                            state.alignedToPts = true
+                            appendMono(buffer, info, channels, encoding, sampleRate, state, collected)
                             decodedMs = collected.size * 1000 / TARGET_RATE
                         }
                         codec.releaseOutputBuffer(outIndex, false)
@@ -192,8 +202,10 @@ internal object AiWordLyricAudio {
         channels: Int,
         encoding: Int,
         sampleRate: Int,
+        state: ResampleState,
         sink: MutableList<Float>,
     ) {
+        if (sampleRate <= 0 || channels <= 0) return
         buffer.position(info.offset)
         buffer.limit(info.offset + info.size)
         val step = sampleRate.toDouble() / TARGET_RATE
@@ -201,32 +213,52 @@ internal object AiWordLyricAudio {
             AudioFormat.ENCODING_PCM_FLOAT -> {
                 val floats = buffer.order(ByteOrder.nativeOrder()).asFloatBuffer()
                 val frames = floats.remaining() / channels
-                var cursor = 0.0
+                if (frames <= 0) return
+                var cursor = state.phase
                 while (cursor < frames) {
-                    sink.add(frameSample(floats, cursor.toInt(), channels, true))
+                    val startFrame = floor(cursor).toInt().coerceIn(0, frames - 1)
+                    val endFrame = min(frames, maxOf(startFrame + 1, floor(cursor + step).toInt()))
+                    var sum = 0f
+                    var count = 0
+                    for (f in startFrame until endFrame) {
+                        sum += frameSample(floats, f, channels)
+                        count++
+                    }
+                    sink.add((sum / count.coerceAtLeast(1)).coerceIn(-1f, 1f))
                     cursor += step
                 }
+                state.phase = (cursor - frames).coerceAtLeast(0.0)
             }
             else -> {
                 val shorts = buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                 val frames = shorts.remaining() / channels
-                var cursor = 0.0
+                if (frames <= 0) return
+                var cursor = state.phase
                 while (cursor < frames) {
-                    sink.add(frameSample(shorts, cursor.toInt(), channels, false))
+                    val startFrame = floor(cursor).toInt().coerceIn(0, frames - 1)
+                    val endFrame = min(frames, maxOf(startFrame + 1, floor(cursor + step).toInt()))
+                    var sum = 0f
+                    var count = 0
+                    for (f in startFrame until endFrame) {
+                        sum += frameSample(shorts, f, channels)
+                        count++
+                    }
+                    sink.add((sum / count.coerceAtLeast(1)).coerceIn(-1f, 1f))
                     cursor += step
                 }
+                state.phase = (cursor - frames).coerceAtLeast(0.0)
             }
         }
     }
 
-    private fun frameSample(buffer: java.nio.FloatBuffer, frame: Int, channels: Int, unused: Boolean): Float {
+    private fun frameSample(buffer: java.nio.FloatBuffer, frame: Int, channels: Int): Float {
         var sum = 0f
         val base = frame * channels
         for (c in 0 until channels) sum += buffer.get(min(buffer.limit() - 1, base + c))
         return (sum / channels).coerceIn(-1f, 1f)
     }
 
-    private fun frameSample(buffer: java.nio.ShortBuffer, frame: Int, channels: Int, unused: Boolean): Float {
+    private fun frameSample(buffer: java.nio.ShortBuffer, frame: Int, channels: Int): Float {
         var sum = 0f
         val base = frame * channels
         for (c in 0 until channels) sum += buffer.get(min(buffer.limit() - 1, base + c)) / 32768f
