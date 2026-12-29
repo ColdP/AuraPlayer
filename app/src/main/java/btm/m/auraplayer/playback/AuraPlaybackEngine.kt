@@ -26,6 +26,7 @@ interface AuraPlaybackEngine {
     fun onUsbTuningChanged()
     fun onUsbVolumeChanged(volume: Float)
     fun onNativeSettingsChanged()
+    fun outputLatencyMs(): Long = 180L
     fun preloadNextForMix(index: Int, mediaId: String, startPositionMs: Long) {}
     fun cancelMixPreload() {}
     fun releaseEngine()

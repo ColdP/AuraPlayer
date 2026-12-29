@@ -43,6 +43,17 @@ internal class GlobalMaterialStore(context: Context) {
     )
     val state = mutable.asStateFlow()
 
+    fun reload() {
+        val json = runCatching { JSONObject(prefs.getString("materials", "{}").orEmpty()) }.getOrNull()
+        mutable.value = GlobalMaterialStyle.entries.associateWith { style ->
+            NavigationMaterialCodec.decodeMaterial(
+                json?.optJSONObject(style.key),
+                NavigationMaterial(),
+                softGlass = style == GlobalMaterialStyle.SOFT,
+            )
+        }
+    }
+
     fun update(style: GlobalMaterialStyle, change: (NavigationMaterial) -> NavigationMaterial) {
         mutable.update { values -> values + (style to change(values.getValue(style)).normalized()) }
     }

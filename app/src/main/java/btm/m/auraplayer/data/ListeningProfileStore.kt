@@ -142,6 +142,96 @@ class ListeningProfileStore(private val storageFile: File) {
         entries.toList()
     }
 
+    fun count(): Int = synchronized(lock) {
+        ensureLoadedLocked()
+        entries.size
+    }
+
+    fun exportJson(): String = synchronized(lock) {
+        ensureLoadedLocked()
+        val array = JSONArray()
+        for (item in entries) {
+            array.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("source", item.source.key)
+                    .put("songKey", item.songKey)
+                    .put("songId", item.songId)
+                    .put("title", item.title)
+                    .put("artist", item.artist)
+                    .put("album", item.album)
+                    .put("albumId", item.albumId)
+                    .put("artistId", item.artistId)
+                    .put("albumRemoteId", item.albumRemoteId)
+                    .put("artwork", item.artwork)
+                    .put("uri", item.uri)
+                    .put("durationSec", item.durationSec)
+                    .put("playedSec", item.playedSec)
+                    .put("timestampMs", item.timestampMs),
+            )
+        }
+        array.toString()
+    }
+
+    fun restoreJson(raw: String, merge: Boolean): Int {
+        val parsed = runCatching {
+            val array = JSONArray(raw.trim().ifEmpty { "[]" })
+            buildList {
+                for (i in 0 until array.length()) {
+                    val o = array.optJSONObject(i) ?: continue
+                    val source = ListeningSource.fromKey(o.optString("source")) ?: continue
+                    val songKey = o.optString("songKey")
+                    val playedSec = o.optInt("playedSec", 0)
+                    if (songKey.isBlank() || playedSec <= 0) continue
+                    add(
+                        ListeningProfileRecord(
+                            id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                            source = source,
+                            songKey = songKey,
+                            songId = o.optLong("songId", 0L),
+                            title = o.optString("title"),
+                            artist = o.optString("artist"),
+                            album = o.optString("album"),
+                            albumId = o.optLong("albumId", 0L),
+                            artistId = o.optLong("artistId", 0L),
+                            albumRemoteId = o.optString("albumRemoteId"),
+                            artwork = o.optString("artwork"),
+                            uri = o.optString("uri"),
+                            durationSec = o.optInt("durationSec", playedSec).coerceAtLeast(playedSec),
+                            playedSec = playedSec,
+                            timestampMs = o.optLong("timestampMs", 0L),
+                        ),
+                    )
+                }
+            }
+        }.getOrElse { return 0 }
+        val restoredCount = synchronized(lock) {
+            ensureLoadedLocked()
+            val added = if (merge) {
+                val existingIds = entries.mapTo(hashSetOf()) { it.id }
+                var count = 0
+                for (record in parsed) {
+                    if (record.id !in existingIds) {
+                        entries += record
+                        existingIds += record.id
+                        count++
+                    }
+                }
+                entries.sortBy { it.timestampMs }
+                count
+            } else {
+                entries.clear()
+                entries.addAll(parsed.sortedBy { it.timestampMs })
+                parsed.size
+            }
+            pruneLocked(System.currentTimeMillis())
+            persistLocked()
+            added
+        }
+        revision++
+        return restoredCount
+    }
+
     private fun ensureLoadedLocked() {
         if (loaded) return
         loaded = true

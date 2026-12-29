@@ -9,6 +9,7 @@ package btm.m.auraplayer.audio.usb
 import android.util.Log
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 internal class UsbStreamingThread(
     private val usbStream: UsbAudioStream,
@@ -21,6 +22,10 @@ internal class UsbStreamingThread(
     }
 
     private val audioQueue = ArrayBlockingQueue<AudioBuffer>(QUEUE_CAPACITY)
+    private val droppedCounter = AtomicLong(0L)
+
+    val droppedBuffers: Long
+        get() = droppedCounter.get()
 
     @Volatile
     private var running = false
@@ -32,6 +37,7 @@ internal class UsbStreamingThread(
 
     fun start() {
         running = true
+        droppedCounter.set(0L)
         thread = Thread({
             while (running) {
                 if (paused) {
@@ -54,6 +60,7 @@ internal class UsbStreamingThread(
         val buf = AudioBuffer.FloatBuffer(floatBuf)
         if (!audioQueue.offer(buf)) {
             audioQueue.poll()
+            droppedCounter.incrementAndGet()
             audioQueue.offer(buf)
         }
     }
@@ -62,6 +69,7 @@ internal class UsbStreamingThread(
         val buf = AudioBuffer.RawBuffer(rawBytes, bitDepth)
         if (!audioQueue.offer(buf)) {
             audioQueue.poll()
+            droppedCounter.incrementAndGet()
             audioQueue.offer(buf)
         }
     }

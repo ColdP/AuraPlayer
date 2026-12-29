@@ -1,5 +1,8 @@
 package btm.m.auraplayer.audio
 
+import btm.m.auraplayer.audio.usb.UsbBitDepthMode
+import btm.m.auraplayer.audio.usb.UsbSampleRateMode
+import btm.m.auraplayer.audio.usb.UsbVolumeMode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -51,6 +54,23 @@ internal object EffectsStateCodec {
         put("usbExclusive", s.usbExclusive)
         put("usbBufferMs", EffectsStore.normalizeUsbBufferMs(s.usbBufferMs))
         put("usbLockFixedFormat", s.usbLockFixedFormat)
+        put("usbBitPerfect", s.usbBitPerfect)
+        put("usbSampleRateMode", s.usbSampleRateMode.name)
+        put("usbBitDepthMode", s.usbBitDepthMode.name)
+        put("usbVolumeMode", s.usbVolumeMode.name)
+        put("usbVolumeSteps", EffectsStore.normalizeUsbVolumeSteps(s.usbVolumeSteps))
+        put("usbSafeVolumeCap", EffectsStore.normalizeUsbSafeVolumeCap(s.usbSafeVolumeCap).toDouble())
+        put("usbRememberDeviceVolume", s.usbRememberDeviceVolume)
+        put("usbDeviceVolumes", JSONObject().apply {
+            s.usbDeviceVolumes.entries.take(32).forEach { (k, v) ->
+                if (k.isNotBlank() && v.isFinite()) put(k, v.coerceIn(0f, 1f).toDouble())
+            }
+        })
+        put("usbPauseOnDetach", s.usbPauseOnDetach)
+        put("usbAsyncFeedback", s.usbAsyncFeedback)
+        put("usbAntiPop", s.usbAntiPop)
+        put("usbPreferredDeviceKey", s.usbPreferredDeviceKey.take(32))
+        put("usbVolumeShowPercent", s.usbVolumeShowPercent)
         put("usbVolume", s.usbVolume.coerceIn(0f, 1f).toDouble())
         put("usbVolumeCollapseOnRepeat", s.usbVolumeCollapseOnRepeat)
         put("usbVolumePosition", EffectsStore.normalizeUsbVolumePosition(s.usbVolumePosition))
@@ -102,6 +122,29 @@ internal object EffectsStateCodec {
             usbExclusive = j.optBoolean("usbExclusive", defaults.usbExclusive),
             usbBufferMs = EffectsStore.normalizeUsbBufferMs(j.optInt("usbBufferMs", defaults.usbBufferMs)),
             usbLockFixedFormat = j.optBoolean("usbLockFixedFormat", defaults.usbLockFixedFormat),
+            usbBitPerfect = j.optBoolean("usbBitPerfect", defaults.usbBitPerfect),
+            usbSampleRateMode = UsbSampleRateMode.entries.firstOrNull { it.name == j.optString("usbSampleRateMode") } ?: defaults.usbSampleRateMode,
+            usbBitDepthMode = UsbBitDepthMode.entries.firstOrNull { it.name == j.optString("usbBitDepthMode") } ?: defaults.usbBitDepthMode,
+            usbVolumeMode = UsbVolumeMode.entries.firstOrNull { it.name == j.optString("usbVolumeMode") } ?: defaults.usbVolumeMode,
+            usbVolumeSteps = EffectsStore.normalizeUsbVolumeSteps(j.optInt("usbVolumeSteps", defaults.usbVolumeSteps)),
+            usbSafeVolumeCap = EffectsStore.normalizeUsbSafeVolumeCap(
+                j.optDouble("usbSafeVolumeCap", defaults.usbSafeVolumeCap.toDouble()).toFloat(),
+            ),
+            usbRememberDeviceVolume = j.optBoolean("usbRememberDeviceVolume", defaults.usbRememberDeviceVolume),
+            usbDeviceVolumes = j.optJSONObject("usbDeviceVolumes")?.let { obj ->
+                buildMap {
+                    for (k in obj.keys()) {
+                        if (size >= 32) break
+                        val v = obj.optDouble(k, Double.NaN).toFloat()
+                        if (k.isNotBlank() && v.isFinite()) put(k, v.coerceIn(0f, 1f))
+                    }
+                }
+            } ?: emptyMap(),
+            usbPauseOnDetach = j.optBoolean("usbPauseOnDetach", defaults.usbPauseOnDetach),
+            usbAsyncFeedback = j.optBoolean("usbAsyncFeedback", defaults.usbAsyncFeedback),
+            usbAntiPop = j.optBoolean("usbAntiPop", defaults.usbAntiPop),
+            usbPreferredDeviceKey = j.optString("usbPreferredDeviceKey", defaults.usbPreferredDeviceKey).take(32),
+            usbVolumeShowPercent = j.optBoolean("usbVolumeShowPercent", defaults.usbVolumeShowPercent),
             usbVolume = j.optDouble("usbVolume", defaults.usbVolume.toDouble()).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else defaults.usbVolume },
             usbVolumeCollapseOnRepeat = j.optBoolean("usbVolumeCollapseOnRepeat", defaults.usbVolumeCollapseOnRepeat),
             usbVolumePosition = EffectsStore.normalizeUsbVolumePosition(j.optString("usbVolumePosition", defaults.usbVolumePosition)),

@@ -22,6 +22,7 @@ internal class ProcessingAudioSink(
     antiClipping: () -> Boolean = { false },
     private val skipSilence: () -> Boolean = { false },
     private val monoDownmix: () -> Boolean = { false },
+    private val bypassProcessing: () -> Boolean = { false },
     config: () -> DspConfig,
 ) : ForwardingAudioSink(sink) {
     // Process before DefaultAudioSink's format conversion, so 24/32-bit sources are not
@@ -174,20 +175,27 @@ internal class ProcessingAudioSink(
                     auraMix?.processAudioChunk(chunk, chunkTimeUs, encoding, channels, sampleRate)
                     chunk
                 }
-                processor.queueInput(inputForProcessor)
-                pendingOutput = processor.output
-                val processed = pendingOutput!!
-                if (monoDownmix() && channels >= 2) {
-                    downmixPcmToMono(processed, encoding, channels)
-                }
-                val mixActive = auraMix?.isAudioMixingActive == true
-                if (skipSilence() && !mixActive && silenceSkip.shouldDrop(processed, encoding, channels, sampleRate)) {
-                    pendingOutput = null
+                val bypass = bypassProcessing()
+                if (bypass) {
+                    waveform?.offer(chunk, encoding, channels, sampleRate)
+                    pendingOutput = chunk
                     readPosition = end
-                    continue
+                } else {
+                    processor.queueInput(inputForProcessor)
+                    pendingOutput = processor.output
+                    val processed = pendingOutput!!
+                    if (monoDownmix() && channels >= 2) {
+                        downmixPcmToMono(processed, encoding, channels)
+                    }
+                    val mixActive = auraMix?.isAudioMixingActive == true
+                    if (skipSilence() && !mixActive && silenceSkip.shouldDrop(processed, encoding, channels, sampleRate)) {
+                        pendingOutput = null
+                        readPosition = end
+                        continue
+                    }
+                    waveform?.offer(processed, encoding, channels, sampleRate)
+                    readPosition = end
                 }
-                waveform?.offer(processed, encoding, channels, sampleRate)
-                readPosition = end
             }
             val outBuf = pendingOutput!!
             val outFrames = outBuf.remaining() / frameSize.coerceAtLeast(1)

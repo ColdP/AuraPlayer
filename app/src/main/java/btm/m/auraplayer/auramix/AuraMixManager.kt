@@ -50,6 +50,9 @@ class AuraMixManager(
     private var plannedPlan: TransitionPlan? = null
     private var armedKey: String? = null
     private var visualActive = false
+    private var handoffTargetMediaId: String? = null
+    private var handoffTargetSetAtMs: Long = 0L
+    private var lastPublishedVisual: AuraMixVisualTransition? = null
 
     init {
         main.addListener(this)
@@ -88,11 +91,25 @@ class AuraMixManager(
             // While actively mixing, publish 60 fps visual progress and check for handoff trigger.
             if (audioEngine.isActivelyMixing) {
                 executeHandoffIfPending()
-                publishLiveVisual()
+                if (handoffTargetMediaId == null) {
+                    publishLiveVisual()
+                }
                 delay(16L)
                 continue
             } else if (visualActive) {
+                val targetId = handoffTargetMediaId
+                if (targetId != null) {
+                    val elapsed = android.os.SystemClock.elapsedRealtime() - handoffTargetSetAtMs
+                    val switched = main.currentMediaItem?.mediaId == targetId
+                    if ((!switched || elapsed < 250L) && elapsed < 1_500L) {
+                        delay(16L)
+                        continue
+                    }
+                    handoffTargetMediaId = null
+                    handoffTargetSetAtMs = 0L
+                }
                 visualActive = false
+                lastPublishedVisual = null
                 settings.publishVisual(null)
             }
 
@@ -273,6 +290,29 @@ class AuraMixManager(
             return
         }
         if (!audioEngine.beginHandoff()) return
+        val current = main.currentMediaItem
+        val next = main.getMediaItemAt(nextIndex)
+        handoffTargetMediaId = deck.nextMediaId
+        handoffTargetSetAtMs = android.os.SystemClock.elapsedRealtime()
+        val lockedVisual = lastPublishedVisual?.copy(progress = 1f) ?: AuraMixVisualTransition(
+            fromArtwork = current?.mediaMetadata?.artworkUri?.toString().orEmpty(),
+            fromTitle = current?.mediaMetadata?.title?.toString().orEmpty(),
+            fromArtist = current?.mediaMetadata?.artist?.toString().orEmpty(),
+            toArtwork = next.mediaMetadata.artworkUri?.toString().orEmpty(),
+            toTitle = next.mediaMetadata.title?.toString().orEmpty(),
+            toArtist = next.mediaMetadata.artist?.toString().orEmpty(),
+            progress = 1f,
+            strategy = deck.plan.strategy,
+            fromBpm = deck.plan.fromBpm,
+            toBpm = deck.plan.toBpm,
+            beatMatched = deck.plan.strategy == TransitionStrategy.BEAT_MATCH_MIX,
+            harmonicMatch = deck.plan.harmonicScore >= 0.65,
+            fromMediaId = current?.mediaId.orEmpty(),
+            toMediaId = next.mediaId,
+        )
+        visualActive = true
+        lastPublishedVisual = lockedVisual
+        settings.publishVisual(lockedVisual)
         onAutoMixTransition()
         main.seekTo(nextIndex, deck.handoffTrackBSourceMs)
     }
@@ -282,23 +322,25 @@ class AuraMixManager(
         val current = main.currentMediaItem ?: return
         val nextIndex = main.nextMediaItemIndex
         val next = if (isQueuedNext(nextIndex, deck.nextMediaId)) main.getMediaItemAt(nextIndex) else return
-        visualActive = true
-        settings.publishVisual(
-            AuraMixVisualTransition(
-                fromArtwork = current.mediaMetadata.artworkUri?.toString().orEmpty(),
-                fromTitle = current.mediaMetadata.title?.toString().orEmpty(),
-                fromArtist = current.mediaMetadata.artist?.toString().orEmpty(),
-                toArtwork = next.mediaMetadata.artworkUri?.toString().orEmpty(),
-                toTitle = next.mediaMetadata.title?.toString().orEmpty(),
-                toArtist = next.mediaMetadata.artist?.toString().orEmpty(),
-                progress = audioEngine.liveProgress.coerceIn(0f, 1f),
-                strategy = deck.plan.strategy,
-                fromBpm = deck.plan.fromBpm,
-                toBpm = deck.plan.toBpm,
-                beatMatched = deck.plan.strategy == TransitionStrategy.BEAT_MATCH_MIX,
-                harmonicMatch = deck.plan.harmonicScore >= 0.65,
-            ),
+        val visual = AuraMixVisualTransition(
+            fromArtwork = current.mediaMetadata.artworkUri?.toString().orEmpty(),
+            fromTitle = current.mediaMetadata.title?.toString().orEmpty(),
+            fromArtist = current.mediaMetadata.artist?.toString().orEmpty(),
+            toArtwork = next.mediaMetadata.artworkUri?.toString().orEmpty(),
+            toTitle = next.mediaMetadata.title?.toString().orEmpty(),
+            toArtist = next.mediaMetadata.artist?.toString().orEmpty(),
+            progress = audioEngine.visualProgress(engine.outputLatencyMs()).coerceIn(0f, 1f),
+            strategy = deck.plan.strategy,
+            fromBpm = deck.plan.fromBpm,
+            toBpm = deck.plan.toBpm,
+            beatMatched = deck.plan.strategy == TransitionStrategy.BEAT_MATCH_MIX,
+            harmonicMatch = deck.plan.harmonicScore >= 0.65,
+            fromMediaId = current.mediaId,
+            toMediaId = next.mediaId,
         )
+        visualActive = true
+        lastPublishedVisual = visual
+        settings.publishVisual(visual)
     }
 
     private fun isSameAlbumSequential(current: MediaItem, next: MediaItem): Boolean {
@@ -339,8 +381,14 @@ class AuraMixManager(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         audioEngine.notifyTrackPosition(main.currentPosition.coerceAtLeast(0L))
-        if (visualActive && !audioEngine.isActivelyMixing) {
+        val targetId = handoffTargetMediaId
+        val keepVisualForLatch = targetId != null &&
+            (android.os.SystemClock.elapsedRealtime() - handoffTargetSetAtMs) < 250L
+        if (visualActive && !audioEngine.isActivelyMixing && !keepVisualForLatch) {
             visualActive = false
+            handoffTargetMediaId = null
+            handoffTargetSetAtMs = 0L
+            lastPublishedVisual = null
             settings.publishVisual(null)
         }
         if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
@@ -356,7 +404,9 @@ class AuraMixManager(
         reason: Int,
     ) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK) {
-            val isHandoffSeek = audioEngine.isHandoffInProgress
+            val isHandoffSeek = audioEngine.isHandoffInProgress ||
+                (handoffTargetMediaId != null &&
+                    (android.os.SystemClock.elapsedRealtime() - handoffTargetSetAtMs) < 1_500L)
             audioEngine.notifyTrackPosition(newPosition.positionMs.coerceAtLeast(0L))
             if (!isHandoffSeek) {
                 // User manually scrubbed — cancel any active/armed mix immediately.
@@ -409,6 +459,9 @@ class AuraMixManager(
         plannedPlan = null
         armedKey = null
         visualActive = false
+        handoffTargetMediaId = null
+        handoffTargetSetAtMs = 0L
+        lastPublishedVisual = null
         engine.cancelMixPreload()
         audioEngine.cancel()
         settings.publishVisual(null)

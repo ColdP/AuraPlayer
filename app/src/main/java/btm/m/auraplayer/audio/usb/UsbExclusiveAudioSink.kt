@@ -14,6 +14,7 @@ import android.content.Context
 import android.hardware.usb.UsbDevice
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -36,7 +37,16 @@ class UsbExclusiveAudioSink(
     private val isExclusiveEnabled: () -> Boolean,
     private val bufferMsProvider: () -> Int = { 100 },
     private val lockFixedFormatProvider: () -> Boolean = { false },
+    private val bitPerfectProvider: () -> Boolean = { false },
+    private val sampleRateModeProvider: () -> UsbSampleRateMode = { UsbSampleRateMode.AUTO_SOURCE },
+    private val bitDepthModeProvider: () -> UsbBitDepthMode = { UsbBitDepthMode.AUTO },
+    private val volumeModeProvider: () -> UsbVolumeMode = { UsbVolumeMode.AUTO },
+    private val asyncFeedbackProvider: () -> Boolean = { true },
+    private val antiPopProvider: () -> Boolean = { true },
+    private val preferredDeviceKeyProvider: () -> String = { "" },
     private val usbVolumeProvider: () -> Float = { 0.30f },
+    private val onDeviceOpenedVolume: (String) -> Float = { usbVolumeProvider() },
+    private val onTelemetryChanged: (UsbExclusiveTelemetry) -> Unit = {},
     private val onStatusChanged: (UsbExclusiveStatus) -> Unit = {},
 ) : ForwardingAudioSink(delegate) {
 
@@ -57,8 +67,11 @@ class UsbExclusiveAudioSink(
     private var activeUsbInputChannels: Int = 0
     private var activeUsbWireBits: Int = 0
     private var activeUsbBufferMs: Int = 100
+    private var activeUsbPacketsPerSec: Int = 8000
     private var activeUsbLockFixed: Boolean = false
+    private var activeUsbBitPerfect: Boolean = false
     private var hardwareVolumeActive: Boolean = false
+    private var lastTelemetryMs: Long = 0L
 
     private var currentEncoding: Int = C.ENCODING_PCM_16BIT
     private var currentInputSampleRate: Int = 0
@@ -98,7 +111,7 @@ class UsbExclusiveAudioSink(
             format.channelCount in 1..2 &&
             format.sampleRate in 8000..384000
         ) {
-            val device = usbAudioDevice.findUsbAudioDevice()
+            val device = usbAudioDevice.findUsbAudioDevice(preferredDeviceKeyProvider())
             if (device != null && usbAudioDevice.hasPermission(device)) {
                 val base = super.getFormatSupport(format)
                 if (base != AudioSink.SINK_FORMAT_UNSUPPORTED) return base
@@ -165,7 +178,7 @@ class UsbExclusiveAudioSink(
             currentInputChannelCount in 1..2 &&
             currentEncoding in supportedEncodings
         ) {
-            val device = usbAudioDevice.findUsbAudioDevice()
+            val device = usbAudioDevice.findUsbAudioDevice(preferredDeviceKeyProvider())
             if (device != null && usbAudioDevice.hasPermission(device)) {
                 val attemptKey = buildAttemptKey(device.deviceId, currentInputSampleRate, currentInputChannelCount, currentEncoding)
                 if (needsReconfigure || attemptKey != lastFailedAttemptKey) {
@@ -179,7 +192,7 @@ class UsbExclusiveAudioSink(
         val thread = usbStreamingThread
         if (stream == null || !stream.isAlive || thread == null) {
             if (stream != null && !stream.isAlive) {
-                val failedDevice = usbAudioDevice.findUsbAudioDevice()
+                val failedDevice = usbAudioDevice.findUsbAudioDevice(preferredDeviceKeyProvider())
                 if (failedDevice != null) {
                     lastFailedAttemptKey = buildAttemptKey(failedDevice.deviceId, currentInputSampleRate, currentInputChannelCount, currentEncoding)
                 }
@@ -234,6 +247,12 @@ class UsbExclusiveAudioSink(
             }
         } else {
             enqueueToUsbThread(thread, pcmSource, encoding, currentInputChannelCount, activeUsbChannels)
+        }
+
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastTelemetryMs >= 500L) {
+            lastTelemetryMs = nowMs
+            publishTelemetry(stream, thread)
         }
 
         buffer.position(buffer.limit())
@@ -364,7 +383,7 @@ class UsbExclusiveAudioSink(
     fun onUsbDetached(device: UsbDevice?) {
         synchronized(usbLock) {
             val invalidated = usbAudioDevice.invalidateIfDetached(device)
-            if (invalidated || usbAudioDevice.findUsbAudioDevice() == null) {
+            if (invalidated || usbAudioDevice.findUsbAudioDevice(preferredDeviceKeyProvider()) == null) {
                 releaseUsbStreamLocked(closeDevice = true)
             }
         }
@@ -379,9 +398,10 @@ class UsbExclusiveAudioSink(
             return
         }
         val stream = usbAudioStream
-        val device = usbAudioDevice.findUsbAudioDevice()
+        val device = usbAudioDevice.findUsbAudioDevice(preferredDeviceKeyProvider())
         if (device == null) {
             onStatusChanged(UsbExclusiveStatus.NoDevice)
+            onTelemetryChanged(UsbExclusiveTelemetry())
             return
         }
         val name = device.productName?.takeIf { it.isNotBlank() } ?: "USB DAC"
@@ -389,15 +409,29 @@ class UsbExclusiveAudioSink(
             onStatusChanged(UsbExclusiveStatus.NeedsPermission(name))
             return
         }
+        val info = usbAudioDevice.currentDeviceInfo()
         if (stream?.isAlive == true && activeUsbSampleRate > 0) {
-            onStatusChanged(UsbExclusiveStatus.Active(name, activeUsbSampleRate, activeUsbWireBits, hardwareVolumeActive))
+            onStatusChanged(
+                UsbExclusiveStatus.Active(
+                    deviceName = name,
+                    sampleRate = activeUsbSampleRate,
+                    bitDepth = activeUsbWireBits,
+                    hardwareVolume = hardwareVolumeActive,
+                    bitPerfect = activeUsbBitPerfect,
+                    volumeMode = volumeModeProvider(),
+                    deviceKey = info?.deviceKey.orEmpty(),
+                ),
+            )
+            publishTelemetry(stream, usbStreamingThread)
         } else {
             onStatusChanged(UsbExclusiveStatus.Ready(name))
         }
     }
 
     private fun buildAttemptKey(deviceId: Int, sampleRate: Int, channels: Int, encoding: Int): String =
-        "$deviceId:$sampleRate:$channels:$encoding:${bufferMsProvider()}:${lockFixedFormatProvider()}"
+        "$deviceId:$sampleRate:$channels:$encoding:${bufferMsProvider()}:${lockFixedFormatProvider()}:" +
+            "${bitPerfectProvider()}:${sampleRateModeProvider().name}:${bitDepthModeProvider().name}:" +
+            "${volumeModeProvider().name}:${asyncFeedbackProvider()}:${antiPopProvider()}"
 
     private fun configureUsbExclusive(sampleRate: Int, inputChannels: Int, encoding: Int) {
         synchronized(usbLock) {
@@ -405,9 +439,10 @@ class UsbExclusiveAudioSink(
                 onStatusChanged(UsbExclusiveStatus.Fallback("USB DAC", "native_unavailable"))
                 return
             }
-            val device = usbAudioDevice.findUsbAudioDevice() ?: run {
+            val device = usbAudioDevice.findUsbAudioDevice(preferredDeviceKeyProvider()) ?: run {
                 releaseUsbStreamLocked(closeDevice = true)
                 onStatusChanged(UsbExclusiveStatus.NoDevice)
+                onTelemetryChanged(UsbExclusiveTelemetry())
                 return
             }
             val deviceName = device.productName?.takeIf { it.isNotBlank() } ?: "USB DAC"
@@ -418,27 +453,21 @@ class UsbExclusiveAudioSink(
             }
 
             val lockFixed = lockFixedFormatProvider()
+            val bitPerfect = bitPerfectProvider() && !lockFixed
             val bufferMs = bufferMsProvider()
-            val targetSampleRate = if (lockFixed) FIXED_COMPAT_SAMPLE_RATE else sampleRate
-            val preferredBits = if (lockFixed) FIXED_COMPAT_BIT_DEPTH else encodingBitDepth(encoding)
-
-            val existing = usbAudioStream
-            if (existing?.isAlive == true &&
-                activeUsbSampleRate == targetSampleRate &&
-                activeUsbBufferMs == bufferMs &&
-                activeUsbLockFixed == lockFixed &&
-                (lockFixed || (activeUsbInputChannels == inputChannels && activeUsbWireBits >= preferredBits))
-            ) {
-                activeUsbInputChannels = inputChannels
-                forceMediaToSpeaker()
-                muteDelegateIfNeeded()
-                onStatusChanged(UsbExclusiveStatus.Active(deviceName, activeUsbSampleRate, activeUsbWireBits, hardwareVolumeActive))
-                return
+            val rateMode = sampleRateModeProvider()
+            val depthMode = bitDepthModeProvider()
+            val asyncFb = asyncFeedbackProvider()
+            val antiPop = antiPopProvider()
+            val preferredBits = when {
+                lockFixed -> FIXED_COMPAT_BIT_DEPTH
+                depthMode == UsbBitDepthMode.BIT_16 -> 16
+                depthMode == UsbBitDepthMode.BIT_24 -> 24
+                depthMode == UsbBitDepthMode.BIT_32 -> 32
+                else -> encodingBitDepth(encoding)
             }
 
-            releaseUsbStreamLocked(closeDevice = false)
             val attemptKey = buildAttemptKey(device.deviceId, sampleRate, inputChannels, encoding)
-
             var info = usbAudioDevice.openDevice(device)
             if (info == null) {
                 lastFailedAttemptKey = attemptKey
@@ -455,6 +484,27 @@ class UsbExclusiveAudioSink(
             val maxPkt = usbAudioDevice.resolveMaxPacketForAlt(chosenAlt.altSetting) ?: info.maxPacketSize
 
             val bytesPerFrame = (wireBits / 8) * chosenAlt.channels
+            val maxRateHs = if (maxPkt > 0) ((maxPkt * 8000L) / bytesPerFrame).toInt() else 384000
+            val maxRateFs = if (maxPkt > 0) ((maxPkt * 1000L) / bytesPerFrame).toInt() else 48000
+            val maxRateByBw = if (info.isUac1 && maxRateFs >= 44100 && info.supportedSampleRates.all { it <= maxRateFs }) {
+                maxRateFs
+            } else maxRateHs
+
+            val desiredRate = when {
+                lockFixed -> FIXED_COMPAT_SAMPLE_RATE
+                bitPerfect -> sampleRate
+                rateMode == UsbSampleRateMode.FIXED_48K -> 48000
+                rateMode == UsbSampleRateMode.FIXED_96K -> 96000
+                rateMode == UsbSampleRateMode.FIXED_192K -> 192000
+                rateMode == UsbSampleRateMode.MAX_DAC_RATE -> info.supportedSampleRates.filter { it <= maxRateByBw }.maxOrNull() ?: maxRateByBw.coerceAtMost(192000)
+                else -> sampleRate
+            }
+            val targetSampleRate = UsbDescriptorParser.selectBestSampleRate(
+                desiredRate = desiredRate,
+                supportedRates = info.supportedSampleRates,
+                maxRateByBandwidth = maxRateByBw,
+            )
+
             val bytesPerSec = targetSampleRate.toLong() * bytesPerFrame
             val packetsPerSec = if (info.isUac1 && maxPkt > 0 && bytesPerSec / 1000.0 <= maxPkt * 1.05) 1000 else 8000
             val nominalPacketBytes = bytesPerSec.toDouble() / packetsPerSec
@@ -466,6 +516,41 @@ class UsbExclusiveAudioSink(
                 onStatusChanged(UsbExclusiveStatus.Fallback(info.deviceName, "rate_exceeds_endpoint"))
                 return
             }
+
+            val effectiveBitPerfect = bitPerfect &&
+                targetSampleRate == sampleRate &&
+                currentPlaybackParameters.speed == 1f &&
+                currentPlaybackParameters.pitch == 1f
+
+            val existing = usbAudioStream
+            if (existing?.isAlive == true &&
+                activeUsbSampleRate == targetSampleRate &&
+                activeUsbBufferMs == bufferMs &&
+                activeUsbLockFixed == lockFixed &&
+                activeUsbChannels == chosenAlt.channels &&
+                activeUsbWireBits == wireBits
+            ) {
+                activeUsbInputChannels = inputChannels
+                activeUsbBitPerfect = effectiveBitPerfect
+                applyVolumeLocked(info, existing, usbVolumeProvider())
+                forceMediaToSpeaker()
+                muteDelegateIfNeeded()
+                onStatusChanged(
+                    UsbExclusiveStatus.Active(
+                        deviceName = info.deviceName,
+                        sampleRate = activeUsbSampleRate,
+                        bitDepth = activeUsbWireBits,
+                        hardwareVolume = hardwareVolumeActive,
+                        bitPerfect = activeUsbBitPerfect,
+                        volumeMode = volumeModeProvider(),
+                        deviceKey = info.deviceKey,
+                    ),
+                )
+                publishTelemetry(existing, usbStreamingThread)
+                return
+            }
+
+            releaseUsbStreamLocked(closeDevice = false)
 
             if (!usbAudioDevice.setAltSetting(info.interfaceId, 0)) {
                 usbAudioDevice.closeDevice()
@@ -495,6 +580,8 @@ class UsbExclusiveAudioSink(
                 maxPacketSize = maxPkt,
                 packetsPerSecond = packetsPerSec,
                 bufferMs = bufferMs,
+                useAsyncFeedback = asyncFb,
+                antiPop = antiPop,
             )
 
             if (!altSetOk || !stream.isReady) {
@@ -506,8 +593,8 @@ class UsbExclusiveAudioSink(
                 return
             }
 
-            // Set safe hardware/fallback volume BEFORE starting ISO transfers to prevent ear-blast.
-            applyVolumeLocked(info, stream, usbVolumeProvider())
+            val initialVol = onDeviceOpenedVolume(info.deviceKey)
+            applyVolumeLocked(info, stream, initialVol)
 
             if (!stream.start()) {
                 Log.w(TAG, "USB stream start failed")
@@ -524,35 +611,86 @@ class UsbExclusiveAudioSink(
             activeUsbInputChannels = inputChannels
             activeUsbWireBits = wireBits
             activeUsbBufferMs = bufferMs
+            activeUsbPacketsPerSec = packetsPerSec
             activeUsbLockFixed = lockFixed
+            activeUsbBitPerfect = effectiveBitPerfect
             usbStartMediaTimeNeedsInit = true
             fixedRateResampler.reset()
             val backpressure = when (bufferMs) {
-                40 -> 4
+                20 -> 4
+                40 -> 6
                 200 -> 20
                 else -> 10
             }
-            usbStreamingThread = UsbStreamingThread(stream, backpressureThreshold = backpressure).apply {
+            val thread = UsbStreamingThread(stream, backpressureThreshold = backpressure).apply {
                 if (!isPlaying) pauseStreaming()
                 start()
             }
+            usbStreamingThread = thread
 
             forceMediaToSpeaker()
             muteDelegateIfNeeded()
-            onStatusChanged(UsbExclusiveStatus.Active(info.deviceName, targetSampleRate, wireBits, hardwareVolumeActive))
+            onStatusChanged(
+                UsbExclusiveStatus.Active(
+                    deviceName = info.deviceName,
+                    sampleRate = targetSampleRate,
+                    bitDepth = wireBits,
+                    hardwareVolume = hardwareVolumeActive,
+                    bitPerfect = activeUsbBitPerfect,
+                    volumeMode = volumeModeProvider(),
+                    deviceKey = info.deviceKey,
+                ),
+            )
+            publishTelemetry(stream, thread)
             Log.i(
                 TAG,
                 "USB exclusive active: ${info.deviceName} ${targetSampleRate}Hz ${wireBits}bit " +
-                    "${chosenAlt.channels}ch buf=${bufferMs}ms lockFixed=$lockFixed hwVol=$hardwareVolumeActive",
+                    "${chosenAlt.channels}ch buf=${bufferMs}ms lockFixed=$lockFixed bitPerfect=$activeUsbBitPerfect " +
+                    "volMode=${volumeModeProvider()} hwVol=$hardwareVolumeActive asyncFb=$asyncFb antiPop=$antiPop",
             )
         }
     }
 
     private fun applyVolumeLocked(info: UsbAudioDeviceInfo, stream: UsbAudioStream, normalizedVolume: Float) {
         val vol = normalizedVolume.coerceIn(0f, 1f)
-        val hwOk = usbAudioDevice.setHardwareVolume(info, vol)
-        hardwareVolumeActive = hwOk
-        stream.setSoftwareGain(if (hwOk) 1.0f else perceptualSoftwareGain(vol))
+        when (volumeModeProvider()) {
+            UsbVolumeMode.FIXED_MAX -> {
+                usbAudioDevice.setHardwareVolume(info, 1f, forceMax = true)
+                hardwareVolumeActive = false
+                stream.setSoftwareGain(1.0f)
+            }
+            UsbVolumeMode.SOFTWARE -> {
+                usbAudioDevice.setHardwareVolume(info, 1f, forceMax = true)
+                hardwareVolumeActive = false
+                stream.setSoftwareGain(perceptualSoftwareGain(vol))
+            }
+            UsbVolumeMode.AUTO -> {
+                val hwOk = usbAudioDevice.setHardwareVolume(info, vol)
+                hardwareVolumeActive = hwOk
+                stream.setSoftwareGain(if (hwOk) 1.0f else perceptualSoftwareGain(vol))
+            }
+        }
+    }
+
+    private fun publishTelemetry(stream: UsbAudioStream?, thread: UsbStreamingThread?) {
+        val info = usbAudioDevice.currentDeviceInfo() ?: return
+        val stats = stream?.getStats()
+        val tel = usbAudioDevice.buildCapabilitiesTelemetry(
+            info = info,
+            active = stream?.isAlive == true,
+            bitPerfect = activeUsbBitPerfect,
+            sampleRate = activeUsbSampleRate,
+            sourceSampleRate = currentInputSampleRate,
+            bitDepth = activeUsbWireBits,
+            channels = activeUsbChannels,
+            bufferMs = activeUsbBufferMs,
+            volumeMode = volumeModeProvider(),
+            hardwareVolumeActive = hardwareVolumeActive,
+            stats = stats,
+            droppedBuffers = thread?.droppedBuffers ?: 0L,
+            packetsPerSecond = activeUsbPacketsPerSec,
+        )
+        onTelemetryChanged(tel)
     }
 
     private fun perceptualSoftwareGain(normalized: Float): Float {
@@ -578,11 +716,13 @@ class UsbExclusiveAudioSink(
         stream?.release()
         if (closeDevice) {
             usbAudioDevice.closeDevice()
+            onTelemetryChanged(UsbExclusiveTelemetry())
         }
         activeUsbSampleRate = 0
         activeUsbChannels = 0
         activeUsbInputChannels = 0
         activeUsbWireBits = 0
+        activeUsbBitPerfect = false
         hardwareVolumeActive = false
         fixedRateResampler.reset()
         clearForcedRouting()

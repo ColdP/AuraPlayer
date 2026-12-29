@@ -84,12 +84,33 @@ class UsbDescriptorParserTest {
         assertEquals(0x05, parsed.playbackFeatureUnit?.unitId)
         assertFalse(parsed.playbackFeatureUnit?.supportsMasterVolume == true)
         assertEquals(2, parsed.playbackFeatureUnit?.channelVolumeCount)
+        assertEquals(listOf(44100), parsed.uac1SampleRates)
 
         val range = UsbVolumeRange(minDb256 = -25600, maxDb256 = 0, resDb256 = 256)
         // Safe 30% default should be substantially attenuated (~ -42 dB = -10752), never 0 dB!
         val db30 = range.toDb256(0.30f).toInt()
         assertTrue(db30 < -8000 && db30 > -14000)
         assertEquals(0, range.toDb256(1.0f).toInt())
+        assertEquals(0, range.zeroDbOrMax().toInt())
+        assertTrue(range.formatDb(0.30f).contains("dB"))
+    }
+
+    @Test
+    fun parsesUac2ClockRangeAndSelectsBestSampleRate() {
+        // 2 sub-ranges: discrete 44100, and continuous 48000..192000
+        val buf = ByteBuffer.allocate(2 + 24).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putShort(2)
+        buf.putInt(44100); buf.putInt(44100); buf.putInt(0)
+        buf.putInt(48000); buf.putInt(192000); buf.putInt(0)
+        val rates = UsbDescriptorParser.parseUac2ClockRange(buf.array(), buf.capacity())
+        assertEquals(listOf(44100, 48000, 88200, 96000, 176400, 192000), rates)
+
+        // Exact match
+        assertEquals(44100, UsbDescriptorParser.selectBestSampleRate(44100, rates))
+        // Clock family integer multiple preferred
+        assertEquals(176400, UsbDescriptorParser.selectBestSampleRate(88200, listOf(48000, 96000, 176400, 192000)))
+        // Respects bandwidth cap
+        assertEquals(96000, UsbDescriptorParser.selectBestSampleRate(192000, rates, maxRateByBandwidth = 96000))
     }
 
     @Test
@@ -98,6 +119,19 @@ class UsbDescriptorParserTest {
         assertFalse(defaultDecoded.usbExclusive)
         assertEquals(100, defaultDecoded.usbBufferMs)
         assertFalse(defaultDecoded.usbLockFixedFormat)
+        assertFalse(defaultDecoded.usbBitPerfect)
+        assertEquals(UsbSampleRateMode.AUTO_SOURCE, defaultDecoded.usbSampleRateMode)
+        assertEquals(UsbBitDepthMode.AUTO, defaultDecoded.usbBitDepthMode)
+        assertEquals(UsbVolumeMode.AUTO, defaultDecoded.usbVolumeMode)
+        assertEquals(25, defaultDecoded.usbVolumeSteps)
+        assertEquals(0.40f, defaultDecoded.usbSafeVolumeCap, 0.001f)
+        assertTrue(defaultDecoded.usbRememberDeviceVolume)
+        assertTrue(defaultDecoded.usbDeviceVolumes.isEmpty())
+        assertTrue(defaultDecoded.usbPauseOnDetach)
+        assertTrue(defaultDecoded.usbAsyncFeedback)
+        assertTrue(defaultDecoded.usbAntiPop)
+        assertEquals("", defaultDecoded.usbPreferredDeviceKey)
+        assertTrue(defaultDecoded.usbVolumeShowPercent)
         assertEquals(0.30f, defaultDecoded.usbVolume, 0.001f)
         assertTrue(defaultDecoded.usbVolumeCollapseOnRepeat)
         assertEquals("right", defaultDecoded.usbVolumePosition)
@@ -108,8 +142,21 @@ class UsbDescriptorParserTest {
 
         val custom = EffectsState(
             usbExclusive = true,
-            usbBufferMs = 200,
+            usbBufferMs = 20,
             usbLockFixedFormat = true,
+            usbBitPerfect = true,
+            usbSampleRateMode = UsbSampleRateMode.FIXED_96K,
+            usbBitDepthMode = UsbBitDepthMode.BIT_24,
+            usbVolumeMode = UsbVolumeMode.SOFTWARE,
+            usbVolumeSteps = 50,
+            usbSafeVolumeCap = 0.50f,
+            usbRememberDeviceVolume = false,
+            usbDeviceVolumes = mapOf("1234:5678" to 0.42f),
+            usbPauseOnDetach = false,
+            usbAsyncFeedback = false,
+            usbAntiPop = false,
+            usbPreferredDeviceKey = "1234:5678",
+            usbVolumeShowPercent = false,
             usbVolume = 0.52f,
             usbVolumeCollapseOnRepeat = false,
             usbVolumePosition = "left",
@@ -120,8 +167,21 @@ class UsbDescriptorParserTest {
         )
         val decoded = EffectsStateCodec.decode(EffectsStateCodec.encode(custom))
         assertTrue(decoded.usbExclusive)
-        assertEquals(200, decoded.usbBufferMs)
+        assertEquals(20, decoded.usbBufferMs)
         assertTrue(decoded.usbLockFixedFormat)
+        assertTrue(decoded.usbBitPerfect)
+        assertEquals(UsbSampleRateMode.FIXED_96K, decoded.usbSampleRateMode)
+        assertEquals(UsbBitDepthMode.BIT_24, decoded.usbBitDepthMode)
+        assertEquals(UsbVolumeMode.SOFTWARE, decoded.usbVolumeMode)
+        assertEquals(50, decoded.usbVolumeSteps)
+        assertEquals(0.50f, decoded.usbSafeVolumeCap, 0.001f)
+        assertFalse(decoded.usbRememberDeviceVolume)
+        assertEquals(0.42f, decoded.usbDeviceVolumes["1234:5678"] ?: -1f, 0.001f)
+        assertFalse(decoded.usbPauseOnDetach)
+        assertFalse(decoded.usbAsyncFeedback)
+        assertFalse(decoded.usbAntiPop)
+        assertEquals("1234:5678", decoded.usbPreferredDeviceKey)
+        assertFalse(decoded.usbVolumeShowPercent)
         assertEquals(0.52f, decoded.usbVolume, 0.001f)
         assertFalse(decoded.usbVolumeCollapseOnRepeat)
         assertEquals("left", decoded.usbVolumePosition)

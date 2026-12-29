@@ -330,8 +330,8 @@ class NativeTrackDecoder(
             runCatching { mediaCodec?.flush() }
             decoderEosSent = false
             isEof = false
-            pendingSeekTargetUs = targetUs
         }
+        pendingSeekTargetUs = targetUs
     }
 
     /**

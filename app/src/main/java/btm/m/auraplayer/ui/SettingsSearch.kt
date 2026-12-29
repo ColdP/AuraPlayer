@@ -1196,8 +1196,48 @@ internal fun buildSettingsSearchEntries(
                 category = SettingsSearchCategory.PLAYBACK,
                 title = tr("audio_usb_exclusive", "USB 独占输出"),
                 path = listOf(audioTitle),
-                keywords = listOf(playback, "usb", "dac", "hifi", "bit-perfect", "无损"),
-                target = SettingsSearchTarget.Route("audio_settings"),
+                keywords = listOf(playback, "usb", "dac", "hifi", "bit-perfect", "无损", "uac", "独占"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "audio_usb_bit_perfect",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("audio_usb_bit_perfect", "Bit-Perfect 源码直通"),
+                path = listOf(audioTitle, tr("audio_usb_settings_title", "USB 独占输出")),
+                keywords = listOf(playback, "usb", "dac", "bit-perfect", "源码直通", "无损", "直出"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "audio_usb_diagnostics",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("audio_usb_diag_caps", "硬件规格"),
+                path = listOf(audioTitle, tr("audio_usb_settings_title", "USB 独占输出")),
+                keywords = listOf(playback, "usb", "dac", "uac", "xrun", "诊断", "时钟", "反馈", "采样率"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "audio_usb_volume_mode",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("audio_usb_volume_mode", "音量控制模式"),
+                path = listOf(audioTitle, tr("audio_usb_settings_title", "USB 独占输出")),
+                keywords = listOf(playback, "usb", "volume", "line-out", "音量", "安全音量", "步进", "静音"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "audio_usb_pause_on_detach",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("audio_usb_pause_on_detach", "拔出 USB DAC 时自动暂停"),
+                path = listOf(audioTitle, tr("audio_usb_settings_title", "USB 独占输出")),
+                keywords = listOf(playback, "usb", "detach", "pause", "拔出", "暂停", "热插拔"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
             ),
         )
         add(
@@ -1249,6 +1289,7 @@ internal fun buildSettingsSearchEntries(
                     tr("rescan", "重新扫描"),
                     tr("manual_import_songs", "手动导入歌曲"),
                     tr("missing_covers", "补全歌曲标签"),
+                    tr("library_health", "曲库体检与清理"),
                     tr("whitelist", "白名单"),
                     tr("whitelist_folders", "白名单文件夹"),
                     tr("blacklist", "黑名单"),
@@ -1268,6 +1309,17 @@ internal fun buildSettingsSearchEntries(
                 path = listOf(scanTitle),
                 keywords = listOf(playback, scanTitle, "cover", "artwork", "tags", "封面", "标签", "补全", "缺失封面", "补全歌曲标签"),
                 target = SettingsSearchTarget.Route("missing_covers"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "library_health",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("library_health", "曲库体检与清理"),
+                summary = tr("library_health_entry_summary", "检测本地重复歌曲并按音质推荐保留项，同时排查低码率、缺标签与异常音频文件"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, "duplicate", "clean", "health", "bitrate", "体检", "重复", "清理", "低码率", "音质", "重复歌曲"),
+                target = SettingsSearchTarget.Route("library_health"),
             ),
         )
         add(
@@ -1446,6 +1498,17 @@ internal fun buildSettingsSearchEntries(
                 path = listOf(otherTitle, tr("other_general", "常规")),
                 keywords = listOf(information, "listenbrainz", "scrobble", "token", "听歌记录", "上报"),
                 target = SettingsSearchTarget.Route("listenbrainz"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "backup_restore",
+                category = SettingsSearchCategory.INFORMATION,
+                title = tr("backup_restore", "备份与恢复"),
+                summary = tr("backup_restore_entry_summary", "按模块一键导出或恢复本地歌单、音效预设、歌词收藏、听歌档案与外观设置（不含账号凭证）"),
+                path = listOf(otherTitle, tr("other_general", "常规")),
+                keywords = listOf(information, "backup", "restore", "export", "import", "备份", "恢复", "导出", "导入", "换机"),
+                target = SettingsSearchTarget.Route("backup_restore"),
             ),
         )
         add(

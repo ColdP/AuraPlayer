@@ -8,6 +8,67 @@
 package btm.m.auraplayer.audio.usb
 
 import android.hardware.usb.UsbDeviceConnection
+import java.util.Locale
+
+enum class UsbVolumeMode {
+    AUTO,
+    SOFTWARE,
+    FIXED_MAX,
+}
+
+enum class UsbBitDepthMode {
+    AUTO,
+    BIT_16,
+    BIT_24,
+    BIT_32,
+}
+
+enum class UsbSampleRateMode {
+    AUTO_SOURCE,
+    FIXED_48K,
+    FIXED_96K,
+    FIXED_192K,
+    MAX_DAC_RATE,
+}
+
+data class UsbAudioDeviceSummary(
+    val deviceId: Int,
+    val deviceKey: String,
+    val name: String,
+    val manufacturer: String,
+    val hasPermission: Boolean,
+)
+
+data class UsbExclusiveTelemetry(
+    val connected: Boolean = false,
+    val active: Boolean = false,
+    val deviceKey: String = "",
+    val deviceName: String = "",
+    val manufacturer: String = "",
+    val isUac1: Boolean = false,
+    val supportedSampleRates: List<Int> = emptyList(),
+    val altFormats: List<UsbAltFormat> = emptyList(),
+    val supportsHardwareVolume: Boolean = false,
+    val volumeRangeMinDb: Float = 0f,
+    val volumeRangeMaxDb: Float = 0f,
+    val volumeRangeResDb: Float = 0f,
+    val supportsAsyncFeedback: Boolean = false,
+    val bitPerfect: Boolean = false,
+    val sampleRate: Int = 0,
+    val sourceSampleRate: Int = 0,
+    val bitDepth: Int = 0,
+    val channels: Int = 0,
+    val bufferMs: Int = 100,
+    val volumeMode: UsbVolumeMode = UsbVolumeMode.AUTO,
+    val hardwareVolumeActive: Boolean = false,
+    val feedbackActive: Boolean = false,
+    val measuredClockHz: Double = 0.0,
+    val clockDriftPpm: Double = 0.0,
+    val urbsSubmitted: Long = 0L,
+    val urbsInFlight: Int = 0,
+    val reapTimeouts: Long = 0L,
+    val droppedBuffers: Long = 0L,
+)
 
 data class UsbAltFormat(
     val altSetting: Int,
@@ -46,6 +107,19 @@ data class UsbVolumeRange(
         val snapped = effectiveMin + ((raw - effectiveMin) / step) * step
         return snapped.coerceIn(minDb256, maxDb256).coerceIn(-32767, 32767).toShort()
     }
+
+    /** Returns 0 dB if within the DAC's hardware range, otherwise its maximum supported dB. */
+    fun zeroDbOrMax(): Short {
+        val target = if (0 in minDb256..maxDb256) 0 else maxDb256
+        return target.coerceIn(-32767, 32767).toShort()
+    }
+
+    fun formatDb(normalized: Float): String {
+        val clamped = normalized.coerceIn(0f, 1f)
+        if (clamped <= 0.001f) return "-∞ dB"
+        val db = toDb256(clamped) / 256.0
+        return String.format(Locale.US, "%+.1f dB", db)
+    }
 }
 
 data class ParsedUsbAudioDescriptors(
@@ -53,6 +127,7 @@ data class ParsedUsbAudioDescriptors(
     val clockSourceId: Int,
     val altFormats: List<UsbAltFormat>,
     val playbackFeatureUnit: UsbFeatureUnitInfo? = null,
+    val uac1SampleRates: List<Int> = emptyList(),
 )
 
 data class UsbAudioDeviceInfo(
@@ -73,6 +148,11 @@ data class UsbAudioDeviceInfo(
     val bestChannels: Int,
     val featureUnit: UsbFeatureUnitInfo? = null,
     val volumeRange: UsbVolumeRange? = null,
+    val vendorId: Int = 0,
+    val productId: Int = 0,
+    val deviceKey: String = "",
+    val manufacturerName: String = "",
+    val supportedSampleRates: List<Int> = emptyList(),
 )
 
 /**
@@ -102,6 +182,7 @@ internal object UsbDescriptorParser {
         var isUac1 = false
         var clockSourceId = -1
         val formats = mutableListOf<UsbAltFormat>()
+        val uac1Rates = mutableListOf<Int>()
         val featureUnits = mutableListOf<UsbFeatureUnitInfo>()
         val outputTerminals = mutableListOf<OutputTerminal>()
         val unitUpstream = mutableMapOf<Int, List<Int>>()
@@ -181,6 +262,24 @@ internal object UsbDescriptorParser {
                             if (channels in 1..8 && subframe in 2..4 && bits in 16..32) {
                                 formats += UsbAltFormat(currentAlt, channels, subframe, bits)
                             }
+                            if (isUac1) {
+                                val samFreqType = raw[i + 7].toInt() and 0xFF
+                                if (samFreqType == 0 && bLength >= 14) {
+                                    val minRate = readU24Le(raw, i + 8)
+                                    val maxRate = readU24Le(raw, i + 11)
+                                    for (std in STANDARD_SAMPLE_RATES) {
+                                        if (std in minRate..maxRate) uac1Rates += std
+                                    }
+                                } else if (samFreqType > 0) {
+                                    for (k in 0 until samFreqType) {
+                                        val pos = i + 8 + k * 3
+                                        if (pos + 2 < i + bLength) {
+                                            val r = readU24Le(raw, pos)
+                                            if (r in 8000..768000) uac1Rates += r
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -196,7 +295,75 @@ internal object UsbDescriptorParser {
             clockSourceId = clockSourceId,
             altFormats = formats.distinctBy { it.altSetting },
             playbackFeatureUnit = playbackFeatureUnit,
+            uac1SampleRates = uac1Rates.distinct().sorted(),
         )
+    }
+
+    val STANDARD_SAMPLE_RATES = listOf(
+        8000, 11025, 16000, 22050, 32000,
+        44100, 48000, 88200, 96000,
+        176400, 192000, 352800, 384000,
+    )
+
+    private fun readU24Le(raw: ByteArray, offset: Int): Int =
+        (raw[offset].toInt() and 0xFF) or
+            ((raw[offset + 1].toInt() and 0xFF) shl 8) or
+            ((raw[offset + 2].toInt() and 0xFF) shl 16)
+
+    private fun readU32Le(raw: ByteArray, offset: Int): Long =
+        (raw[offset].toLong() and 0xFFL) or
+            ((raw[offset + 1].toLong() and 0xFFL) shl 8) or
+            ((raw[offset + 2].toLong() and 0xFFL) shl 16) or
+            ((raw[offset + 3].toLong() and 0xFFL) shl 24)
+
+    fun parseUac2ClockRange(buf: ByteArray, length: Int): List<Int> {
+        if (length < 2) return emptyList()
+        val numSubRanges = (buf[0].toInt() and 0xFF) or ((buf[1].toInt() and 0xFF) shl 8)
+        val rates = mutableListOf<Int>()
+        for (i in 0 until numSubRanges) {
+            val base = 2 + i * 12
+            if (base + 12 > length) break
+            val min = readU32Le(buf, base)
+            val max = readU32Le(buf, base + 4)
+            if (min <= 0L || max < min) continue
+            if (min == max) {
+                if (min in 8000L..768000L) rates += min.toInt()
+            } else {
+                for (std in STANDARD_SAMPLE_RATES) {
+                    if (std.toLong() in min..max) rates += std
+                }
+            }
+        }
+        return rates.distinct().sorted()
+    }
+
+    fun selectBestSampleRate(
+        desiredRate: Int,
+        supportedRates: List<Int>,
+        maxRateByBandwidth: Int = Int.MAX_VALUE,
+    ): Int {
+        if (supportedRates.isEmpty()) {
+            return if (maxRateByBandwidth < desiredRate && maxRateByBandwidth > 0) maxRateByBandwidth else desiredRate
+        }
+        val candidates = supportedRates.filter { it <= maxRateByBandwidth }.sorted()
+        if (candidates.isEmpty()) {
+            return supportedRates.minOrNull() ?: desiredRate
+        }
+        if (desiredRate in candidates) return desiredRate
+
+        val is44Family = desiredRate % 11025 == 0
+        val sameFamily = candidates.filter { r ->
+            if (is44Family) r % 11025 == 0 else r % 8000 == 0
+        }
+        if (sameFamily.isNotEmpty()) {
+            val integerUp = sameFamily.firstOrNull { it >= desiredRate && it % desiredRate == 0 }
+            if (integerUp != null) return integerUp
+            val nearestFamilyUp = sameFamily.firstOrNull { it >= desiredRate }
+            if (nearestFamilyUp != null) return nearestFamilyUp
+            return sameFamily.last()
+        }
+
+        return candidates.firstOrNull { it >= desiredRate } ?: candidates.last()
     }
 
     private fun parseFeatureUnit(raw: ByteArray, offset: Int, bLength: Int, isUac1: Boolean): UsbFeatureUnitInfo? {
@@ -294,6 +461,9 @@ sealed interface UsbExclusiveStatus {
         val sampleRate: Int,
         val bitDepth: Int,
         val hardwareVolume: Boolean = false,
+        val bitPerfect: Boolean = false,
+        val volumeMode: UsbVolumeMode = UsbVolumeMode.AUTO,
+        val deviceKey: String = "",
     ) : UsbExclusiveStatus
     data class Fallback(val deviceName: String, val reason: String) : UsbExclusiveStatus
 }

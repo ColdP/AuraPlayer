@@ -132,4 +132,24 @@ class AuraMixModelsTest {
         assertEquals(TransitionStrategy.GAPLESS_PASS, plan.strategy)
         assertTrue(!plan.enabled)
     }
+
+    @Test fun jointTempoPairSelectsCompatibleMultiCandidatePeakAndVocalSafeCue() {
+        val cfg = AuraMixConfig(enabled = true, mode = AuraMixMode.SMART, autoCalculate = true)
+        val a = profile("a", bpm = 120.0).copy(
+            tempoCandidates = listOf(TempoCandidate(120.0, 1.0), TempoCandidate(90.0, 0.85)),
+            beatRegularity = 0.90,
+            outroVocalSafeEndMs = 172_000L,
+        )
+        val b = profile("b", bpm = 92.0).copy(
+            tempoCandidates = listOf(TempoCandidate(92.0, 1.0), TempoCandidate(122.0, 0.92)),
+            beatRegularity = 0.88,
+            rhythmCueCandidatesMs = listOf(8_000L),
+        )
+        val plan = TransitionPlanner.plan(cfg, a, b)
+        assertEquals(TransitionStrategy.BEAT_MATCH_MIX, plan.strategy)
+        assertEquals(120.0, plan.fromBpm!!, 1e-2)
+        assertEquals(122.0, plan.toBpm!!, 1e-2)
+        assertTrue(plan.cueProgress in 0.46..0.68)
+        assertEquals(0.78, plan.tempoGlideStartProgress, 1e-4)
+    }
 }

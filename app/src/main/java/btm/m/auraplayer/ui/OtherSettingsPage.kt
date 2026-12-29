@@ -29,7 +29,7 @@ internal fun OtherSettingsPage(
     val listState = rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
-            "listenbrainz" -> 0
+            "listenbrainz", "backup_restore" -> 0
             "aura_beat_lab" -> 1
             "enter_oobe" -> 2
             else -> null
@@ -50,6 +50,12 @@ internal fun OtherSettingsPage(
                         title = tr("listenbrainz", "ListenBrainz"),
                         summary = tr("listenbrainz_summary", "将本地、网易云、QQ 音乐等播放记录提交到 ListenBrainz，不影响网易云官方上报"),
                     ) { open("listenbrainz") }
+                }
+                SettingsHighlightItem("backup_restore") {
+                    Preference(
+                        title = tr("backup_restore", "备份与恢复"),
+                        summary = tr("backup_restore_entry_summary", "按模块一键导出或恢复本地歌单、音效预设、歌词收藏、听歌档案与外观设置（不含账号凭证）"),
+                    ) { open("backup_restore") }
                 }
                 Preference(tr("performance_monitor", "性能监控")) { open("performance_monitor") }
                 SettingsHighlightItem("app_logs") {

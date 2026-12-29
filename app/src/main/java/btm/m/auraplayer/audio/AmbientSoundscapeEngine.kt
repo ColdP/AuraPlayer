@@ -74,6 +74,13 @@ class AmbientSoundscapeEngine(context: Context) {
     private val workerLock = Any()
     private var workerThread: Thread? = null
 
+    fun reload() {
+        val loaded = loadInitialState()
+        val currentlyEnabled = mutableState.value.enabled
+        mutableState.value = loaded.copy(enabled = currentlyEnabled, isOutputting = mutableState.value.isOutputting)
+        syncTargetsAndWorker()
+    }
+
     private fun loadInitialState(): AmbientSoundscapeState {
         val follow = prefs.getBoolean(KEY_FOLLOW_PLAYBACK, true)
         val master = prefs.getFloat(KEY_MASTER_VOLUME, 0.45f).coerceIn(0f, 1f)

@@ -548,6 +548,15 @@ class LlmTranslationSettings(context: Context) {
 
     val current: LlmTranslationConfig get() = mutable.value
 
+    @Synchronized
+    fun reload() {
+        val next = LlmTranslationCodec.decode(prefs.getString(KEY_CONFIG, null))
+        mutable.value = next
+        LlmTranslationCache.updateMaxEntries(next.effectiveCacheLimit())
+        activeKeyMutable.value = keyStore.read(next.provider)
+        revisionMutable.value++
+    }
+
     fun apiKeyFor(provider: LlmApiProvider = mutable.value.provider): String =
         if (provider == mutable.value.provider) activeKeyMutable.value else keyStore.read(provider)
 

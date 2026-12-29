@@ -34,7 +34,16 @@ class EffectsRenderersFactory(
             isExclusiveEnabled = { store.usbExclusiveEnabled },
             bufferMsProvider = { store.usbBufferDurationMs },
             lockFixedFormatProvider = { store.usbLockFixedFormatEnabled },
+            bitPerfectProvider = { store.usbBitPerfectEnabled },
+            sampleRateModeProvider = { store.usbSampleRateMode },
+            bitDepthModeProvider = { store.usbBitDepthMode },
+            volumeModeProvider = { store.usbVolumeMode },
+            asyncFeedbackProvider = { store.usbAsyncFeedbackEnabled },
+            antiPopProvider = { store.usbAntiPopEnabled },
+            preferredDeviceKeyProvider = { store.usbPreferredDeviceKey },
             usbVolumeProvider = { store.usbVolumeLevel },
+            onDeviceOpenedVolume = { key -> store.onUsbDeviceOpened(key) },
+            onTelemetryChanged = { store.updateUsbTelemetry(it) },
             onStatusChanged = { store.updateUsbStatus(it) },
         )
         onUsbSinkCreated(usbSink)
@@ -49,6 +58,7 @@ class EffectsRenderersFactory(
             antiClipping = { store.antiClippingEnabled },
             skipSilence = { store.skipSilenceEnabled },
             monoDownmix = { store.nativeMonoDownmix },
+            bypassProcessing = { store.isUsbBitPerfectBypassActive },
         ) { store.realtimeConfig }
     }
 }

@@ -335,8 +335,9 @@ internal fun PlayerTrackMetadataBlock(
     modifier: Modifier = Modifier,
 ) {
     val mixProgress = mixVisual?.progress?.coerceIn(0f, 1f)
-    val fromAlpha = mixProgress?.let { (1f - it).coerceIn(0f, 1f) } ?: 1f
-    val toAlpha = mixProgress?.coerceIn(0f, 1f) ?: 0f
+    val mixEased = mixProgress?.let { p -> p * p * (3f - 2f * p) }
+    val fromAlpha = mixEased?.let { (1f - it).coerceIn(0f, 1f) } ?: 1f
+    val toAlpha = mixEased?.coerceIn(0f, 1f) ?: 0f
     Box(
         modifier = modifier.clickable(
             interactionSource = remember { MutableInteractionSource() },

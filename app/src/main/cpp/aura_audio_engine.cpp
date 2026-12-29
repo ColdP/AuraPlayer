@@ -830,8 +830,14 @@ Java_btm_m_auraplayer_audio_engine_NativeAudioEngine_nativePushPcm(
         std::ceil((static_cast<double>(length) / std::max(1, bytesPerSampleForEncoding(encoding) * sourceChannels)) *
                   static_cast<double>(ctx->outputSampleRate) / std::max(1, sourceSampleRate))
     ) + 256;
-    if (freeFloats < static_cast<uint64_t>(estimatedOutFrames) * static_cast<uint64_t>(engCh)) {
-        return -1; // Ring full; caller should wait briefly
+    const uint64_t estimatedOutFloats = static_cast<uint64_t>(estimatedOutFrames) * static_cast<uint64_t>(engCh);
+    const uint64_t targetMaxBufferedFloats = std::clamp<uint64_t>(
+        static_cast<uint64_t>(std::max(8000, ctx->outputSampleRate)) * static_cast<uint64_t>(engCh) * 35u / 100u,
+        static_cast<uint64_t>(4096) * static_cast<uint64_t>(engCh),
+        kRingCapacityFloats - static_cast<uint64_t>(4096)
+    );
+    if (freeFloats < estimatedOutFloats || (used > 0u && used + estimatedOutFloats > targetMaxBufferedFloats)) {
+        return -1; // Ring at target watermark; caller should wait briefly
     }
 
     int outFrames = 0;

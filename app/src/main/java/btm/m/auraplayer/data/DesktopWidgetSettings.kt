@@ -207,6 +207,11 @@ class DesktopWidgetSettings(context: Context) {
     val current: DesktopWidgetConfig
         get() = _state.value
 
+    fun reload() {
+        _state.value = DesktopWidgetCodec.decode(prefs.getString(KEY_CONFIG, null))
+        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
+    }
+
     fun setPreviewColor(colorArgb: Int?) {
         _previewColor.value = colorArgb?.let { it or 0xFF000000.toInt() }
     }

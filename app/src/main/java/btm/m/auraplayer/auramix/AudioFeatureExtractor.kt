@@ -322,10 +322,14 @@ class AudioFeatureExtractor(
         val absContentStartMs = (windowOffsetMs + localContentStartMs).coerceIn(0L, effectiveDurationMs)
         val absContentEndMs = (windowOffsetMs + localContentEndMs).coerceIn(absContentStartMs, effectiveDurationMs)
 
-        // 2. BPM, beat grid & downbeats
+        // 2. BPM, multi-candidate tempo peaks, beat grid & downbeats
         val hopMs = hopSize * 1000.0 / targetRate
         val normalizedOdf = buildAdaptiveOdf(lowFlux, midFlux, fullFlux)
-        val (bpm, beatConfidence, beatsLocalFrames) = estimateTempoAndBeats(normalizedOdf, hopMs)
+        val tempoResult = estimateTempoAndBeats(normalizedOdf, hopMs)
+        val bpm = tempoResult.bpm
+        val beatConfidence = tempoResult.confidence
+        val beatsLocalFrames = regularizeSparseBeats(tempoResult.beatFrames, bpm, hopMs, normalizedOdf.size)
+        val beatRegularity = computeBeatRegularity(tempoResult.beatFrames)
         val downbeatLocalFrames = findDownbeats(beatsLocalFrames, lowFlux, normalizedOdf)
         val beatsMs = beatsLocalFrames.map { (windowOffsetMs + (it * hopMs).roundToLong()).coerceIn(0L, effectiveDurationMs) }
         val downbeatsMs = downbeatLocalFrames.map { (windowOffsetMs + (it * hopMs).roundToLong()).coerceIn(0L, effectiveDurationMs) }
@@ -333,12 +337,28 @@ class AudioFeatureExtractor(
         // 3. Key estimation (Krumhansl-Schmuckler)
         val (key, keyConfidence) = estimateKey(chromaSum, chromaWeightSum)
 
-        // 4. Phrase & vocal cue estimation (200 ms bins)
+        // 4. Phrase & vocal-safe cue estimation
         val cues = estimatePhraseCues(
             windowOffsetMs = windowOffsetMs,
             analyzedDurationMs = analyzedDurationMs,
             absContentStartMs = absContentStartMs,
             absContentEndMs = absContentEndMs,
+            hopMs = hopMs,
+        )
+        val outroVocalSafeEndMs = estimateOutroVocalSafeEndMs(
+            windowOffsetMs = windowOffsetMs,
+            analyzedDurationMs = analyzedDurationMs,
+            absContentStartMs = absContentStartMs,
+            absContentEndMs = absContentEndMs,
+            hopMs = hopMs,
+            fallbackVocalEndMs = cues.outroVocalEndMs,
+        )
+        val rhythmCueCandidatesMs = scoreIncomingRhythmCues(
+            downbeatLocalFrames = downbeatLocalFrames,
+            lowFlux = lowFlux,
+            odf = normalizedOdf,
+            windowOffsetMs = windowOffsetMs,
+            effectiveDurationMs = effectiveDurationMs,
             hopMs = hopMs,
         )
 
@@ -363,6 +383,10 @@ class AudioFeatureExtractor(
             introDropMs = cues.introDropMs,
             introVocalStartMs = cues.introVocalStartMs,
             confidence = confidence,
+            tempoCandidates = tempoResult.candidates,
+            beatRegularity = beatRegularity,
+            rhythmCueCandidatesMs = rhythmCueCandidatesMs,
+            outroVocalSafeEndMs = outroVocalSafeEndMs,
         )
     }
 
@@ -381,17 +405,20 @@ class AudioFeatureExtractor(
     private fun buildAdaptiveOdf(low: List<Double>, mid: List<Double>, full: List<Double>): DoubleArray {
         val n = full.size
         if (n == 0) return DoubleArray(0)
-        val combined = DoubleArray(n) { i -> low[i] * 0.55 + mid[i] * 0.25 + full[i] * 0.20 }
+        // Percussive/low-weighted onset strength (automix-engine drum-focus weighting).
+        val combined = DoubleArray(n) { i -> low[i] * 0.60 + mid[i] * 0.25 + full[i] * 0.15 }
         val halfWin = 8
         val out = DoubleArray(n)
         var maxVal = 1e-9
+        val scratch = DoubleArray(halfWin * 2 + 1)
         for (i in 0 until n) {
             val s = (i - halfWin).coerceAtLeast(0)
             val e = (i + halfWin).coerceAtMost(n - 1)
-            var sum = 0.0
-            for (j in s..e) sum += combined[j]
-            val mean = sum / (e - s + 1)
-            val v = max(0.0, combined[i] - mean * 1.08)
+            val len = e - s + 1
+            for (j in 0 until len) scratch[j] = combined[s + j]
+            scratch.sort(0, len)
+            val localMedian = scratch[len / 2]
+            val v = max(0.0, combined[i] - localMedian * 1.12)
             out[i] = v
             if (v > maxVal) maxVal = v
         }
@@ -400,19 +427,24 @@ class AudioFeatureExtractor(
         return out
     }
 
-    private data class TempoResult(val bpm: Double, val confidence: Double, val beatFrames: List<Int>)
+    private data class TempoResult(
+        val bpm: Double,
+        val confidence: Double,
+        val beatFrames: List<Int>,
+        val candidates: List<TempoCandidate>,
+    )
 
     private fun estimateTempoAndBeats(odf: DoubleArray, hopMs: Double): TempoResult {
         val n = odf.size
         val minLag = (60_000.0 / 175.0 / hopMs).roundToInt().coerceAtLeast(4)
         val maxLag = (60_000.0 / 65.0 / hopMs).roundToInt().coerceAtMost(n / 2)
-        if (n < minLag * 4 || maxLag <= minLag) return TempoResult(0.0, 0.0, emptyList())
+        if (n < minLag * 4 || maxLag <= minLag) return TempoResult(0.0, 0.0, emptyList(), emptyList())
 
         val acf = DoubleArray(maxLag + 1)
         val acfWeighted = DoubleArray(maxLag + 1)
         var totalEnergy = 0.0
         for (x in odf) totalEnergy += x * x
-        if (totalEnergy < 0.05) return TempoResult(0.0, 0.0, emptyList())
+        if (totalEnergy < 0.05) return TempoResult(0.0, 0.0, emptyList(), emptyList())
 
         var bestLag = minLag
         var bestScore = -1.0
@@ -429,11 +461,11 @@ class AudioFeatureExtractor(
             }
             val normCorr = corr / (end.coerceAtLeast(1))
             acf[lag] = normCorr
-            // Gentle log-Gaussian tempo prior centered near 120 BPM (prefers natural DJ tempos)
+            // Gentle log-Gaussian tempo prior centered near 114 BPM (natural pop/DJ tempo).
             val bpm = 60_000.0 / (lag * hopMs)
-            val logDiff = ln(bpm / 120.0) / 0.45
+            val logDiff = ln(bpm / 114.0) / 0.48
             val prior = exp(-0.5 * logDiff * logDiff)
-            val score = normCorr * (0.55 + 0.45 * prior)
+            val score = normCorr * (0.58 + 0.42 * prior)
             acfWeighted[lag] = score
             sumScores += score
             countScores++
@@ -456,17 +488,41 @@ class AudioFeatureExtractor(
             }
         }
 
-        // Parabolic interpolation around refinedLag for sub-frame BPM precision
-        val fracLag = if (refinedLag in (minLag + 1) until maxLag) {
-            val y0 = acf[refinedLag - 1]
-            val y1 = acf[refinedLag]
-            val y2 = acf[refinedLag + 1]
+        fun parabolicLag(lag: Int): Double = if (lag in (minLag + 1) until maxLag) {
+            val y0 = acf[lag - 1]
+            val y1 = acf[lag]
+            val y2 = acf[lag + 1]
             val denom = (y0 - 2.0 * y1 + y2)
-            if (abs(denom) > 1e-12) (refinedLag + (0.5 * (y0 - y2) / denom).coerceIn(-0.5, 0.5)) else refinedLag.toDouble()
+            if (abs(denom) > 1e-12) (lag + (0.5 * (y0 - y2) / denom).coerceIn(-0.5, 0.5)) else lag.toDouble()
         } else {
-            refinedLag.toDouble()
+            lag.toDouble()
         }
 
+        // Extract top 6 local autocorrelation peaks (min lag spacing 4 frames) for joint pair selection.
+        val rawPeaks = ArrayList<Pair<Int, Double>>()
+        for (lag in (minLag + 1) until maxLag) {
+            val s = acfWeighted[lag]
+            if (s >= acfWeighted[lag - 1] && s >= acfWeighted[lag + 1] && s > 0.0) {
+                rawPeaks += lag to s
+            }
+        }
+        rawPeaks.sortByDescending { it.second }
+        val selectedPeaks = ArrayList<Pair<Int, Double>>(6)
+        for (peak in rawPeaks) {
+            if (selectedPeaks.none { abs(it.first - peak.first) < 4 }) {
+                selectedPeaks += peak
+                if (selectedPeaks.size >= 6) break
+            }
+        }
+        val maxPeakScore = selectedPeaks.maxOfOrNull { it.second }?.coerceAtLeast(1e-9) ?: 1.0
+        val candidates = selectedPeaks.map { (lag, score) ->
+            TempoCandidate(
+                bpm = (60_000.0 / (parabolicLag(lag) * hopMs)).coerceIn(65.0, 175.0),
+                strength = (score / maxPeakScore).coerceIn(0.0, 1.0),
+            )
+        }
+
+        val fracLag = parabolicLag(refinedLag)
         val bpm = (60_000.0 / (fracLag * hopMs)).coerceIn(65.0, 175.0)
         val meanScore = sumScores / countScores.coerceAtLeast(1)
         val peakRatio = if (meanScore > 1e-9) (bestScore / meanScore) else 0.0
@@ -475,7 +531,129 @@ class AudioFeatureExtractor(
         // Ellis (2007) Dynamic Programming beat tracking
         val period = fracLag.roundToInt().coerceAtLeast(minLag)
         val beats = trackBeatsDp(odf, period)
-        return TempoResult(bpm, confidence, beats)
+        return TempoResult(bpm, confidence, beats, candidates)
+    }
+
+    private fun computeBeatRegularity(beats: List<Int>): Double {
+        if (beats.size < 5) return 0.0
+        val intervals = DoubleArray(beats.size - 1) { i -> (beats[i + 1] - beats[i]).toDouble() }
+        val sorted = intervals.sortedArray()
+        val median = sorted[sorted.size / 2].coerceAtLeast(1e-6)
+        var varSum = 0.0
+        for (v in intervals) {
+            val d = v - median
+            varSum += d * d
+        }
+        val std = sqrt(varSum / intervals.size)
+        return (1.0 - (std / median)).coerceIn(0.0, 1.0)
+    }
+
+    private fun regularizeSparseBeats(beats: List<Int>, bpm: Double, hopMs: Double, totalFrames: Int): List<Int> {
+        if (beats.size < 6 || bpm !in 65.0..175.0 || hopMs <= 0.0) return beats
+        val periodFrames = (60_000.0 / bpm / hopMs).coerceAtLeast(4.0)
+        // Anchor the regularized grid at the median phase of tracked beats (automix-engine drum_beat_grid idea).
+        val phases = DoubleArray(beats.size) { i -> beats[i] - i * periodFrames }
+        phases.sort()
+        val anchorPhase = phases[phases.size / 2]
+        val startIdx = kotlin.math.ceil((0.0 - anchorPhase) / periodFrames).toInt()
+        val out = ArrayList<Int>((totalFrames / periodFrames).toInt() + 2)
+        var k = startIdx
+        while (true) {
+            val f = (anchorPhase + k * periodFrames).roundToInt()
+            if (f >= totalFrames) break
+            if (f >= 0) out += f
+            k++
+        }
+        return if (out.size >= 4) out else beats
+    }
+
+    private fun estimateOutroVocalSafeEndMs(
+        windowOffsetMs: Long,
+        analyzedDurationMs: Long,
+        absContentStartMs: Long,
+        absContentEndMs: Long,
+        hopMs: Double,
+        fallbackVocalEndMs: Long,
+    ): Long {
+        val n = frameEnergy.size
+        if (n < 12 || hopMs <= 0.0) return fallbackVocalEndMs
+        val framesPer50ms = (50.0 / hopMs).roundToInt().coerceAtLeast(1)
+        val count = (n + framesPer50ms - 1) / framesPer50ms
+        val vocalLevels = DoubleArray(count)
+        val counts = IntArray(count)
+        for (i in 0 until n) {
+            val b = i / framesPer50ms
+            val score = frameEnergy[i] * frameVocalRatio[i] * (1.0 - frameFlatness[i] * 0.7)
+            vocalLevels[b] += score
+            counts[b]++
+        }
+        for (b in 0 until count) {
+            if (counts[b] > 0) vocalLevels[b] /= counts[b]
+        }
+        val sorted = vocalLevels.sortedArray()
+        val refLevel = sorted[((sorted.size - 1) * 0.75).toInt()].coerceAtLeast(1e-6)
+        val quietThreshold = max(refLevel * 0.13, 1e-4)
+        val rawActive = BooleanArray(count) { b -> vocalLevels[b] > quietThreshold }
+        // 3-frame sustained-activity majority filter (>= 2 of 3 frames active, from automix-engine).
+        var lastSustained = -1
+        for (b in 0 until count) {
+            var hits = 0
+            if (b > 0 && rawActive[b - 1]) hits++
+            if (rawActive[b]) hits++
+            if (b + 1 < count && rawActive[b + 1]) hits++
+            if (hits >= 2) lastSustained = b
+        }
+        if (lastSustained < 0) return fallbackVocalEndMs
+        val localEndMs = ((lastSustained + 1) * 50L).coerceAtMost(analyzedDurationMs)
+        return (windowOffsetMs + localEndMs).coerceIn(absContentStartMs, absContentEndMs)
+    }
+
+    private fun scoreIncomingRhythmCues(
+        downbeatLocalFrames: List<Int>,
+        lowFlux: List<Double>,
+        odf: DoubleArray,
+        windowOffsetMs: Long,
+        effectiveDurationMs: Long,
+        hopMs: Double,
+    ): List<Long> {
+        if (downbeatLocalFrames.size < 4 || odf.isEmpty() || hopMs <= 0.0) return emptyList()
+        val maxFrame = min(odf.size - 1, (45_000.0 / hopMs).roundToInt())
+        val fourBeatsFrames = (4.0 * 0.5 * 1000.0 / hopMs).roundToInt().coerceAtLeast(8)
+        val maxRelLimit = if (effectiveDurationMs > 0L) (effectiveDurationMs * 0.35).toLong() else 45_000L
+
+        fun bandDb(startF: Int, endF: Int): Double {
+            val s = startF.coerceIn(0, odf.size - 1)
+            val e = endF.coerceIn(s + 1, odf.size)
+            var sum = 0.0
+            for (i in s until e) {
+                val lf = if (i in lowFlux.indices) lowFlux[i] else 0.0
+                val eVal = lf * 0.7 + odf[i] * 0.3
+                sum += eVal * eVal
+            }
+            val power = sum / (e - s)
+            return 10.0 * log10(power.coerceAtLeast(1e-12))
+        }
+
+        val scored = ArrayList<Pair<Long, Double>>()
+        for (idx in downbeatLocalFrames.indices) {
+            val f = downbeatLocalFrames[idx]
+            if (f > maxFrame) break
+            val absMs = (windowOffsetMs + (f * hopMs).roundToLong()).coerceIn(0L, effectiveDurationMs)
+            if (absMs > maxRelLimit) break
+            val span = if (idx + 1 < downbeatLocalFrames.size) {
+                (downbeatLocalFrames[idx + 1] - f).coerceIn(8, fourBeatsFrames * 2)
+            } else {
+                fourBeatsFrames
+            }
+            val beforeDb = bandDb(f - span, f)
+            val afterDb = bandDb(f, f + span)
+            val riseDb = max(0.0, afterDb - beforeDb)
+            // Exact contrast scoring formula from automix-engine/stem_transition.py:refine_incoming_cue.
+            val score = afterDb + 0.65 * min(riseDb, 12.0)
+            scored += absMs to score
+        }
+        scored.sortByDescending { it.second }
+        return scored.take(5).map { it.first }
     }
 
     private fun trackBeatsDp(odf: DoubleArray, period: Int): List<Int> {

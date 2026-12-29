@@ -416,8 +416,11 @@ internal fun OneUiPlayerVolumeSlider(
             delay(300)
         }
     }
-    val displayedValue = if (usbActive) (if (dragging) value else effectsState.usbVolume) else value
-    val sliderEnabled = usbActive || !manager.isVolumeFixed
+    val isUsbFixedMax = usbActive && effectsState.usbVolumeMode == btm.m.auraplayer.audio.usb.UsbVolumeMode.FIXED_MAX
+    val displayedValue = if (usbActive) {
+        if (isUsbFixedMax) 1f else if (dragging) value else effectsState.usbVolume
+    } else value
+    val sliderEnabled = if (usbActive) !isUsbFixedMax else !manager.isVolumeFixed
 
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(

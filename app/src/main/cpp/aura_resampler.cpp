@@ -40,13 +40,23 @@ void AuraResampler::configure(int inputRate, int outputRate, int channels, int q
     if (ir == inputRate_ && orate == outputRate_ && ch == channels_ && q == quality_ && !coeffs_.empty()) {
         return;
     }
+    const int newTaps = (q == 0) ? 4 : ((q == 1) ? 16 : 48);
+    const bool needsReset = history_.empty() || ch != channels_ || newTaps != taps_;
     inputRate_ = ir;
     outputRate_ = orate;
     channels_ = ch;
     quality_ = q;
-    taps_ = (q == 0) ? 4 : ((q == 1) ? 16 : 48);
-    buildFilterTable();
-    reset();
+    taps_ = newTaps;
+    if (inputRate_ != outputRate_) {
+        buildFilterTable();
+    } else {
+        coeffs_.clear();
+    }
+    if (needsReset) {
+        reset();
+    } else {
+        phase_ = std::clamp(phase_, 0.0, static_cast<double>(taps_));
+    }
 }
 
 void AuraResampler::reset() {

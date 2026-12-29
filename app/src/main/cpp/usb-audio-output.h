@@ -49,6 +49,23 @@ struct UsbAudioContext {
 
     std::atomic<bool> running;
     std::atomic<float> softwareGain;
+    std::atomic<float> softwareBalance;
+    bool useAsyncFeedback;
+    bool antiPop;
+
+    // Smoothed gain/fade state (audio thread only)
+    double currentGainL;
+    double currentGainR;
+    double antiPopFade;
+    uint32_t ditherState;
+
+    // Telemetry counters
+    std::atomic<int64_t> urbsSubmitted;
+    std::atomic<int64_t> reapTimeouts;
+    std::atomic<int64_t> feedbackPackets;
+    std::atomic<int32_t> urbsInFlightAtomic;
+    std::atomic<double> calibratedFpmfAtomic;
+    std::atomic<bool> feedbackActiveAtomic;
 
     uint8_t *transferBuffer;
     int32_t transferBufferCapacity;

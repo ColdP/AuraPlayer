@@ -153,7 +153,30 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, workshopPlayer
     val song = liveSong ?: retainedSong ?: return
     val appearance = workshopPlayer.appearance
     val context = LocalContext.current
-    val mixVisual by model.app.auraMix.visual.collectAsState()
+    val rawMixVisual by model.app.auraMix.visual.collectAsState()
+    var latchedMixVisual by remember { mutableStateOf<btm.m.auraplayer.auramix.AuraMixVisualTransition?>(null) }
+    if (rawMixVisual != null) {
+        latchedMixVisual = rawMixVisual
+    } else if (latchedMixVisual != null) {
+        val latched = latchedMixVisual!!
+        val targetId = latched.toMediaId
+        if (targetId.isBlank() ||
+            song.key == targetId ||
+            latched.progress < 0.85f ||
+            (latched.fromMediaId.isNotBlank() && song.key != latched.fromMediaId)
+        ) {
+            latchedMixVisual = null
+        }
+    }
+    LaunchedEffect(rawMixVisual, song.key) {
+        if (rawMixVisual == null && latchedMixVisual != null) {
+            kotlinx.coroutines.delay(1_500L)
+            latchedMixVisual = null
+        }
+    }
+    val mixVisual = rawMixVisual ?: latchedMixVisual?.takeIf {
+        it.toMediaId.isNotBlank() && song.key != it.toMediaId
+    }?.copy(progress = 1f)
     var foreground by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         foreground = true
@@ -2361,8 +2384,9 @@ private fun FullPlayerMetadataAndActionsLayer(
         m.e,
     )
     val mixProgress = mixVisual?.progress?.coerceIn(0f, 1f)
-    val mixFromAlpha = mixProgress?.let { (1f - it).coerceIn(0f, 1f) } ?: 0f
-    val mixToAlpha = mixProgress?.coerceIn(0f, 1f) ?: 0f
+    val mixEased = mixProgress?.let { p -> p * p * (3f - 2f * p) }
+    val mixFromAlpha = mixEased?.let { (1f - it).coerceIn(0f, 1f) } ?: 0f
+    val mixToAlpha = mixEased?.coerceIn(0f, 1f) ?: 0f
     val sharedMetaVis = if (m.usesStageDock) m.coverflowSharedVis else 1f
     val landscapeMetaChrome = (if (landscapeGeom != null) 1f - m.e * m.p * (1f - m.controlsVisibility) else 1f) * sharedMetaVis
     Box(
@@ -2758,7 +2782,14 @@ internal fun PlayerProgressSection(
             val actualQuality = model.streamInfo?.level?.let { level -> StreamQuality.entries.firstOrNull { it.level == level } }
             val usbStatus by model.app.effects.usbStatus.collectAsState()
             val mixVisual by model.app.auraMix.visual.collectAsState()
-            val usbExclusivePrefix = if (usbStatus is UsbExclusiveStatus.Active) "${tr("player_usb_exclusive_badge", "USB 独占")} · " else ""
+            val usbExclusivePrefix = when (val st = usbStatus) {
+                is UsbExclusiveStatus.Active -> if (st.bitPerfect) {
+                    "${tr("player_usb_bit_perfect_badge", "Bit-Perfect")} · "
+                } else {
+                    "${tr("player_usb_exclusive_badge", "USB 独占")} · "
+                }
+                else -> ""
+            }
             if (mixVisual != null) {
                 val mixText = if (mixVisual?.beatMatched == true && mixVisual?.fromBpm != null) {
                     tr("aura_mix_mixing_bpm", "Aura Mix · %.0f BPM").format(mixVisual!!.fromBpm!!)
@@ -3463,13 +3494,21 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
             }
         }
         val baseMixLayerModifier = if (mixVisual != null) {
-            Modifier.graphicsLayer {
-                val scale = 1f - 0.055f * mixEased
-                scaleX = scale
-                scaleY = scale
-                translationX = -size.width * 0.035f * mixEased
-                alpha = (1f - mixEased * mixEased * 0.85f).coerceIn(0f, 1f)
-            }
+            val outBlurDp = (mixEased * mixEased * 12f).coerceIn(0f, 12f)
+            Modifier
+                .graphicsLayer {
+                    val scale = 1f - 0.04f * mixEased
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = (1f - mixEased).coerceIn(0f, 1f)
+                }
+                .then(
+                    if (outBlurDp > 0.05f) {
+                        Modifier.blur(outBlurDp.dp, BlurredEdgeTreatment(coverShape))
+                    } else {
+                        Modifier
+                    },
+                )
         } else {
             Modifier
         }
@@ -3552,7 +3591,7 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
                     Modifier
                         .fillMaxSize()
                         .clip(coverShape)
-                        .background(Color.Black.copy(alpha = 0.22f * mixEased)),
+                        .background(Color.Black.copy(alpha = 0.16f * mixEased)),
                 )
             }
             if (useFeatherBlur) {
@@ -3639,20 +3678,27 @@ internal fun Cover(uri: String, modifier: Modifier, radius: Dp, bottomRadius: Dp
             }
         }
         if (mixVisual != null) {
-            val reveal = ((mixEased - 0.06f) / 0.94f).coerceIn(0f, 1f)
-            val revealEased = reveal * reveal * (3f - 2f * reveal)
-            val sheenAlpha = 0.11f * kotlin.math.sin(mixEased * kotlin.math.PI.toFloat())
+            val inReveal = ((mixEased - 0.04f) / 0.96f).coerceIn(0f, 1f)
+            val inEased = inReveal * inReveal * (3f - 2f * inReveal)
+            val inBlurDp = ((1f - inEased) * (1f - inEased) * 12f).coerceIn(0f, 12f)
+            val sheenAlpha = 0.07f * kotlin.math.sin(mixEased * kotlin.math.PI.toFloat())
             Box(
                 Modifier
                     .fillMaxSize()
                     .clip(coverShape)
                     .graphicsLayer {
-                        val s = 1.055f - 0.055f * revealEased
+                        val s = 1.04f - 0.04f * inEased
                         scaleX = s
                         scaleY = s
-                        translationX = size.width * 0.035f * (1f - revealEased)
-                        alpha = revealEased
-                    },
+                        alpha = inEased
+                    }
+                    .then(
+                        if (inBlurDp > 0.05f) {
+                            Modifier.blur(inBlurDp.dp, BlurredEdgeTreatment(coverShape))
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 if (toReq != null) {
                     AsyncImage(toReq, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

@@ -3,6 +3,7 @@ package btm.m.auraplayer.auramix
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -97,7 +98,15 @@ data class AudioFeatures(
 }
 
 /**
- * Full MIR profile for one analyzed edge (or entire short track) used by AuraMix v2.
+ * A single autocorrelation tempo peak candidate with normalized strength in `[0.0, 1.0]`.
+ */
+data class TempoCandidate(
+    val bpm: Double,
+    val strength: Double,
+)
+
+/**
+ * Full MIR profile for one analyzed edge (or entire short track) used by AuraMix v3.
  */
 data class TrackMixProfile(
     val mediaId: String = "",
@@ -120,6 +129,10 @@ data class TrackMixProfile(
     val introDropMs: Long = contentStartMs,
     val introVocalStartMs: Long = contentStartMs,
     val confidence: Double = 0.0,
+    val tempoCandidates: List<TempoCandidate> = emptyList(),
+    val beatRegularity: Double = 0.0,
+    val rhythmCueCandidatesMs: List<Long> = emptyList(),
+    val outroVocalSafeEndMs: Long = outroVocalEndMs,
 ) {
     val analyzable: Boolean get() = confidence >= .45 && durationMs > 0
 
@@ -152,7 +165,7 @@ data class TransitionPlan(
     val nextStartMs: Long = 0L,
     val eqProfile: MixEqProfile = MixEqProfile.EQUAL_POWER,
     val tempoRatio: Double = 1.0,
-    val tempoGlideStartProgress: Double = 0.58,
+    val tempoGlideStartProgress: Double = 0.78,
     val nextLoudnessGainDb: Double = 0.0,
     val bassSwapProgress: Double = 0.50,
     val fromBpm: Double? = null,
@@ -161,6 +174,8 @@ data class TransitionPlan(
     val toKey: MusicalKey? = null,
     val harmonicScore: Double = 0.5,
     val beatCount: Int = 0,
+    val cueProgress: Double = 0.55,
+    val vocalOutEndProgress: Double = 0.65,
 ) {
     val enabled: Boolean
         get() = strategy != TransitionStrategy.CUT &&
@@ -193,8 +208,8 @@ object CrossfadeCurve {
 object TransitionPlanner {
     private const val MIN_BPM = 65.0
     private const val MAX_BPM = 175.0
-    private const val MIN_TEMPO_RATIO = 0.91
-    private const val MAX_TEMPO_RATIO = 1.095
+    private const val MIN_TEMPO_RATIO = 0.92
+    private const val MAX_TEMPO_RATIO = 1.087
 
     /** Legacy Phase-1 planner overload retained for backward compatibility. */
     fun plan(mode: AuraMixMode, configuredMs: Long, current: AudioFeatures?, next: AudioFeatures?): TransitionPlan {
@@ -300,18 +315,23 @@ object TransitionPlanner {
         val availableA = (current.contentEndMs - current.contentStartMs).coerceAtLeast(0L)
         val availableB = (next.contentEndMs - next.contentStartMs).coerceAtLeast(0L)
 
-        // 1. Try beat-matched DJ mix
+        // 1. Try beat-matched DJ mix using joint multi-candidate tempo-pair selection & regularity QA
+        val regularA = current.beatRegularity == 0.0 || current.beatRegularity >= 0.52
+        val regularB = next.beatRegularity == 0.0 || next.beatRegularity >= 0.52
         if (config.beatMatch &&
             current.durationMs >= 20_000L && next.durationMs >= 20_000L &&
             current.bpm in MIN_BPM..MAX_BPM && next.bpm in MIN_BPM..MAX_BPM &&
-            current.beatConfidence >= 0.40 && next.beatConfidence >= 0.40
+            current.beatConfidence >= 0.42 && next.beatConfidence >= 0.42 &&
+            regularA && regularB
         ) {
-            val matchedBpmB = matchTempoOctave(current.bpm, next.bpm)
-            val ratio = current.bpm / matchedBpmB
+            val (chosenBpmA, matchedBpmB) = selectTempoPair(current, next)
+            val ratio = chosenBpmA / matchedBpmB
             if (ratio in MIN_TEMPO_RATIO..MAX_TEMPO_RATIO) {
-                val beatMs = 60_000.0 / current.bpm
+                val beatMs = 60_000.0 / chosenBpmA
                 val maxOverlap = min(14_000L, (min(availableA, availableB) * 0.4).toLong())
-                val outroRoom = (current.contentEndMs - current.outroVocalEndMs).coerceAtLeast(0L)
+                val outVocalSafe = max(current.outroVocalSafeEndMs, current.outroVocalEndMs)
+                    .coerceIn(current.contentStartMs, current.contentEndMs)
+                val outroRoom = (current.contentEndMs - outVocalSafe).coerceAtLeast(0L)
                 val introRoom = (next.introVocalStartMs - next.contentStartMs).coerceAtLeast(0L)
 
                 val preferredBeats = when {
@@ -337,8 +357,11 @@ object TransitionPlanner {
 
                 if (overlapMs >= 3_200L) {
                     val targetOutEnd = current.contentEndMs.coerceIn(overlapMs, current.durationMs)
+                    // Reserve 4 clean beats after outVocalSafe when possible so Track A's lyric finishes cleanly.
+                    val reserveTailMs = (4.0 * beatMs).roundToLong().coerceAtMost((overlapMs * 0.45).toLong())
+                    val vocalSafeStartTarget = (outVocalSafe + reserveTailMs - overlapMs).coerceAtLeast(current.contentStartMs)
                     val idealOutStart = min(
-                        max(current.outroCueMs, current.outroVocalEndMs - (overlapMs * 0.25).toLong()),
+                        max(current.outroCueMs, vocalSafeStartTarget),
                         targetOutEnd - overlapMs,
                     ).coerceAtLeast(current.contentStartMs)
 
@@ -353,20 +376,35 @@ object TransitionPlanner {
                     val actualOverlap = (fadeEnd - snappedOutStart).coerceAtLeast(0L)
 
                     if (actualOverlap >= 3_200L) {
+                        val rawVocalOutP = (outVocalSafe - snappedOutStart).toDouble() / actualOverlap.toDouble()
+                        val vocalOutEndProgress = rawVocalOutP.coerceIn(0.45, 0.72)
+                        val cueProgress = (vocalOutEndProgress + 0.04).coerceIn(0.46, 0.68)
+
                         val bSourceSpanMs = (actualOverlap * ratio).roundToLong()
-                        // Align Track B so its intro vocal (if any) enters near the tail of the overlap.
-                        val idealBStart = if (next.introVocalStartMs > next.contentStartMs + 1_200L) {
-                            (next.introVocalStartMs - (bSourceSpanMs * 0.80).toLong())
-                                .coerceIn(next.contentStartMs, (next.contentEndMs - bSourceSpanMs).coerceAtLeast(next.contentStartMs))
-                        } else {
-                            next.contentStartMs
+                        val maxBStart = (next.contentEndMs - bSourceSpanMs).coerceAtLeast(next.contentStartMs)
+                        val preferredEntranceMs = next.rhythmCueCandidatesMs
+                            .firstOrNull { cand ->
+                                val candidateStart = cand - (bSourceSpanMs * cueProgress).roundToLong()
+                                candidateStart in next.contentStartMs..maxBStart
+                            }
+                            ?: next.introDropMs.takeIf { drop ->
+                                val candidateStart = drop - (bSourceSpanMs * cueProgress).roundToLong()
+                                candidateStart in next.contentStartMs..maxBStart
+                            }
+
+                        val idealBStart = when {
+                            preferredEntranceMs != null -> (preferredEntranceMs - (bSourceSpanMs * cueProgress).roundToLong())
+                                .coerceIn(next.contentStartMs, maxBStart)
+                            next.introVocalStartMs > next.contentStartMs + 1_200L -> (next.introVocalStartMs - (bSourceSpanMs * 0.80).toLong())
+                                .coerceIn(next.contentStartMs, maxBStart)
+                            else -> next.contentStartMs
                         }
                         val snappedBStart = snapToNearestBeat(
                             candidates = next.downbeatsMs.ifEmpty { next.beatsMs },
                             targetMs = idealBStart,
                             minMs = next.contentStartMs,
-                            maxMs = (next.contentEndMs - bSourceSpanMs).coerceAtLeast(next.contentStartMs),
-                            toleranceMs = (60_000.0 / next.bpm * 2.5).toLong(),
+                            maxMs = maxBStart,
+                            toleranceMs = (60_000.0 / matchedBpmB * 2.5).toLong(),
                         ) ?: idealBStart
 
                         val eqProfile = if (config.eqTransition) MixEqProfile.BASS_SWAP else MixEqProfile.EQUAL_POWER
@@ -375,35 +413,41 @@ object TransitionPlanner {
                             overlapMs = actualOverlap,
                             fadeOutMs = actualOverlap,
                             fadeInMs = actualOverlap,
-                            reason = "beat-match:${current.bpm.roundToInt()}->${matchedBpmB.roundToInt()}",
+                            reason = "beat-match:${chosenBpmA.roundToInt()}->${matchedBpmB.roundToInt()}",
                             fadeStartMs = snappedOutStart,
                             fadeEndMs = fadeEnd,
                             nextStartMs = snappedBStart,
                             eqProfile = eqProfile,
                             tempoRatio = ratio,
-                            tempoGlideStartProgress = 0.58,
+                            // Hold strict beat lock while Track A drums are audible (0..0.78),
+                            // then glide smoothly to 1.0x over Track B's solo-drum finish (0.78..1.0).
+                            tempoGlideStartProgress = 0.78,
                             nextLoudnessGainDb = nextGainDb,
-                            bassSwapProgress = 0.50,
-                            fromBpm = current.bpm,
+                            bassSwapProgress = cueProgress,
+                            fromBpm = chosenBpmA,
                             toBpm = matchedBpmB,
                             fromKey = current.key,
                             toKey = next.key,
                             harmonicScore = harmonicScore,
                             beatCount = chosenBeats,
+                            cueProgress = cueProgress,
+                            vocalOutEndProgress = vocalOutEndProgress,
                         )
                     }
                 }
             }
         }
 
-        // 2. Harmonic blend (filter sweep / equal-power phrase blend without stretching)
+        // 2. Harmonic blend (vocal-safe asymmetric role blend + echo tail without stretching)
         if (current.durationMs >= 12_000L && next.durationMs >= 12_000L) {
+            val outVocalSafe = max(current.outroVocalSafeEndMs, current.outroVocalEndMs)
+                .coerceIn(current.contentStartMs, current.contentEndMs)
             val baseOverlap = when {
                 harmonicScore >= 0.70 -> 6_500L
                 harmonicScore >= 0.50 -> 5_000L
                 else -> 3_500L
             }
-            val vocalHeadroom = (current.contentEndMs - current.outroVocalEndMs) + (next.introVocalStartMs - next.contentStartMs)
+            val vocalHeadroom = (current.contentEndMs - outVocalSafe) + (next.introVocalStartMs - next.contentStartMs)
             val targetOverlap = if (vocalHeadroom >= 5_500L) {
                 min(8_500L, max(baseOverlap, min(vocalHeadroom, 8_500L)))
             } else {
@@ -414,7 +458,7 @@ object TransitionPlanner {
             if (overlap >= 1_800L) {
                 val maxFadeStart = (current.contentEndMs - overlap).coerceAtLeast(current.contentStartMs)
                 val fadeStart = if (current.outroCueMs < current.contentEndMs - 1_500L) {
-                    max(current.outroCueMs, current.outroVocalEndMs - (overlap * 0.25).toLong())
+                    max(current.outroCueMs, outVocalSafe - (overlap * 0.25).toLong())
                         .coerceIn(current.contentStartMs, maxFadeStart)
                 } else {
                     maxFadeStart
@@ -423,6 +467,8 @@ object TransitionPlanner {
                 val actualOverlap = (fadeEnd - fadeStart).coerceAtLeast(0L)
                 if (actualOverlap >= 1_800L) {
                     val eqProfile = if (config.eqTransition) MixEqProfile.FILTER_SWEEP else MixEqProfile.EQUAL_POWER
+                    val vocalOutEndP = ((outVocalSafe - fadeStart).toDouble() / actualOverlap.toDouble()).coerceIn(0.45, 0.72)
+                    val cueP = (vocalOutEndP + 0.02).coerceIn(0.45, 0.68)
                     return TransitionPlan(
                         strategy = TransitionStrategy.HARMONIC_BLEND,
                         overlapMs = actualOverlap,
@@ -435,12 +481,14 @@ object TransitionPlanner {
                         eqProfile = eqProfile,
                         tempoRatio = 1.0,
                         nextLoudnessGainDb = nextGainDb,
-                        bassSwapProgress = 0.50,
+                        bassSwapProgress = cueP,
                         fromBpm = current.bpm.takeIf { it in MIN_BPM..MAX_BPM },
                         toBpm = next.bpm.takeIf { it in MIN_BPM..MAX_BPM },
                         fromKey = current.key,
                         toKey = next.key,
                         harmonicScore = harmonicScore,
+                        cueProgress = cueP,
+                        vocalOutEndProgress = vocalOutEndP,
                     )
                 }
             }
@@ -469,6 +517,39 @@ object TransitionPlanner {
             nextLoudnessGainDb = nextGainDb,
             harmonicScore = harmonicScore,
         )
+    }
+
+    /**
+     * Joint multi-candidate tempo pair selection modeled on `automix-engine/cue_analysis.py:select_tempo_pair`.
+     * Evaluates octave-matched pairs and favors strong autocorrelation peaks with minimal tempo shift.
+     */
+    private fun selectTempoPair(current: TrackMixProfile, next: TrackMixProfile): Pair<Double, Double> {
+        val candsA = current.tempoCandidates.filter { it.bpm in MIN_BPM..MAX_BPM }
+            .ifEmpty { listOf(TempoCandidate(current.bpm, 1.0)) }
+        val candsB = next.tempoCandidates.filter { it.bpm in MIN_BPM..MAX_BPM }
+            .ifEmpty { listOf(TempoCandidate(next.bpm, 1.0)) }
+
+        var bestScore = Double.NEGATIVE_INFINITY
+        var bestA = current.bpm
+        var bestB = matchTempoOctave(current.bpm, next.bpm)
+
+        for (ca in candsA) {
+            for (cb in candsB) {
+                val bOptions = doubleArrayOf(cb.bpm, cb.bpm * 2.0, cb.bpm * 0.5)
+                for (bb in bOptions) {
+                    if (bb !in MIN_BPM..MAX_BPM) continue
+                    val compatibility = abs(ln(ca.bpm / bb))
+                    val centrality = abs(ln(ca.bpm / 108.0)) + abs(ln(bb / 108.0))
+                    val score = ca.strength + cb.strength - 2.5 * compatibility - 0.12 * centrality
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestA = ca.bpm
+                        bestB = bb
+                    }
+                }
+            }
+        }
+        return bestA to bestB
     }
 
     private fun matchTempoOctave(bpmA: Double, bpmB: Double): Double {

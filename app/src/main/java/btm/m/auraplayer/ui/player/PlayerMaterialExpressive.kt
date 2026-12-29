@@ -490,8 +490,11 @@ internal fun MaterialExpressiveVolumeSlider(
             delay(300)
         }
     }
-    val displayedValue = if (usbActive) (if (dragging) value else effectsState.usbVolume) else value
-    val sliderEnabled = usbActive || !manager.isVolumeFixed
+    val isUsbFixedMax = usbActive && effectsState.usbVolumeMode == btm.m.auraplayer.audio.usb.UsbVolumeMode.FIXED_MAX
+    val displayedValue = if (usbActive) {
+        if (isUsbFixedMax) 1f else if (dragging) value else effectsState.usbVolume
+    } else value
+    val sliderEnabled = if (usbActive) !isUsbFixedMax else !manager.isVolumeFixed
 
     val badgeBg = colors.surfaceContainerHigh.copy(alpha = if (colors.dark) .80f else .92f)
     val trackBg = colors.surfaceContainerHighest.copy(alpha = if (colors.dark) .55f else .85f)

@@ -8,6 +8,16 @@ package btm.m.auraplayer.audio.usb
 
 import android.util.Log
 
+data class UsbStreamStats(
+    val urbsSubmitted: Long,
+    val reapTimeouts: Long,
+    val feedbackPackets: Long,
+    val urbsInFlight: Int,
+    val calibratedFpmf: Double,
+    val nominalFpmf: Double,
+    val feedbackActive: Boolean,
+)
+
 /**
  * JNI handle for direct USB audio isochronous output via Linux usbdevfs.
  */
@@ -22,6 +32,8 @@ class UsbAudioStream(
     maxPacketSize: Int,
     packetsPerSecond: Int,
     bufferMs: Int = 100,
+    useAsyncFeedback: Boolean = true,
+    antiPop: Boolean = true,
 ) {
     private var nativeHandle: Long = 0L
 
@@ -38,6 +50,8 @@ class UsbAudioStream(
                 maxPacketSize,
                 packetsPerSecond,
                 bufferMs,
+                useAsyncFeedback,
+                antiPop,
             )
             if (nativeHandle == 0L) {
                 Log.e(TAG, "nativeUsbAudioCreate returned 0")
@@ -56,6 +70,10 @@ class UsbAudioStream(
 
     fun setSoftwareGain(gain: Float) {
         if (nativeHandle != 0L) nativeSetSoftwareGain(nativeHandle, gain.coerceIn(0f, 1f))
+    }
+
+    fun setSoftwareBalance(balance: Float) {
+        if (nativeHandle != 0L) nativeSetSoftwareBalance(nativeHandle, balance.coerceIn(-1f, 1f))
     }
 
     fun start(): Boolean = nativeHandle != 0L && nativeUsbAudioStart(nativeHandle)
@@ -78,6 +96,22 @@ class UsbAudioStream(
 
     fun drainUrbs(): Int = if (nativeHandle != 0L) nativeDrainUrbs(nativeHandle) else 0
 
+    fun getStats(): UsbStreamStats? {
+        val h = nativeHandle
+        if (h == 0L) return null
+        val arr = nativeGetStats(h) ?: return null
+        if (arr.size < 7) return null
+        return UsbStreamStats(
+            urbsSubmitted = arr[0].toLong(),
+            reapTimeouts = arr[1].toLong(),
+            feedbackPackets = arr[2].toLong(),
+            urbsInFlight = arr[3].toInt(),
+            calibratedFpmf = arr[4],
+            nominalFpmf = arr[5],
+            feedbackActive = arr[6] > 0.5,
+        )
+    }
+
     fun release() {
         if (nativeHandle != 0L) {
             nativeUsbAudioDestroy(nativeHandle)
@@ -96,9 +130,12 @@ class UsbAudioStream(
         maxPacketSize: Int,
         packetsPerSec: Int,
         bufferMs: Int,
+        useAsyncFeedback: Boolean,
+        antiPop: Boolean,
     ): Long
 
     private external fun nativeSetSoftwareGain(handle: Long, gain: Float)
+    private external fun nativeSetSoftwareBalance(handle: Long, balance: Float)
     private external fun nativeUsbAudioStart(handle: Long): Boolean
     private external fun nativeUsbAudioWrite(handle: Long, pcmBuffer: FloatArray)
     private external fun nativeUsbAudioWriteRaw(handle: Long, pcmBytes: ByteArray, inputBitDepth: Int)
@@ -108,6 +145,7 @@ class UsbAudioStream(
     private external fun nativeUsbAudioDestroy(handle: Long)
     private external fun nativeIsRunning(handle: Long): Boolean
     private external fun nativeGetFramesWritten(handle: Long): Long
+    private external fun nativeGetStats(handle: Long): DoubleArray?
 
     companion object {
         private const val TAG = "UsbAudioStream"

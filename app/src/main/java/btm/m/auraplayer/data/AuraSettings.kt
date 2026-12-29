@@ -580,6 +580,10 @@ class AuraSettings(context: Context) {
     var previewColor by mutableStateOf<Int?>(null)
     private val prefs = context.getSharedPreferences("aura.settings", Context.MODE_PRIVATE)
     var value by mutableStateOf(read()); private set
+    fun reload() {
+        value = read()
+        btm.m.auraplayer.ui.I18n.initialize(appContext, value.language)
+    }
     private fun read(): Appearance {
         val legacyRefraction = prefs.getInt("localBannerGlassRefraction", 100).coerceIn(0, 200)
         val legacyBlur = prefs.getInt("localBannerGlassBlur", 100).coerceIn(0, 300)
@@ -1073,6 +1077,7 @@ class LibraryHistory(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("aura.library", Context.MODE_PRIVATE)
     var revision by mutableStateOf(0); private set
+    fun notifyChanged() { revision++ }
     fun favorites(): Set<String> = prefs.getStringSet("favorites", emptySet())!!.toSet()
     internal fun saveWorkshopSongs(tracks: List<Song>) {
         val editor = prefs.edit()

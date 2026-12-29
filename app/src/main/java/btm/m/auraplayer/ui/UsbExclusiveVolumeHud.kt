@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,12 +43,16 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import btm.m.auraplayer.R
 import btm.m.auraplayer.audio.EffectsStore
 import btm.m.auraplayer.audio.usb.UsbExclusiveStatus
+import btm.m.auraplayer.audio.usb.UsbVolumeMode
 import btm.m.auraplayer.ui.navigation.NavigationStyle
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.effects.blur
@@ -57,9 +62,11 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 internal fun IosUsbVolumeHud(
@@ -145,13 +152,14 @@ internal fun IosUsbVolumeHud(
 
     if (!mounted || !usbActive) return
 
+    val isFixedMax = state.usbVolumeMode == UsbVolumeMode.FIXED_MAX
     val collapseProgress by animateFloatAsState(
         targetValue = if (collapsed && state.usbVolumeCollapseOnRepeat) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
         label = "usbVolumeCollapse",
     )
     val animatedFill by animateFloatAsState(
-        targetValue = state.usbVolume.coerceIn(0f, 1f),
+        targetValue = if (isFixedMax) 1f else state.usbVolume.coerceIn(0f, 1f),
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 620f),
         label = "usbVolumeFill",
     )
@@ -263,7 +271,8 @@ internal fun IosUsbVolumeHud(
 
         val iconAlpha = (1f - collapseProgress * 2.4f).coerceIn(0f, 1f)
         val fillColor = if (isDarkTheme) Color(0xFFEAEAEA).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.94f)
-        val isMuted = state.usbVolume <= 0.001f
+        val isMuted = !isFixedMax && state.usbVolume <= 0.001f
+        val percentText = if (isFixedMax) "0 dB" else "${(state.usbVolume * 100f).roundToInt()}%"
 
         Box(
             modifier = Modifier
@@ -282,7 +291,7 @@ internal fun IosUsbVolumeHud(
                 .then(if (appearBlurDp > 0.1f) Modifier.blur(appearBlurDp.dp) else Modifier)
                 .clip(CircleShape)
                 .then(backdropModifier)
-                .pointerInput(pillHeightPx) {
+                .pointerInput(pillHeightPx, isFixedMax) {
                     detectVerticalDragGestures(
                         onDragStart = {
                             dragging = true
@@ -305,6 +314,13 @@ internal fun IosUsbVolumeHud(
                             }
                         },
                         onVerticalDrag = { _, dragAmount ->
+                            if (isFixedMax) {
+                                scope.launch {
+                                    stretchAnim.snapTo(((-dragAmount / pillHeightPx) * 2.5f).coerceIn(0f, 1f))
+                                }
+                                lastInteractionSeq++
+                                return@detectVerticalDragGestures
+                            }
                             val delta = -dragAmount / pillHeightPx
                             val raw = state.usbVolume + delta
                             if (raw > 1f) {
@@ -335,6 +351,24 @@ internal fun IosUsbVolumeHud(
                     .fillMaxHeight(animatedFill)
                     .background(fillColor),
             )
+            if (state.usbVolumeShowPercent && iconAlpha > 0.01f) {
+                val labelColor = if (animatedFill >= 0.82f) {
+                    if (isDarkTheme) Color(0xFF1A1A1A) else Color(0xFF222222)
+                } else {
+                    if (isDarkTheme) Color.White.copy(alpha = 0.90f) else Color(0xFF1A1A1A).copy(alpha = 0.85f)
+                }
+                Text(
+                    text = percentText,
+                    color = labelColor,
+                    fontSize = (if (isFixedMax) 10f else 11f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp * heightFactor.coerceIn(0.6f, 1.2f))
+                        .graphicsLayer { alpha = iconAlpha },
+                )
+            }
             if (iconAlpha > 0.01f) {
                 Image(
                     painter = painterResource(
@@ -346,6 +380,10 @@ internal fun IosUsbVolumeHud(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 14.dp * heightFactor.coerceIn(0.6f, 1.2f))
                         .size(22.dp * widthFactor.coerceIn(0.75f, 1.25f))
+                        .clickable(enabled = !isFixedMax, role = Role.Button) {
+                            effects.toggleUsbMute()
+                            lastInteractionSeq++
+                        }
                         .graphicsLayer {
                             alpha = iconAlpha
                             val iconScale = lerp(1f, 0.4f, collapseProgress)

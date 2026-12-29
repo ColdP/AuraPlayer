@@ -20,8 +20,13 @@ import btm.m.auraplayer.audio.NativeOutputMode
 import btm.m.auraplayer.audio.SmartTuningAnalyzer
 import btm.m.auraplayer.audio.usb.UsbAudioDevice
 import btm.m.auraplayer.audio.usb.UsbAudioStream
+import btm.m.auraplayer.audio.usb.UsbBitDepthMode
+import btm.m.auraplayer.audio.usb.UsbDescriptorParser
 import btm.m.auraplayer.audio.usb.UsbExclusiveStatus
+import btm.m.auraplayer.audio.usb.UsbExclusiveTelemetry
+import btm.m.auraplayer.audio.usb.UsbSampleRateMode
 import btm.m.auraplayer.audio.usb.UsbStreamingThread
+import btm.m.auraplayer.audio.usb.UsbVolumeMode
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -49,7 +54,11 @@ class NativeAudioOutputController(
     private var usbStartFrame = 0L
     private var usbActiveSampleRate = 0
     private var usbActiveBits = 0
+    private var usbActiveChannels = 0
+    private var usbActivePacketsPerSec = 8000
+    private var usbBitPerfectActive = false
     private var usbBufferMs = 100
+    private var configuredUsbSig = ""
     private var useExternalSink = false
     private var externalBackendLabel = "AAudio"
 
@@ -87,6 +96,12 @@ class NativeAudioOutputController(
 
     val isAvailable: Boolean get() = native.isReady
 
+    private fun currentUsbConfigSignature(): String =
+        "${effects.usbExclusiveEnabled}|${effects.usbBufferDurationMs}|${effects.usbLockFixedFormatEnabled}|" +
+            "${effects.usbBitPerfectEnabled}|${effects.usbSampleRateMode.name}|${effects.usbBitDepthMode.name}|" +
+            "${effects.usbVolumeMode.name}|${effects.usbAsyncFeedbackEnabled}|${effects.usbAntiPopEnabled}|" +
+            effects.usbPreferredDeviceKey
+
     fun configure(sourceSampleRate: Int, channels: Int): Boolean = synchronized(lock) {
         if (!native.isReady) return false
         val safeRate = sourceSampleRate.coerceIn(8000, 384000)
@@ -95,7 +110,8 @@ class NativeAudioOutputController(
         val targetRate = effects.nativeTargetSampleRate
         val outputModeEnum = effects.nativeOutputMode
         val resamplerQ = effects.nativeResamplerQuality.ordinal
-        val wantsUsb = effects.usbExclusiveEnabled && usbAudioDevice.findUsbAudioDevice()?.let { usbAudioDevice.hasPermission(it) } == true
+        val wantsUsb = effects.usbExclusiveEnabled && usbAudioDevice.findUsbAudioDevice(effects.usbPreferredDeviceKey)?.let { usbAudioDevice.hasPermission(it) } == true
+        val usbSig = currentUsbConfigSignature()
 
         val nativeMode = when {
             wantsUsb -> NativeAudioEngine.MODE_EXTERNAL_SINK
@@ -108,6 +124,7 @@ class NativeAudioOutputController(
             safeCh == configuredChannels &&
             nativeMode == configuredOutputMode &&
             resamplerQ == configuredResamplerQuality &&
+            usbSig == configuredUsbSig &&
             (targetRate == 0 || targetRate == configuredOutputRate)
         ) {
             return true
@@ -142,9 +159,19 @@ class NativeAudioOutputController(
 
         val desiredOutRate = if (targetRate > 0) targetRate else safeRate
         if (useExternalSink) {
-            if (wantsUsb && openUsbExclusiveLocked(desiredOutRate, safeCh)) {
+            if (wantsUsb && openUsbExclusiveLocked(safeRate, safeCh)) {
                 externalBackendLabel = "USB Exclusive"
                 configuredOutputRate = usbActiveSampleRate
+                if (usbActiveSampleRate != desiredOutRate) {
+                    native.configure(
+                        sourceSampleRate = safeRate,
+                        channels = safeCh,
+                        targetSampleRate = usbActiveSampleRate,
+                        outputMode = NativeAudioEngine.MODE_EXTERNAL_SINK,
+                        resamplerQuality = resamplerQ,
+                        audioSessionId = audioSessionId,
+                    )
+                }
             } else {
                 openAudioTrackLocked(desiredOutRate, safeCh)
                 externalBackendLabel = "AudioTrack"
@@ -160,6 +187,7 @@ class NativeAudioOutputController(
         configuredChannels = safeCh
         configuredOutputMode = nativeMode
         configuredResamplerQuality = resamplerQ
+        configuredUsbSig = usbSig
         externalFramesWritten = 0L
 
         syncDspAndEnhancementsLocked(force = true)
@@ -246,7 +274,8 @@ class NativeAudioOutputController(
         if (configuredSourceRate > 0 && configuredChannels > 0) {
             val targetRate = effects.nativeTargetSampleRate
             val resamplerQ = effects.nativeResamplerQuality.ordinal
-            val wantsUsb = effects.usbExclusiveEnabled && usbAudioDevice.findUsbAudioDevice()?.let { usbAudioDevice.hasPermission(it) } == true
+            val usbSig = currentUsbConfigSignature()
+            val wantsUsb = effects.usbExclusiveEnabled && usbAudioDevice.findUsbAudioDevice(effects.usbPreferredDeviceKey)?.let { usbAudioDevice.hasPermission(it) } == true
             val desiredNativeMode = when {
                 wantsUsb -> NativeAudioEngine.MODE_EXTERNAL_SINK
                 effects.nativeOutputMode == NativeOutputMode.AUDIOTRACK_COMPAT -> NativeAudioEngine.MODE_EXTERNAL_SINK
@@ -255,6 +284,7 @@ class NativeAudioOutputController(
             }
             if (desiredNativeMode != configuredOutputMode ||
                 resamplerQ != configuredResamplerQuality ||
+                usbSig != configuredUsbSig ||
                 (targetRate > 0 && targetRate != configuredOutputRate) ||
                 (targetRate == 0 && configuredOutputRate != configuredSourceRate && configuredOutputMode != NativeAudioEngine.MODE_EXTERNAL_SINK)
             ) {
@@ -277,7 +307,7 @@ class NativeAudioOutputController(
 
     fun onUsbDetached(device: UsbDevice?) = synchronized(lock) {
         val invalidated = usbAudioDevice.invalidateIfDetached(device)
-        if (invalidated || usbAudioDevice.findUsbAudioDevice() == null) {
+        if (invalidated || usbAudioDevice.findUsbAudioDevice(effects.usbPreferredDeviceKey) == null) {
             releaseUsbLocked()
             if (effects.usbExclusiveEnabled) {
                 effects.updateUsbStatus(UsbExclusiveStatus.NoDevice)
@@ -311,7 +341,8 @@ class NativeAudioOutputController(
         allowSilenceSkip: Boolean = true,
     ): Boolean = synchronized(lock) {
         if (!native.isReady) return true
-        if (allowSilenceSkip && effects.skipSilenceEnabled && silenceSkip.shouldDrop(buffer, encoding, channels, sampleRate)) {
+        val bypassForBitPerfect = isUsbExclusiveActive() && effects.usbBitPerfectEnabled
+        if (!bypassForBitPerfect && allowSilenceSkip && effects.skipSilenceEnabled && silenceSkip.shouldDrop(buffer, encoding, channels, sampleRate)) {
             return true
         }
         syncDspAndEnhancementsLocked(force = false)
@@ -370,6 +401,53 @@ class NativeAudioOutputController(
 
         val frameBytes = NativeTrackDecoder.bytesPerSample(encoding) * channels.coerceAtLeast(1)
         val inFrames = direct.remaining() / frameBytes.coerceAtLeast(1)
+
+        // True Bit-Perfect integer PCM pass-through (bypasses float DSP / resampler / dither)
+        val canRawBitPerfect = thread != null &&
+            usbStream?.isAlive == true &&
+            effects.usbBitPerfectEnabled &&
+            !effects.usbLockFixedFormatEnabled &&
+            speed == 1f &&
+            pitch == 1f &&
+            sampleRate == usbActiveSampleRate &&
+            (encoding == C.ENCODING_PCM_16BIT || encoding == C.ENCODING_PCM_24BIT || encoding == C.ENCODING_PCM_32BIT)
+
+        if (canRawBitPerfect && thread != null) {
+            val bitDepth = when (encoding) {
+                C.ENCODING_PCM_16BIT -> 16
+                C.ENCODING_PCM_24BIT -> 24
+                else -> 32
+            }
+            val bps = bitDepth / 8
+            val slice = direct.duplicate()
+            val remaining = slice.remaining()
+            if (remaining > 0) {
+                val rawBytes = if (channels == 1 && usbActiveChannels == 2) {
+                    val src = ByteArray(remaining)
+                    slice.get(src)
+                    val expanded = ByteArray(remaining * 2)
+                    var srcPos = 0
+                    var dstPos = 0
+                    while (srcPos + bps <= src.size) {
+                        System.arraycopy(src, srcPos, expanded, dstPos, bps)
+                        System.arraycopy(src, srcPos, expanded, dstPos + bps, bps)
+                        srcPos += bps
+                        dstPos += bps * 2
+                    }
+                    expanded
+                } else {
+                    ByteArray(remaining).also { slice.get(it) }
+                }
+                thread.enqueueRaw(rawBytes, bitDepth)
+                externalFramesWritten += inFrames
+            }
+            usbBitPerfectActive = true
+            return true
+        }
+        if (thread != null && usbStream?.isAlive == true) {
+            usbBitPerfectActive = false
+        }
+
         val outSr = configuredOutputRate.coerceAtLeast(sampleRate)
         val estFloats = ((inFrames.toLong() * outSr) / sampleRate.coerceAtLeast(1)).toInt() * configuredChannels.coerceAtLeast(1) + 1024
         if (externalFloatBuf.capacity() < estFloats * 4) {
@@ -420,6 +498,19 @@ class NativeAudioOutputController(
 
     fun outputSampleRate(): Int = configuredOutputRate.coerceAtLeast(48000)
 
+    fun bufferedLatencyMs(): Long = synchronized(lock) {
+        if (!native.isReady || configuredOutputRate <= 0) return 0L
+        if (!useExternalSink) {
+            val queuedMs = (native.queuedFrames().toLong() * 1000L) / configuredOutputRate.coerceAtLeast(1)
+            val hwMs = native.readTelemetry().latencyMs.toLong().coerceIn(0L, 400L)
+            (queuedMs + hwMs).coerceIn(0L, 1_200L)
+        } else if (externalBackendLabel == "USB Exclusive") {
+            usbBufferMs.toLong().coerceIn(40L, 400L)
+        } else {
+            120L
+        }
+    }
+
     fun isUsbExclusiveActive(): Boolean = synchronized(lock) {
         useExternalSink && externalBackendLabel == "USB Exclusive" && usbStream?.isAlive == true
     }
@@ -433,6 +524,22 @@ class NativeAudioOutputController(
     }
 
     private fun syncDspAndEnhancementsLocked(force: Boolean) {
+        if (isUsbExclusiveActive() && effects.usbBitPerfectEnabled) {
+            val neutral = DspConfig()
+            if (force || neutral != lastAppliedDsp || lastAppliedAntiClip != false) {
+                lastAppliedDsp = neutral
+                lastAppliedAntiClip = false
+                native.setDspConfig(neutral, false)
+            }
+            native.setEnhancements(
+                balance = 0f,
+                monoDownmix = false,
+                ditherEnabled = false,
+                replayGainLinear = 1f,
+                outputGainDb = 0f,
+            )
+            return
+        }
         val activeStyle = effects.activeSmartStyle
         val desired = if (activeStyle != null) {
             val base = smartAnalyzer?.currentConfig ?: SmartTuningAnalyzer.neutralConfig()
@@ -453,6 +560,10 @@ class NativeAudioOutputController(
     }
 
     private fun syncEnhancementsLocked() {
+        if (isUsbExclusiveActive() && effects.usbBitPerfectEnabled) {
+            native.setEnhancements(0f, false, false, 1f, 0f)
+            return
+        }
         native.setEnhancements(
             balance = effects.nativeStereoBalance,
             monoDownmix = effects.nativeMonoDownmix,
@@ -521,26 +632,57 @@ class NativeAudioOutputController(
         audioTrack = track
     }
 
-    private fun openUsbExclusiveLocked(sampleRate: Int, channels: Int): Boolean {
+    private fun openUsbExclusiveLocked(sourceSampleRate: Int, channels: Int): Boolean {
         if (!UsbAudioStream.nativeAvailable) return false
-        val device = usbAudioDevice.findUsbAudioDevice() ?: return false
+        val device = usbAudioDevice.findUsbAudioDevice(effects.usbPreferredDeviceKey) ?: return false
         if (!usbAudioDevice.hasPermission(device)) return false
-        var info = usbAudioDevice.openDevice(device) ?: return false
-        val targetCh = if (channels == 1 && info.altFormats.none { it.channels == 1 }) 2 else channels
-        val chosenAlt = usbAudioDevice.selectAltForFormat(info, 32, targetCh)
+        val info = usbAudioDevice.openDevice(device) ?: return false
+        val lockFixed = effects.usbLockFixedFormatEnabled
+        val bitPerfect = effects.usbBitPerfectEnabled && !lockFixed
+        val depthMode = effects.usbBitDepthMode
+        val rateMode = effects.usbSampleRateMode
+        val preferredBits = when {
+            lockFixed -> 16
+            depthMode == UsbBitDepthMode.BIT_16 -> 16
+            depthMode == UsbBitDepthMode.BIT_24 -> 24
+            depthMode == UsbBitDepthMode.BIT_32 -> 32
+            else -> 32
+        }
+        val targetCh = if (lockFixed || (channels == 1 && info.altFormats.none { it.channels == 1 })) 2 else channels
+        val chosenAlt = usbAudioDevice.selectAltForFormat(info, preferredBits, targetCh)
         val eps = usbAudioDevice.resolveEndpointsForAlt(chosenAlt.altSetting)
         val outEp = eps?.first ?: info.endpointOutAddress
         val fbEp = eps?.second ?: info.endpointFeedbackAddress
         val maxPkt = usbAudioDevice.resolveMaxPacketForAlt(chosenAlt.altSetting) ?: info.maxPacketSize
         val bytesPerFrame = (chosenAlt.wireBitDepth / 8) * chosenAlt.channels
-        val bytesPerSec = sampleRate.toLong() * bytesPerFrame
+        val maxRateHs = if (maxPkt > 0) ((maxPkt * 8000L) / bytesPerFrame).toInt() else 384000
+        val maxRateFs = if (maxPkt > 0) ((maxPkt * 1000L) / bytesPerFrame).toInt() else 48000
+        val maxRateByBw = if (info.isUac1 && maxRateFs >= 44100 && info.supportedSampleRates.all { it <= maxRateFs }) {
+            maxRateFs
+        } else maxRateHs
+
+        val desiredRate = when {
+            lockFixed -> 48000
+            bitPerfect -> sourceSampleRate
+            rateMode == UsbSampleRateMode.FIXED_48K -> 48000
+            rateMode == UsbSampleRateMode.FIXED_96K -> 96000
+            rateMode == UsbSampleRateMode.FIXED_192K -> 192000
+            rateMode == UsbSampleRateMode.MAX_DAC_RATE -> info.supportedSampleRates.filter { it <= maxRateByBw }.maxOrNull() ?: maxRateByBw.coerceAtMost(192000)
+            else -> if (effects.nativeTargetSampleRate > 0) effects.nativeTargetSampleRate else sourceSampleRate
+        }
+        val negotiatedRate = UsbDescriptorParser.selectBestSampleRate(
+            desiredRate = desiredRate,
+            supportedRates = info.supportedSampleRates,
+            maxRateByBandwidth = maxRateByBw,
+        )
+        val bytesPerSec = negotiatedRate.toLong() * bytesPerFrame
         val pps = if (info.isUac1 && maxPkt > 0 && bytesPerSec / 1000.0 <= maxPkt * 1.05) 1000 else 8000
         if (maxPkt > 0 && bytesPerSec.toDouble() / pps > maxPkt) {
             usbAudioDevice.closeDevice()
             return false
         }
         usbAudioDevice.setAltSetting(info.interfaceId, 0)
-        usbAudioDevice.setSampleRate(info, sampleRate)
+        usbAudioDevice.setSampleRate(info, negotiatedRate)
         usbAudioDevice.readClockValid(info)
         usbAudioDevice.setAltSetting(info.interfaceId, 0)
         if (!usbAudioDevice.setAltSetting(info.interfaceId, chosenAlt.altSetting)) {
@@ -553,25 +695,29 @@ class NativeAudioOutputController(
             interfaceId = info.interfaceId,
             endpointOut = outEp,
             endpointFeedback = fbEp,
-            sampleRate = sampleRate,
+            sampleRate = negotiatedRate,
             channelCount = chosenAlt.channels,
             bitDepth = chosenAlt.wireBitDepth,
             maxPacketSize = maxPkt,
             packetsPerSecond = pps,
             bufferMs = usbBufferMs,
+            useAsyncFeedback = effects.usbAsyncFeedbackEnabled,
+            antiPop = effects.usbAntiPopEnabled,
         )
         if (!stream.isReady) {
             stream.release()
             usbAudioDevice.closeDevice()
             return false
         }
-        applyUsbVolumeLocked(info, stream, effects.usbVolumeLevel)
+        val initialVol = effects.onUsbDeviceOpened(info.deviceKey)
+        applyUsbVolumeLocked(info, stream, initialVol)
         if (!stream.start()) {
             stream.release()
             usbAudioDevice.closeDevice()
             return false
         }
         val backpressure = when (usbBufferMs) {
+            20 -> 4
             40 -> 6
             200 -> 20
             else -> 12
@@ -580,25 +726,68 @@ class NativeAudioOutputController(
         usbStream = stream
         usbThread = thread
         usbStartFrame = stream.framesWritten
-        usbActiveSampleRate = sampleRate
+        usbActiveSampleRate = negotiatedRate
         usbActiveBits = chosenAlt.wireBitDepth
-        effects.updateUsbStatus(UsbExclusiveStatus.Active(info.deviceName, sampleRate, chosenAlt.wireBitDepth, usbHardwareVolumeActive))
+        usbActiveChannels = chosenAlt.channels
+        usbActivePacketsPerSec = pps
+        usbBitPerfectActive = bitPerfect && negotiatedRate == sourceSampleRate && speed == 1f && pitch == 1f
+        effects.updateUsbStatus(
+            UsbExclusiveStatus.Active(
+                deviceName = info.deviceName,
+                sampleRate = negotiatedRate,
+                bitDepth = chosenAlt.wireBitDepth,
+                hardwareVolume = usbHardwareVolumeActive,
+                bitPerfect = usbBitPerfectActive,
+                volumeMode = effects.usbVolumeMode,
+                deviceKey = info.deviceKey,
+            ),
+        )
+        effects.updateUsbTelemetry(
+            usbAudioDevice.buildCapabilitiesTelemetry(
+                info = info,
+                active = true,
+                bitPerfect = usbBitPerfectActive,
+                sampleRate = negotiatedRate,
+                sourceSampleRate = sourceSampleRate,
+                bitDepth = chosenAlt.wireBitDepth,
+                channels = chosenAlt.channels,
+                bufferMs = usbBufferMs,
+                volumeMode = effects.usbVolumeMode,
+                hardwareVolumeActive = usbHardwareVolumeActive,
+                stats = stream.getStats(),
+                droppedBuffers = thread.droppedBuffers,
+                packetsPerSecond = pps,
+            ),
+        )
         return true
     }
 
     private fun applyUsbVolumeLocked(info: btm.m.auraplayer.audio.usb.UsbAudioDeviceInfo, stream: UsbAudioStream, vol: Float) {
         val clamped = vol.coerceIn(0f, 1f)
-        if (info.featureUnit?.supportsAnyVolume == true && info.volumeRange != null) {
-            val ok = usbAudioDevice.setHardwareVolume(info, clamped)
-            if (ok) {
-                usbHardwareVolumeActive = true
+        when (effects.usbVolumeMode) {
+            UsbVolumeMode.FIXED_MAX -> {
+                usbAudioDevice.setHardwareVolume(info, 1f, forceMax = true)
+                usbHardwareVolumeActive = false
                 stream.setSoftwareGain(1.0f)
-                return
+            }
+            UsbVolumeMode.SOFTWARE -> {
+                usbAudioDevice.setHardwareVolume(info, 1f, forceMax = true)
+                usbHardwareVolumeActive = false
+                stream.setSoftwareGain(clamped.pow(2.5f))
+            }
+            UsbVolumeMode.AUTO -> {
+                if (info.featureUnit?.supportsAnyVolume == true && info.volumeRange != null) {
+                    val ok = usbAudioDevice.setHardwareVolume(info, clamped)
+                    if (ok) {
+                        usbHardwareVolumeActive = true
+                        stream.setSoftwareGain(1.0f)
+                        return
+                    }
+                }
+                usbHardwareVolumeActive = false
+                stream.setSoftwareGain(clamped.pow(2.5f))
             }
         }
-        usbHardwareVolumeActive = false
-        val curve = clamped.pow(2.0f)
-        stream.setSoftwareGain(curve)
     }
 
     private fun releaseExternalLocked() {
@@ -617,7 +806,10 @@ class NativeAudioOutputController(
         usbAudioDevice.closeDevice()
         usbActiveSampleRate = 0
         usbActiveBits = 0
+        usbActiveChannels = 0
+        usbBitPerfectActive = false
         usbHardwareVolumeActive = false
+        effects.updateUsbTelemetry(UsbExclusiveTelemetry())
     }
 
     private fun releaseAudioTrackLocked() {
@@ -665,22 +857,61 @@ class NativeAudioOutputController(
             )
         } else {
             val outRate = configuredOutputRate.coerceAtLeast(configuredSourceRate)
-            val latencyMs = if (externalBackendLabel == "USB Exclusive") usbBufferMs.toFloat() else 80f
+            val isUsb = externalBackendLabel == "USB Exclusive" && usbStream?.isAlive == true
+            val latencyMs = if (isUsb) usbBufferMs.toFloat() else 80f
+            var usbXruns = 0
+            if (isUsb) {
+                val stats = usbStream?.getStats()
+                val dropped = usbThread?.droppedBuffers ?: 0L
+                usbXruns = ((stats?.reapTimeouts ?: 0L) + dropped).toInt()
+                usbAudioDevice.currentDeviceInfo()?.let { info ->
+                    effects.updateUsbTelemetry(
+                        usbAudioDevice.buildCapabilitiesTelemetry(
+                            info = info,
+                            active = isPlaying,
+                            bitPerfect = usbBitPerfectActive,
+                            sampleRate = usbActiveSampleRate,
+                            sourceSampleRate = configuredSourceRate,
+                            bitDepth = usbActiveBits,
+                            channels = usbActiveChannels,
+                            bufferMs = usbBufferMs,
+                            volumeMode = effects.usbVolumeMode,
+                            hardwareVolumeActive = usbHardwareVolumeActive,
+                            stats = stats,
+                            droppedBuffers = dropped,
+                            packetsPerSecond = usbActivePacketsPerSec,
+                        ),
+                    )
+                    effects.updateUsbStatus(
+                        UsbExclusiveStatus.Active(
+                            deviceName = info.deviceName,
+                            sampleRate = usbActiveSampleRate,
+                            bitDepth = usbActiveBits,
+                            hardwareVolume = usbHardwareVolumeActive,
+                            bitPerfect = usbBitPerfectActive,
+                            volumeMode = effects.usbVolumeMode,
+                            deviceKey = info.deviceKey,
+                        ),
+                    )
+                }
+            }
             effects.updateNativeTelemetry(
                 NativeEngineTelemetry(
                     active = isPlaying && configuredSourceRate > 0,
                     outputBackend = externalBackendLabel,
-                    sharingMode = if (externalBackendLabel == "USB Exclusive") "EXCLUSIVE" else "SHARED",
-                    performanceMode = if (externalBackendLabel == "USB Exclusive") "DIRECT_USB" else "COMPAT",
+                    sharingMode = if (isUsb) "EXCLUSIVE" else "SHARED",
+                    performanceMode = if (isUsb) {
+                        if (usbBitPerfectActive) "BIT_PERFECT" else "DIRECT_USB"
+                    } else "COMPAT",
                     isMMap = false,
                     sourceSampleRate = configuredSourceRate,
                     outputSampleRate = outRate,
                     channels = configuredChannels,
-                    bitsPerSample = if (externalBackendLabel == "USB Exclusive") usbActiveBits else 32,
+                    bitsPerSample = if (isUsb) usbActiveBits else 32,
                     framesPerBurst = 0,
                     bufferCapacityFrames = 0,
                     latencyMs = latencyMs,
-                    xrunCount = 0,
+                    xrunCount = usbXruns,
                     replayGainDb = replayGainDb,
                 ),
             )

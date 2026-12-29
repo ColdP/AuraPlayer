@@ -289,6 +289,10 @@ class FloatingLyricsSettings(context: Context) {
     private val mutable = MutableStateFlow(FloatingLyricsCodec.decode(prefs.getString("config", null)))
     val state: StateFlow<FloatingLyricsConfig> = mutable.asStateFlow()
 
+    fun reload() {
+        mutable.value = FloatingLyricsCodec.decode(prefs.getString("config", null))
+    }
+
     private val mutablePreviewColor = MutableStateFlow<Int?>(null)
     val previewColor: StateFlow<Int?> = mutablePreviewColor.asStateFlow()
 

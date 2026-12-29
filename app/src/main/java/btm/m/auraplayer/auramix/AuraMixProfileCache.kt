@@ -119,6 +119,14 @@ class AuraMixProfileCache(context: Context) {
         put("idrop", p.introDropMs)
         put("iv", p.introVocalStartMs)
         put("conf", p.confidence)
+        put("br", p.beatRegularity)
+        put("ovs", p.outroVocalSafeEndMs)
+        put("tc", JSONArray().apply {
+            p.tempoCandidates.forEach { c ->
+                put(JSONObject().put("b", c.bpm).put("s", c.strength))
+            }
+        })
+        put("rc", JSONArray().apply { p.rhythmCueCandidatesMs.forEach(::put) })
         put("t", accessMs)
     }
 
@@ -134,6 +142,18 @@ class AuraMixProfileCache(context: Context) {
         val key = if (o.has("kp")) MusicalKey(o.optInt("kp"), o.optBoolean("km")) else null
         val cs = o.optLong("cs", 0L)
         val ce = o.optLong("ce", dur)
+        val tcArr = o.optJSONArray("tc")
+        val tempoCandidates = ArrayList<TempoCandidate>(tcArr?.length() ?: 0)
+        if (tcArr != null) {
+            for (i in 0 until tcArr.length()) {
+                val item = tcArr.optJSONObject(i) ?: continue
+                tempoCandidates += TempoCandidate(item.optDouble("b", 0.0), item.optDouble("s", 0.0))
+            }
+        }
+        val rcArr = o.optJSONArray("rc")
+        val rhythmCues = ArrayList<Long>(rcArr?.length() ?: 0)
+        if (rcArr != null) for (i in 0 until rcArr.length()) rhythmCues += rcArr.optLong(i)
+        val ov = o.optLong("ov", ce)
         return TrackMixProfile(
             mediaId = o.optString("id"),
             durationMs = dur,
@@ -151,16 +171,20 @@ class AuraMixProfileCache(context: Context) {
             key = key,
             keyConfidence = o.optDouble("kc", 0.0),
             outroCueMs = o.optLong("oc", ce),
-            outroVocalEndMs = o.optLong("ov", ce),
+            outroVocalEndMs = ov,
             introDropMs = o.optLong("idrop", cs),
             introVocalStartMs = o.optLong("iv", cs),
             confidence = o.optDouble("conf", 0.0),
+            tempoCandidates = tempoCandidates,
+            beatRegularity = o.optDouble("br", 0.0),
+            rhythmCueCandidatesMs = rhythmCues,
+            outroVocalSafeEndMs = o.optLong("ovs", ov),
         )
     }
 
     companion object {
-        private const val CACHE_FILE_NAME = "auramix-profiles-v2.json"
-        private const val CACHE_VERSION = "v2"
+        private const val CACHE_FILE_NAME = "auramix-profiles-v3.json"
+        private const val CACHE_VERSION = "v3"
         private const val MAX_ENTRIES = 600
     }
 }

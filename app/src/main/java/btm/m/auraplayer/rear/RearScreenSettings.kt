@@ -166,6 +166,10 @@ class RearScreenSettings(context: Context) {
     private val mutable = MutableStateFlow(RearScreenCodec.decode(prefs.getString("config", null)))
     val state: StateFlow<RearScreenConfig> = mutable.asStateFlow()
 
+    fun reload() {
+        mutable.value = RearScreenCodec.decode(prefs.getString("config", null))
+    }
+
     fun update(transform: (RearScreenConfig) -> RearScreenConfig) {
         val next = transform(mutable.value)
         mutable.value = next

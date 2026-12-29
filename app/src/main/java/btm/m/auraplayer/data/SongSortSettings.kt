@@ -7,6 +7,7 @@ class SongSortSettings(context: Context) {
     private val prefs = context.getSharedPreferences("aura.song.sort", Context.MODE_PRIVATE)
     var order by mutableStateOf(SongSort.fromKey(prefs.getString("order", "default").orEmpty())); private set
     fun update(value: SongSort) { prefs.edit().putString("order", value.key).apply(); order = value }
+    fun reload() { order = SongSort.fromKey(prefs.getString("order", "default").orEmpty()) }
 }
 
 class PlaylistSortSettings(context: Context) {
@@ -24,4 +25,5 @@ class PlaylistSortSettings(context: Context) {
         }
         revision++
     }
+    fun reload() { revision++ }
 }

@@ -184,6 +184,10 @@ class HyperIslandLyricsSettings(context: Context) {
     private val mutable = MutableStateFlow(HyperIslandLyricsCodec.decode(prefs.getString("config", null)))
     val state: StateFlow<HyperIslandLyricsConfig> = mutable.asStateFlow()
 
+    fun reload() {
+        mutable.value = HyperIslandLyricsCodec.decode(prefs.getString("config", null))
+    }
+
     private val mutablePreviewColor = MutableStateFlow<Int?>(null)
     val previewColor: StateFlow<Int?> = mutablePreviewColor.asStateFlow()
 

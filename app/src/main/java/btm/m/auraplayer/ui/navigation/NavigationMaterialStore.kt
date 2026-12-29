@@ -13,6 +13,10 @@ internal class NavigationMaterialStore(context: Context) {
     private val mutable = MutableStateFlow(NavigationMaterialCodec.decode(prefs.getString("materials", "{}").orEmpty()))
     val state = mutable.asStateFlow()
 
+    fun reload() {
+        mutable.value = NavigationMaterialCodec.decode(prefs.getString("materials", "{}").orEmpty())
+    }
+
     fun update(style: NavigationStyle, change: (NavigationMaterial) -> NavigationMaterial) {
         require(style in NavigationMaterialSettings.styles)
         mutable.update { values ->

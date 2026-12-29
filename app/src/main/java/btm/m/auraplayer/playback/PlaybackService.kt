@@ -275,7 +275,7 @@ class PlaybackService : MediaSessionService() {
                     UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                         if (app.effects.usbExclusiveEnabled) {
                             val usbDev = btm.m.auraplayer.audio.usb.UsbAudioDevice.getInstance(this@PlaybackService)
-                            val audioDev = usbDev.findUsbAudioDevice()
+                            val audioDev = usbDev.findUsbAudioDevice(app.effects.usbPreferredDeviceKey)
                             if (audioDev != null && !usbDev.hasPermission(audioDev)) {
                                 usbDev.requestPermission(audioDev) {
                                     engineInstance?.onUsbAttached() ?: app.effects.refreshUsbStatus()
@@ -287,6 +287,9 @@ class PlaybackService : MediaSessionService() {
                     }
                     UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                         val detached = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+                        if (app.effects.isUsbExclusiveActive && app.effects.usbPauseOnDetachEnabled && engineInstance?.player?.isPlaying == true) {
+                            engineInstance?.player?.pause()
+                        }
                         engineInstance?.onUsbDetached(detached) ?: app.effects.refreshUsbStatus()
                     }
                 }
@@ -311,7 +314,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 if (hasUsb && app.effects.usbExclusiveEnabled) {
                     val usbDev = btm.m.auraplayer.audio.usb.UsbAudioDevice.getInstance(this@PlaybackService)
-                    val audioDev = usbDev.findUsbAudioDevice()
+                    val audioDev = usbDev.findUsbAudioDevice(app.effects.usbPreferredDeviceKey)
                     if (audioDev != null && !usbDev.hasPermission(audioDev)) {
                         usbDev.requestPermission(audioDev) {
                             engineInstance?.onUsbAttached() ?: app.effects.refreshUsbStatus()
@@ -329,8 +332,11 @@ class PlaybackService : MediaSessionService() {
                 val hasUsb = removedDevices.any {
                     it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
                 }
-                if (hasUsb && btm.m.auraplayer.audio.usb.UsbAudioDevice.getInstance(this@PlaybackService).findUsbAudioDevice() == null) {
+                if (hasUsb && btm.m.auraplayer.audio.usb.UsbAudioDevice.getInstance(this@PlaybackService).findUsbAudioDevice(app.effects.usbPreferredDeviceKey) == null) {
                     // Only treat as physical removal when UsbManager also reports no USB audio device.
+                    if (app.effects.isUsbExclusiveActive && app.effects.usbPauseOnDetachEnabled && engineInstance?.player?.isPlaying == true) {
+                        engineInstance?.player?.pause()
+                    }
                     engineInstance?.onUsbDetached(null) ?: app.effects.refreshUsbStatus()
                 }
             }
@@ -340,8 +346,7 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             var previousAlways = app.effects.state.value.alwaysPlay
             var previousUsbExclusive = app.effects.state.value.usbExclusive
-            var previousUsbBufferMs = app.effects.state.value.usbBufferMs
-            var previousUsbLockFixed = app.effects.state.value.usbLockFixedFormat
+            var previousUsbTuningSig = usbTuningSignature(app.effects.state.value)
             var previousUsbVolume = app.effects.state.value.usbVolume
             var previousEngineMode = app.effects.state.value.audioEngineMode
             var previousNativeSig = nativeConfigSignature(app.effects.state.value)
@@ -365,9 +370,9 @@ class PlaybackService : MediaSessionService() {
                     previousUsbExclusive = settings.usbExclusive
                     engineInstance?.onUsbExclusiveToggled(settings.usbExclusive)
                 }
-                if (settings.usbBufferMs != previousUsbBufferMs || settings.usbLockFixedFormat != previousUsbLockFixed) {
-                    previousUsbBufferMs = settings.usbBufferMs
-                    previousUsbLockFixed = settings.usbLockFixedFormat
+                val newUsbTuningSig = usbTuningSignature(settings)
+                if (newUsbTuningSig != previousUsbTuningSig) {
+                    previousUsbTuningSig = newUsbTuningSig
                     engineInstance?.onUsbTuningChanged()
                 }
                 if (settings.usbVolume != previousUsbVolume) {
@@ -821,6 +826,10 @@ class PlaybackService : MediaSessionService() {
     private fun nativeConfigSignature(s: btm.m.auraplayer.audio.EffectsState): String =
         "${s.nativeOutputMode.name}|${s.nativeResamplerQuality.name}|${s.nativeTargetSampleRate}|" +
             "${s.nativeReplayGainMode.name}|${s.nativeStereoBalance}|${s.nativeMonoDownmix}|${s.nativeDitherEnabled}|${s.nativeOutputGainDb}"
+
+    private fun usbTuningSignature(s: btm.m.auraplayer.audio.EffectsState): String =
+        "${s.usbBufferMs}|${s.usbLockFixedFormat}|${s.usbBitPerfect}|${s.usbSampleRateMode.name}|" +
+            "${s.usbBitDepthMode.name}|${s.usbVolumeMode.name}|${s.usbAsyncFeedback}|${s.usbAntiPop}|${s.usbPreferredDeviceKey}"
 
     private fun createEngineWithFallback(
         requestedMode: AudioEngineMode,

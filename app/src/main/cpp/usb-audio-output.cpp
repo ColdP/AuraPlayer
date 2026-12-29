@@ -13,6 +13,7 @@
 
 #include <jni.h>
 #include <android/log.h>
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -32,41 +33,115 @@
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN,  TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
-// ── Float -> PCM conversion ─────────────────────────────────────────
+// ── Gain smoothing, stereo balance & TPDF dither ────────────────────
 
 static inline float clampf(float v) { return v > 1.0f ? 1.0f : (v < -1.0f ? -1.0f : v); }
 
-static void convertFloatToInt16(const float *src, uint8_t *dst, int n, float gain) {
-    auto *out = reinterpret_cast<int16_t *>(dst);
-    for (int i = 0; i < n; i++) {
-        double s = static_cast<double>(clampf(src[i])) * static_cast<double>(gain) * 32768.0;
-        if (s > 32767.0) s = 32767.0;
-        if (s < -32768.0) s = -32768.0;
-        out[i] = static_cast<int16_t>(llround(s));
+static inline double nextTpdfDither(uint32_t &state) {
+    // Fast xorshift32 yielding two independent uniform values in [0, 1), difference in (-1, 1)
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    double u1 = static_cast<double>(state) * (1.0 / 4294967296.0);
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    double u2 = static_cast<double>(state) * (1.0 / 4294967296.0);
+    return u1 - u2;
+}
+
+static inline void computeTargetGains(const UsbAudioContext *ctx, double &targetL, double &targetR) {
+    double g = static_cast<double>(ctx->softwareGain.load());
+    double bal = static_cast<double>(ctx->softwareBalance.load());
+    if (bal < 0.0) {
+        targetL = g;
+        targetR = g * (1.0 + bal);
+    } else if (bal > 0.0) {
+        targetL = g * (1.0 - bal);
+        targetR = g;
+    } else {
+        targetL = g;
+        targetR = g;
     }
 }
 
-static void convertFloatToInt24(const float *src, uint8_t *dst, int n, float gain) {
-    for (int i = 0; i < n; i++) {
-        double s = static_cast<double>(clampf(src[i])) * static_cast<double>(gain) * 8388608.0;
-        if (s > 8388607.0) s = 8388607.0;
-        if (s < -8388608.0) s = -8388608.0;
-        auto v = static_cast<int32_t>(llround(s));
-        dst[i * 3] = static_cast<uint8_t>(v & 0xFF);
-        dst[i * 3 + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
-        dst[i * 3 + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
-    }
+static inline bool isBitPerfectUnity(const UsbAudioContext *ctx, double targetL, double targetR) {
+    return targetL >= 0.9999 && targetR >= 0.9999 &&
+           ctx->currentGainL >= 0.9999 && ctx->currentGainR >= 0.9999 &&
+           ctx->antiPopFade >= 0.9999;
 }
 
-static void convertFloatToInt32(const float *src, uint8_t *dst, int n, float gain) {
-    auto *out = reinterpret_cast<int32_t *>(dst);
-    const double dGain = static_cast<double>(gain);
-    for (int i = 0; i < n; i++) {
-        double s = static_cast<double>(clampf(src[i])) * dGain * 2147483648.0;
-        if (s > 2147483647.0) s = 2147483647.0;
-        if (s < -2147483648.0) s = -2147483648.0;
-        out[i] = static_cast<int32_t>(llround(s));
+static inline double advanceLinear(double current, double target, double step) {
+    if (current < target) {
+        double next = current + step;
+        return next > target ? target : next;
+    } else if (current > target) {
+        double next = current - step;
+        return next < target ? target : next;
     }
+    return target;
+}
+
+// ── Float -> PCM conversion ─────────────────────────────────────────
+
+static void convertFloatToPcm(UsbAudioContext *ctx, const float *src, uint8_t *dst, int totalFrames) {
+    const int ch = ctx->channelCount;
+    const int bits = ctx->bitDepth;
+    double targetL = 1.0, targetR = 1.0;
+    computeTargetGains(ctx, targetL, targetR);
+    const double gainStep = 1.0 / (std::max(1.0, static_cast<double>(ctx->sampleRate) * 0.015)); // ~15 ms ramp
+    const double fadeStep = 1.0 / (std::max(1.0, static_cast<double>(ctx->sampleRate) * 0.006)); // ~6 ms anti-pop
+    const bool applyDither = (bits == 16 || bits == 24);
+    uint32_t rng = ctx->ditherState;
+
+    auto *out16 = reinterpret_cast<int16_t *>(dst);
+    auto *out32 = reinterpret_cast<int32_t *>(dst);
+
+    for (int f = 0; f < totalFrames; f++) {
+        ctx->currentGainL = advanceLinear(ctx->currentGainL, targetL, gainStep);
+        ctx->currentGainR = advanceLinear(ctx->currentGainR, targetR, gainStep);
+        if (ctx->antiPopFade < 1.0) {
+            ctx->antiPopFade = std::min(1.0, ctx->antiPopFade + fadeStep);
+        }
+        const double gL = ctx->currentGainL * ctx->antiPopFade;
+        const double gR = ctx->currentGainR * ctx->antiPopFade;
+        const bool scaling = (gL < 0.9999 || gR < 0.9999);
+
+        for (int c = 0; c < ch; c++) {
+            int idx = f * ch + c;
+            double g = (c == 1) ? gR : gL;
+            double norm = static_cast<double>(clampf(src[idx])) * g;
+            switch (bits) {
+                case 16: {
+                    double s = norm * 32768.0 + (applyDither && scaling ? nextTpdfDither(rng) : 0.0);
+                    if (s > 32767.0) s = 32767.0;
+                    if (s < -32768.0) s = -32768.0;
+                    out16[idx] = static_cast<int16_t>(llround(s));
+                    break;
+                }
+                case 24: {
+                    double s = norm * 8388608.0 + (applyDither && scaling ? nextTpdfDither(rng) : 0.0);
+                    if (s > 8388607.0) s = 8388607.0;
+                    if (s < -8388608.0) s = -8388608.0;
+                    auto v = static_cast<int32_t>(llround(s));
+                    dst[idx * 3] = static_cast<uint8_t>(v & 0xFF);
+                    dst[idx * 3 + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+                    dst[idx * 3 + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+                    break;
+                }
+                case 32: {
+                    double s = norm * 2147483648.0;
+                    if (s > 2147483647.0) s = 2147483647.0;
+                    if (s < -2147483648.0) s = -2147483648.0;
+                    out32[idx] = static_cast<int32_t>(llround(s));
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+    }
+    ctx->ditherState = rng;
 }
 
 // ── Integer PCM conversions ─────────────────────────────────────────
@@ -127,53 +202,81 @@ static void convertInt32ToInt24(const uint8_t *src, uint8_t *dst, int n) {
     }
 }
 
-static void applySoftwareGainInPlace(uint8_t *buf, int n, int bitDepth, float gain) {
-    if (gain >= 0.9999f) return;
-    if (gain <= 0.0001f) {
-        memset(buf, 0, static_cast<size_t>(n) * static_cast<size_t>(bitDepth / 8));
+static void applySoftwareGainInPlace(UsbAudioContext *ctx, uint8_t *buf, int totalFrames) {
+    double targetL = 1.0, targetR = 1.0;
+    computeTargetGains(ctx, targetL, targetR);
+    if (isBitPerfectUnity(ctx, targetL, targetR)) {
+        // Strictly bit-exact pass-through: no modification, no dither.
         return;
     }
-    const double g = static_cast<double>(gain);
-    switch (bitDepth) {
-        case 16: {
-            auto *p = reinterpret_cast<int16_t *>(buf);
-            for (int i = 0; i < n; i++) {
-                double v = static_cast<double>(p[i]) * g;
-                if (v > 32767.0) v = 32767.0;
-                if (v < -32768.0) v = -32768.0;
-                p[i] = static_cast<int16_t>(llround(v));
-            }
-            break;
+
+    const int ch = ctx->channelCount;
+    const int bitDepth = ctx->bitDepth;
+    const double gainStep = 1.0 / (std::max(1.0, static_cast<double>(ctx->sampleRate) * 0.015)); // ~15 ms ramp
+    const double fadeStep = 1.0 / (std::max(1.0, static_cast<double>(ctx->sampleRate) * 0.006)); // ~6 ms anti-pop
+    const bool applyDither = (bitDepth == 16 || bitDepth == 24);
+    uint32_t rng = ctx->ditherState;
+
+    auto *p16 = reinterpret_cast<int16_t *>(buf);
+    auto *p32 = reinterpret_cast<int32_t *>(buf);
+
+    for (int f = 0; f < totalFrames; f++) {
+        ctx->currentGainL = advanceLinear(ctx->currentGainL, targetL, gainStep);
+        ctx->currentGainR = advanceLinear(ctx->currentGainR, targetR, gainStep);
+        if (ctx->antiPopFade < 1.0) {
+            ctx->antiPopFade = std::min(1.0, ctx->antiPopFade + fadeStep);
         }
-        case 24: {
-            for (int i = 0; i < n; i++) {
-                int32_t s = static_cast<int32_t>(buf[i * 3]) |
-                            (static_cast<int32_t>(buf[i * 3 + 1]) << 8) |
-                            (static_cast<int32_t>(buf[i * 3 + 2]) << 16);
-                if (s & 0x800000) s |= 0xFF000000;
-                double v = static_cast<double>(s) * g;
-                if (v > 8388607.0) v = 8388607.0;
-                if (v < -8388608.0) v = -8388608.0;
-                auto r = static_cast<int32_t>(llround(v));
-                buf[i * 3] = static_cast<uint8_t>(r & 0xFF);
-                buf[i * 3 + 1] = static_cast<uint8_t>((r >> 8) & 0xFF);
-                buf[i * 3 + 2] = static_cast<uint8_t>((r >> 16) & 0xFF);
+        const double gL = ctx->currentGainL * ctx->antiPopFade;
+        const double gR = ctx->currentGainR * ctx->antiPopFade;
+
+        for (int c = 0; c < ch; c++) {
+            int i = f * ch + c;
+            double g = (c == 1) ? gR : gL;
+            if (g >= 0.9999) continue;
+            if (g <= 0.0001) {
+                switch (bitDepth) {
+                    case 16: p16[i] = 0; break;
+                    case 24: buf[i * 3] = 0; buf[i * 3 + 1] = 0; buf[i * 3 + 2] = 0; break;
+                    case 32: p32[i] = 0; break;
+                    default: break;
+                }
+                continue;
             }
-            break;
-        }
-        case 32: {
-            auto *p = reinterpret_cast<int32_t *>(buf);
-            for (int i = 0; i < n; i++) {
-                double v = static_cast<double>(p[i]) * g;
-                if (v > 2147483647.0) v = 2147483647.0;
-                if (v < -2147483648.0) v = -2147483648.0;
-                p[i] = static_cast<int32_t>(llround(v));
+            switch (bitDepth) {
+                case 16: {
+                    double v = static_cast<double>(p16[i]) * g + (applyDither ? nextTpdfDither(rng) : 0.0);
+                    if (v > 32767.0) v = 32767.0;
+                    if (v < -32768.0) v = -32768.0;
+                    p16[i] = static_cast<int16_t>(llround(v));
+                    break;
+                }
+                case 24: {
+                    int32_t s = static_cast<int32_t>(buf[i * 3]) |
+                                (static_cast<int32_t>(buf[i * 3 + 1]) << 8) |
+                                (static_cast<int32_t>(buf[i * 3 + 2]) << 16);
+                    if (s & 0x800000) s |= 0xFF000000;
+                    double v = static_cast<double>(s) * g + (applyDither ? nextTpdfDither(rng) : 0.0);
+                    if (v > 8388607.0) v = 8388607.0;
+                    if (v < -8388608.0) v = -8388608.0;
+                    auto r = static_cast<int32_t>(llround(v));
+                    buf[i * 3] = static_cast<uint8_t>(r & 0xFF);
+                    buf[i * 3 + 1] = static_cast<uint8_t>((r >> 8) & 0xFF);
+                    buf[i * 3 + 2] = static_cast<uint8_t>((r >> 16) & 0xFF);
+                    break;
+                }
+                case 32: {
+                    double v = static_cast<double>(p32[i]) * g;
+                    if (v > 2147483647.0) v = 2147483647.0;
+                    if (v < -2147483648.0) v = -2147483648.0;
+                    p32[i] = static_cast<int32_t>(llround(v));
+                    break;
+                }
+                default:
+                    break;
             }
-            break;
         }
-        default:
-            break;
     }
+    ctx->ditherState = rng;
 }
 
 // ── Ring buffer management ──────────────────────────────────────────
@@ -269,7 +372,7 @@ static bool allocFeedbackUrb(UsbAudioContext *ctx) {
 }
 
 static bool submitFeedbackUrb(UsbAudioContext *ctx) {
-    if (ctx->endpointFeedback <= 0 || !ctx->feedbackUrb || ctx->feedbackInFlight) {
+    if (!ctx->useAsyncFeedback || ctx->endpointFeedback <= 0 || !ctx->feedbackUrb || ctx->feedbackInFlight) {
         return false;
     }
     struct usbdevfs_urb *u = ctx->feedbackUrb;
@@ -285,9 +388,11 @@ static bool submitFeedbackUrb(UsbAudioContext *ctx) {
 
     if (ioctl(ctx->fd, USBDEVFS_SUBMITURB, u) < 0) {
         LOGW("submitFeedbackUrb: failed errno=%d (%s)", errno, strerror(errno));
+        ctx->feedbackActiveAtomic.store(false);
         return false;
     }
     ctx->feedbackInFlight = true;
+    ctx->feedbackActiveAtomic.store(true);
     return true;
 }
 
@@ -298,6 +403,8 @@ static void handleFeedbackCompletion(UsbAudioContext *ctx) {
     double nominal = static_cast<double>(ctx->sampleRate) / static_cast<double>(ctx->packetsPerSecond);
     if (newFpmf > nominal * 0.98 && newFpmf < nominal * 1.02) {
         ctx->calibratedFpmf = newFpmf;
+        ctx->calibratedFpmfAtomic.store(newFpmf);
+        ctx->feedbackPackets.fetch_add(1);
     }
     submitFeedbackUrb(ctx);
 }
@@ -332,6 +439,8 @@ static int submitRingUrb(UsbAudioContext *ctx, const int *pktSizes, int numPacke
 
     ctx->submitIdx = (ctx->submitIdx + 1) % ctx->targetUrbs;
     ctx->urbsInFlight++;
+    ctx->urbsInFlightAtomic.store(ctx->urbsInFlight);
+    ctx->urbsSubmitted.fetch_add(1);
     return 0;
 }
 
@@ -349,6 +458,7 @@ static int reapOldestUrb(UsbAudioContext *ctx, int timeoutMs) {
             }
             ctx->reapIdx = (ctx->reapIdx + 1) % ctx->targetUrbs;
             ctx->urbsInFlight--;
+            ctx->urbsInFlightAtomic.store(ctx->urbsInFlight);
             return 0;
         }
         if (ret < 0 && errno != EAGAIN) {
@@ -417,8 +527,10 @@ static int drainAllUrbs(UsbAudioContext *ctx) {
     }
 
     ctx->urbsInFlight = 0;
+    ctx->urbsInFlightAtomic.store(0);
     ctx->submitIdx = 0;
     ctx->reapIdx = 0;
+    ctx->feedbackActiveAtomic.store(false);
 
     LOGI("drainAllUrbs: drained %d/%d", drained, initialCount);
     return drained;
@@ -488,6 +600,7 @@ static void submitPcmToUrbs(UsbAudioContext *ctx, const uint8_t *pcmData, int to
         if (ctx->urbsInFlight >= ctx->targetUrbs) {
             int result = reapOldestUrb(ctx, 200);
             if (result == -2) {
+                ctx->reapTimeouts.fetch_add(1);
                 LOGE("submitPcmToUrbs: reap timeout, inflight=%d", ctx->urbsInFlight);
                 drainAllUrbs(ctx);
                 ctx->running.store(false);
@@ -528,17 +641,21 @@ extern "C" {
 JNIEXPORT jlong JNICALL
 Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeUsbAudioCreate(
         JNIEnv *, jobject, jint fd, jint ifId, jint epOut, jint epFb,
-        jint rate, jint ch, jint bits, jint maxPkt, jint packetsPerSec, jint bufferMs) {
+        jint rate, jint ch, jint bits, jint maxPkt, jint packetsPerSec, jint bufferMs,
+        jboolean useAsyncFeedback, jboolean antiPop) {
     if (fd < 0 || rate <= 0 || ch <= 0 || (bits != 16 && bits != 24 && bits != 32)) {
         return 0;
     }
     int pps = packetsPerSec > 0 ? packetsPerSec : 8000;
+    int minUrbs = pps <= 1000 ? 8 : 12;
     int desiredUrbs = pps <= 1000 ? (bufferMs / 8) : bufferMs;
-    if (desiredUrbs < 20) desiredUrbs = 20;
+    if (desiredUrbs < minUrbs) desiredUrbs = minUrbs;
     if (desiredUrbs > USB_AUDIO_MAX_URBS) desiredUrbs = USB_AUDIO_MAX_URBS;
 
-    LOGI("Create: fd=%d ep=0x%02x fb=0x%02x rate=%d ch=%d bits=%d maxPkt=%d pps=%d urbs=%d",
-         fd, epOut, epFb, rate, ch, bits, maxPkt, pps, desiredUrbs);
+    double nominalFpmf = static_cast<double>(rate) / static_cast<double>(pps);
+    LOGI("Create: fd=%d ep=0x%02x fb=0x%02x rate=%d ch=%d bits=%d maxPkt=%d pps=%d urbs=%d asyncFb=%d antiPop=%d",
+         fd, epOut, epFb, rate, ch, bits, maxPkt, pps, desiredUrbs,
+         useAsyncFeedback ? 1 : 0, antiPop ? 1 : 0);
     auto *ctx = new(std::nothrow) UsbAudioContext();
     if (!ctx) return 0;
     ctx->fd = fd;
@@ -555,6 +672,19 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeUsbAudioCreate(
     ctx->targetUrbs = desiredUrbs;
     ctx->running.store(false);
     ctx->softwareGain.store(1.0f);
+    ctx->softwareBalance.store(0.0f);
+    ctx->useAsyncFeedback = useAsyncFeedback == JNI_TRUE;
+    ctx->antiPop = antiPop == JNI_TRUE;
+    ctx->currentGainL = 1.0;
+    ctx->currentGainR = 1.0;
+    ctx->antiPopFade = ctx->antiPop ? 0.0 : 1.0;
+    ctx->ditherState = 0x6D2B79F5u;
+    ctx->urbsSubmitted.store(0);
+    ctx->reapTimeouts.store(0);
+    ctx->feedbackPackets.store(0);
+    ctx->urbsInFlightAtomic.store(0);
+    ctx->calibratedFpmfAtomic.store(nominalFpmf);
+    ctx->feedbackActiveAtomic.store(false);
     ctx->transferBuffer = nullptr;
     ctx->transferBufferCapacity = 0;
     ctx->framesWritten = 0;
@@ -564,7 +694,7 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeUsbAudioCreate(
     ctx->urbsInFlight = 0;
     ctx->ringAllocated = false;
     ctx->frameAccumulator = 0.0;
-    ctx->calibratedFpmf = static_cast<double>(rate) / static_cast<double>(pps);
+    ctx->calibratedFpmf = nominalFpmf;
     ctx->residualBytes = 0;
     memset(ctx->residualBuffer, 0, sizeof(ctx->residualBuffer));
     memset(ctx->ring, 0, sizeof(ctx->ring));
@@ -595,6 +725,15 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeSetSoftwareGain(
     ctx->softwareGain.store(clamped);
 }
 
+JNIEXPORT void JNICALL
+Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeSetSoftwareBalance(
+        JNIEnv *, jobject, jlong h, jfloat balance) {
+    auto *ctx = reinterpret_cast<UsbAudioContext *>(h);
+    if (!ctx) return;
+    float clamped = balance < -1.0f ? -1.0f : (balance > 1.0f ? 1.0f : balance);
+    ctx->softwareBalance.store(clamped);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeUsbAudioStart(
         JNIEnv *, jobject, jlong h) {
@@ -605,21 +744,36 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeUsbAudioStart(
     ctx->framesWritten = 0;
     ctx->frameAccumulator = 0.0;
     ctx->residualBytes = 0;
+    ctx->urbsSubmitted.store(0);
+    ctx->reapTimeouts.store(0);
+    ctx->feedbackPackets.store(0);
+    ctx->urbsInFlightAtomic.store(0);
+
+    double targetL = 1.0, targetR = 1.0;
+    computeTargetGains(ctx, targetL, targetR);
+    ctx->currentGainL = targetL;
+    ctx->currentGainR = targetR;
+    ctx->antiPopFade = ctx->antiPop ? 0.0 : 1.0;
 
     double nominalFpmf = static_cast<double>(ctx->sampleRate) / static_cast<double>(ctx->packetsPerSecond);
     ctx->calibratedFpmf = nominalFpmf;
+    ctx->calibratedFpmfAtomic.store(nominalFpmf);
+    ctx->feedbackActiveAtomic.store(false);
 
-    if (ctx->endpointFeedback > 0) {
+    if (ctx->useAsyncFeedback && ctx->endpointFeedback > 0) {
         double fb = readFeedbackOnce(ctx->fd, ctx->endpointFeedback, ctx->packetsPerSecond);
         if (fb > nominalFpmf * 0.98 && fb < nominalFpmf * 1.02) {
             ctx->calibratedFpmf = fb;
+            ctx->calibratedFpmfAtomic.store(fb);
+            ctx->feedbackPackets.fetch_add(1);
         }
         submitFeedbackUrb(ctx);
     }
 
-    LOGI("Start: rate=%d ch=%d bits=%d urbs=%d fpmf=%.4f feedback=%s",
+    LOGI("Start: rate=%d ch=%d bits=%d urbs=%d fpmf=%.4f feedback=%s antiPop=%d",
          ctx->sampleRate, ctx->channelCount, ctx->bitDepth, ctx->targetUrbs,
-         ctx->calibratedFpmf, ctx->feedbackInFlight ? "continuous" : "none");
+         ctx->calibratedFpmf, ctx->feedbackInFlight ? "continuous" : "none",
+         ctx->antiPop ? 1 : 0);
     return JNI_TRUE;
 }
 
@@ -632,7 +786,8 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeUsbAudioWrite(
     jint totalSamples = env->GetArrayLength(pcm);
     if (totalSamples <= 0) return;
     int totalFrames = totalSamples / ctx->channelCount;
-    int totalBytes = totalSamples * ctx->bytesPerSample;
+    if (totalFrames <= 0) return;
+    int totalBytes = totalFrames * ctx->channelCount * ctx->bytesPerSample;
 
     if (!ctx->transferBuffer || ctx->transferBufferCapacity < totalBytes) {
         free(ctx->transferBuffer);
@@ -644,15 +799,9 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeUsbAudioWrite(
         ctx->transferBufferCapacity = totalBytes;
     }
 
-    float gain = ctx->softwareGain.load();
     jfloat *f = env->GetFloatArrayElements(pcm, nullptr);
     if (!f) return;
-    switch (ctx->bitDepth) {
-        case 16: convertFloatToInt16(f, ctx->transferBuffer, totalSamples, gain); break;
-        case 24: convertFloatToInt24(f, ctx->transferBuffer, totalSamples, gain); break;
-        case 32: convertFloatToInt32(f, ctx->transferBuffer, totalSamples, gain); break;
-        default: env->ReleaseFloatArrayElements(pcm, f, JNI_ABORT); return;
-    }
+    convertFloatToPcm(ctx, f, ctx->transferBuffer, totalFrames);
     env->ReleaseFloatArrayElements(pcm, f, JNI_ABORT);
 
     submitPcmToUrbs(ctx, ctx->transferBuffer, totalBytes);
@@ -673,6 +822,7 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeUsbAudioWriteRaw(
     int totalSamples = inputBytes / inputBps;
     if (totalSamples <= 0) return;
     int totalFrames = totalSamples / ctx->channelCount;
+    if (totalFrames <= 0) return;
     int outputBytes = totalSamples * ctx->bytesPerSample;
 
     if (!ctx->transferBuffer || ctx->transferBufferCapacity < outputBytes) {
@@ -707,8 +857,7 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeUsbAudioWriteRaw(
 
     env->ReleaseByteArrayElements(pcm, rawData, JNI_ABORT);
 
-    float gain = ctx->softwareGain.load();
-    applySoftwareGainInPlace(ctx->transferBuffer, totalSamples, ctx->bitDepth, gain);
+    applySoftwareGainInPlace(ctx, ctx->transferBuffer, totalFrames);
 
     submitPcmToUrbs(ctx, ctx->transferBuffer, outputBytes);
     ctx->framesWritten += totalFrames;
@@ -730,6 +879,7 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeFlush(
     ctx->frameAccumulator = 0.0;
     ctx->residualBytes = 0;
     ctx->framesWritten = 0;
+    ctx->antiPopFade = ctx->antiPop ? 0.0 : 1.0;
 }
 
 JNIEXPORT jint JNICALL
@@ -774,6 +924,27 @@ Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeGetFramesWritten(
     auto *ctx = reinterpret_cast<UsbAudioContext *>(h);
     if (!ctx) return 0;
     return static_cast<jlong>(ctx->framesWritten);
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_btm_m_auraplayer_audio_usb_UsbAudioStream_nativeGetStats(
+        JNIEnv *env, jobject, jlong h) {
+    jdoubleArray arr = env->NewDoubleArray(7);
+    if (!arr) return nullptr;
+    double out[7] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    auto *ctx = reinterpret_cast<UsbAudioContext *>(h);
+    if (ctx) {
+        double nominal = static_cast<double>(ctx->sampleRate) / static_cast<double>(ctx->packetsPerSecond);
+        out[0] = static_cast<double>(ctx->urbsSubmitted.load());
+        out[1] = static_cast<double>(ctx->reapTimeouts.load());
+        out[2] = static_cast<double>(ctx->feedbackPackets.load());
+        out[3] = static_cast<double>(ctx->urbsInFlightAtomic.load());
+        out[4] = ctx->calibratedFpmfAtomic.load();
+        out[5] = nominal;
+        out[6] = ctx->feedbackActiveAtomic.load() ? 1.0 : 0.0;
+    }
+    env->SetDoubleArrayRegion(arr, 0, 7, out);
+    return arr;
 }
 
 } // extern "C"

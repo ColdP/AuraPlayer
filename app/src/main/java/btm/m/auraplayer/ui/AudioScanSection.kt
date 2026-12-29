@@ -87,7 +87,7 @@ internal fun ScanSettingsPage(model: AuraViewModel, padding: PaddingValues, open
     val listState = rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
-            "scan_rescan", "scan_manual_import", "missing_covers" -> 0
+            "scan_rescan", "scan_manual_import", "missing_covers", "library_health" -> 0
             "scan_whitelist", "scan_whitelist_folders", "audio_blacklist" -> 1
             "scan_duration_filter", "scan_filename_block", "blocked_songs" -> 2
             else -> null
@@ -122,6 +122,12 @@ internal fun ScanSettingsPage(model: AuraViewModel, padding: PaddingValues, open
                         title = tr("missing_covers", "补全歌曲标签"),
                         summary = tr("missing_covers_summary", "扫描本地歌曲中缺失的封面、艺术家、专辑、年份、音轨号和专辑艺术家，联网匹配后只补空白项，并顺带补全作曲、作词和发行日期。写入前会请求系统文件修改权限。"),
                     ) { open("missing_covers") }
+                }
+                SettingsHighlightItem("library_health") {
+                    Preference(
+                        title = tr("library_health", "曲库体检与清理"),
+                        summary = tr("library_health_entry_summary", "检测本地重复歌曲并按音质推荐保留项，同时排查低码率、缺标签与异常音频文件"),
+                    ) { open("library_health") }
                 }
             }
         }

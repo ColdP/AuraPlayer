@@ -12,6 +12,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlin.math.sqrt
 
 /**
  * Sample-accurate, single-sink real-time dual-track PCM mixer for AuraMix v2.
@@ -80,6 +81,10 @@ class AuraMixAudioEngine {
     private var inIsolator: ThreeBandIsolator? = null
     private var outSweepFilter: SweepingDjFilter? = null
     private var inSweepFilter: SweepingDjFilter? = null
+    private var echoTail: BeatSyncEchoTail? = null
+    private var loudnessLeveler: AutoMixLoudnessLeveler? = null
+    private var prewarmRmsSq = 0.0
+    private var prewarmSamples = 0L
     private var outIsolatorWarmed = false
     private var mixEntryRampFrames = 1
     private var mixExitRampFrames = 1
@@ -98,7 +103,59 @@ class AuraMixAudioEngine {
         handoffRequested = false
         liveProgress = 0f
         outIsolatorWarmed = false
+        prewarmRmsSq = 0.0
+        prewarmSamples = 0L
         state = State.ARMED
+    }
+
+    /**
+     * Returns visual transition progress compensated for downstream audio buffering latency
+     * so cover/metadata crossfade lines up with what the listener actually hears.
+     */
+    fun visualProgress(outputLatencyMs: Long): Float {
+        val deck = activeDeck ?: armedDeck ?: return liveProgress.coerceIn(0f, 1f)
+        val current = state
+        if (current == State.MIXING ||
+            current == State.BRIDGE_HOLD ||
+            current == State.HANDOFF_PENDING ||
+            current == State.HANDOFF_FLUSHED ||
+            current == State.HANDOFF_SPLICING
+        ) {
+            val sr = activeSampleRate.coerceAtLeast(deck.sampleRate.coerceAtLeast(8_000))
+            val lagFrames = ((outputLatencyMs.coerceIn(0L, 1_200L) * sr) / 1000L).toInt()
+            return ((deckCursor - lagFrames).coerceAtLeast(0).toDouble() / deck.overlapFrames.coerceAtLeast(1))
+                .toFloat()
+                .coerceIn(0f, 1f)
+        }
+        return liveProgress.coerceIn(0f, 1f)
+    }
+
+    /**
+     * Breaks out of an extended pre-roll skip loop by splicing immediately from the current
+     * bridge position so the audio worker thread never starves the output stream.
+     */
+    fun forceStartSpliceAtCurrentPosition(sampleRate: Int) {
+        val deck = activeDeck ?: armedDeck ?: run {
+            state = State.IDLE
+            return
+        }
+        val deckSr = deck.sampleRate.coerceAtLeast(1)
+        val liveSr = sampleRate.coerceAtLeast(1)
+        deckCursor = bridgeCursorAtHandoff.coerceAtMost(deck.totalFrames)
+        spliceDeckPos = deckCursor.toDouble()
+        spliceDeckStep = deckSr.toDouble() / liveSr.toDouble()
+        val remainingLiveSpliceFrames = ((deck.totalFrames - deckCursor).coerceAtLeast(0) / spliceDeckStep).toInt()
+        spliceFramesTotal = min(((liveSr * 0.035).roundToInt()).coerceAtLeast(1), remainingLiveSpliceFrames)
+        spliceCursor = 0
+        state = if (spliceFramesTotal > 1) {
+            State.HANDOFF_SPLICING
+        } else {
+            activeDeck = null
+            armedDeck = null
+            outIsolatorWarmed = false
+            liveProgress = 1f
+            State.IDLE
+        }
     }
 
     fun cancel() {
@@ -359,12 +416,34 @@ class AuraMixAudioEngine {
                 deckCursor = 0
             }
             liveProgress = (deckCursor.toDouble() / deck.overlapFrames.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
+            val trackARms = if (prewarmSamples > 0L) sqrt(prewarmRmsSq / prewarmSamples) else 0.14
+            val trackBRms = estimateDeckTailRms(deck)
+            echoTail?.reset(deck.plan.fromBpm)
+            loudnessLeveler?.reset(trackARms, trackBRms)
             state = State.MIXING
             mixChunk(chunk, encoding, chCount, frames, triggerFrame, deck)
             return
         }
 
         mixChunk(chunk, encoding, chCount, frames, 0, deck)
+    }
+
+    private fun estimateDeckTailRms(deck: PreparedMixDeck): Double {
+        val pcm = deck.pcmStereo
+        val end = min(deck.overlapFrames, deck.totalFrames).coerceAtLeast(1)
+        val start = (end - (deck.sampleRate.coerceAtLeast(8_000) * 2)).coerceAtLeast(0)
+        var sq = 0.0
+        var count = 0
+        var i = start
+        while (i < end) {
+            val idx = i * 2
+            val l = pcm[idx].toDouble()
+            val r = pcm[idx + 1].toDouble()
+            sq += 0.5 * (l * l + r * r)
+            count++
+            i += 8
+        }
+        return if (count > 0) sqrt(sq / count).coerceIn(0.02, 0.70) else 0.14
     }
 
     private fun prewarmOutIsolator(chunk: ByteBuffer, encoding: Int, chCount: Int, frames: Int) {
@@ -381,7 +460,10 @@ class AuraMixAudioEngine {
             val byteOffset = basePos + f * frameBytes
             readFrame(chunk, byteOffset, encoding, bigEndian, chCount, frameSamples)
             for (ch in 0 until chCount) {
-                outEq.processSample(frameSamples[ch], ch, 1.0, 1.0, 1.0)
+                val s = frameSamples[ch]
+                outEq.processSample(s, ch, 1.0, 1.0, 1.0)
+                prewarmRmsSq += s * s
+                prewarmSamples++
             }
         }
         outIsolatorWarmed = true
@@ -408,16 +490,21 @@ class AuraMixAudioEngine {
         val inEq = inIsolator
         val outSweep = outSweepFilter
         val inSweep = inSweepFilter
+        val echo = echoTail
+        val leveler = loudnessLeveler
         val deckPcm = deck.pcmStereo
         val overlapFrames = deck.overlapFrames.coerceAtLeast(1)
         val totalFrames = deck.totalFrames
         val eqProfile = deck.plan.eqProfile
         val bassSwap = deck.plan.bassSwapProgress
+        val cueP = deck.plan.cueProgress
+        val vocalOutEndP = deck.plan.vocalOutEndProgress
         val harmonicScore = deck.plan.harmonicScore
         val nextGainTarget = deck.nextGainLinear
         val nextGainDb = deck.plan.nextLoudnessGainDb.coerceIn(-6.0, 6.0)
         val entryRamp = mixEntryRampFrames.coerceAtLeast(1)
         val exitRamp = mixExitRampFrames.coerceAtLeast(1)
+        val useEchoAndFilter = eqProfile == MixEqProfile.BASS_SWAP || eqProfile == MixEqProfile.FILTER_SWEEP
 
         var notifyHandoff = false
 
@@ -428,7 +515,14 @@ class AuraMixAudioEngine {
             when (state) {
                 State.MIXING -> {
                     val progress = (deckCursor.toDouble() / overlapFrames).coerceIn(0.0, 1.0)
-                    val dualGains = MixChannelDsp.gains(eqProfile, progress, bassSwap, harmonicScore)
+                    val dualGains = MixChannelDsp.gains(
+                        profile = eqProfile,
+                        progress = progress,
+                        bassSwapProgress = bassSwap,
+                        harmonicScore = harmonicScore,
+                        cueProgress = cueP,
+                        vocalOutEndProgress = vocalOutEndP,
+                    )
                     val outG = dualGains.outGains
                     val inG = dualGains.inGains
 
@@ -452,10 +546,18 @@ class AuraMixAudioEngine {
                     val remainingOverlap = overlapFrames - deckCursor
                     val useExitBlend = remainingOverlap <= exitRamp
                     val exitWet = if (useExitBlend) (remainingOverlap.toDouble() / exitRamp).coerceIn(0.0, 1.0) else 1.0
-                    val isSweep = eqProfile == MixEqProfile.FILTER_SWEEP
-                    val outLpfAmount = if (isSweep) ((progress - 0.25) / 0.75).coerceIn(0.0, 1.0) else 0.0
-                    val inHpfAmount = if (isSweep) (1.0 - (progress / 0.70)).coerceIn(0.0, 1.0) else 0.0
+                    val outLpfAmount = when (eqProfile) {
+                        MixEqProfile.FILTER_SWEEP -> ((progress - 0.25) / 0.75).coerceIn(0.0, 1.0)
+                        MixEqProfile.BASS_SWAP -> (((progress - 0.55) / 0.45).coerceIn(0.0, 1.0)) * 0.55
+                        else -> 0.0
+                    }
+                    val inHpfAmount = when (eqProfile) {
+                        MixEqProfile.FILTER_SWEEP -> (1.0 - (progress / 0.70)).coerceIn(0.0, 1.0)
+                        MixEqProfile.BASS_SWAP -> (1.0 - (progress / cueP.coerceAtLeast(0.25))).coerceIn(0.0, 1.0) * 0.60
+                        else -> 0.0
+                    }
 
+                    var mixedPowerSq = 0.0
                     for (ch in 0 until chCount) {
                         val aSample = frameSamples[ch]
                         val bSample = when {
@@ -466,13 +568,25 @@ class AuraMixAudioEngine {
                         } * bGain
                         var aProc = outEq?.processSample(aSample, ch, outG.low, outG.mid, outG.high) ?: (aSample * outG.mid)
                         var bProc = inEq?.processSample(bSample, ch, inG.low, inG.mid, inG.high) ?: (bSample * inG.mid)
-                        if (isSweep) {
+                        val echoContribution = if (useEchoAndFilter && echo != null && ch < 2) {
+                            val midHigh = if (outEq != null) (outEq.lastMid + outEq.lastHigh * 0.65) else aSample
+                            echo.processAndFeed(midHigh, ch, progress, vocalOutEndP)
+                        } else {
+                            0.0
+                        }
+                        if (useEchoAndFilter) {
                             aProc = outSweep?.processOutgoingLowPass(aProc, ch, outLpfAmount) ?: aProc
                             bProc = inSweep?.processIncomingHighPass(bProc, ch, inHpfAmount) ?: bProc
                         }
                         val aFinal = if (useEntryBlend) aSample * (1.0 - entryWet) + aProc * entryWet else aProc
                         val bFinal = if (useExitBlend) bSample * (1.0 - exitWet) + bProc * exitWet else bProc
-                        frameSamples[ch] = MixChannelDsp.softLimit(aFinal + bFinal)
+                        val sum = aFinal + bFinal + echoContribution
+                        frameSamples[ch] = sum
+                        mixedPowerSq += sum * sum
+                    }
+                    val contourGain = leveler?.nextGain(mixedPowerSq / chCount.coerceAtLeast(1), progress) ?: 1.0
+                    for (ch in 0 until chCount) {
+                        frameSamples[ch] = MixChannelDsp.softLimit(frameSamples[ch] * contourGain)
                     }
 
                     deckCursor++
@@ -537,7 +651,8 @@ class AuraMixAudioEngine {
                         activeDeck = null
                         armedDeck = null
                         outIsolatorWarmed = false
-                        liveProgress = 0f
+                        // Keep liveProgress latched at 1f so UI never flashes back to Cover A before clearing.
+                        liveProgress = 1f
                         state = State.IDLE
                     }
                 }
@@ -579,11 +694,13 @@ class AuraMixAudioEngine {
     }
 
     private fun ensureIsolators(sampleRate: Int, channels: Int) {
-        if (outIsolator == null || inIsolator == null || outSweepFilter == null || inSweepFilter == null || eqSampleRate != sampleRate || eqChannels != channels) {
+        if (outIsolator == null || inIsolator == null || outSweepFilter == null || inSweepFilter == null || echoTail == null || loudnessLeveler == null || eqSampleRate != sampleRate || eqChannels != channels) {
             outIsolator = ThreeBandIsolator(sampleRate, channels)
             inIsolator = ThreeBandIsolator(sampleRate, channels)
             outSweepFilter = SweepingDjFilter(sampleRate, channels)
             inSweepFilter = SweepingDjFilter(sampleRate, channels)
+            echoTail = BeatSyncEchoTail(sampleRate, channels)
+            loudnessLeveler = AutoMixLoudnessLeveler(sampleRate)
             outIsolatorWarmed = false
             eqSampleRate = sampleRate
             eqChannels = channels

@@ -7,7 +7,11 @@ import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import btm.m.auraplayer.audio.usb.UsbAudioDevice
+import btm.m.auraplayer.audio.usb.UsbBitDepthMode
 import btm.m.auraplayer.audio.usb.UsbExclusiveStatus
+import btm.m.auraplayer.audio.usb.UsbExclusiveTelemetry
+import btm.m.auraplayer.audio.usb.UsbSampleRateMode
+import btm.m.auraplayer.audio.usb.UsbVolumeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.roundToInt
@@ -85,6 +89,19 @@ data class EffectsState(
     val usbExclusive: Boolean = false,
     val usbBufferMs: Int = 100,
     val usbLockFixedFormat: Boolean = false,
+    val usbBitPerfect: Boolean = false,
+    val usbSampleRateMode: UsbSampleRateMode = UsbSampleRateMode.AUTO_SOURCE,
+    val usbBitDepthMode: UsbBitDepthMode = UsbBitDepthMode.AUTO,
+    val usbVolumeMode: UsbVolumeMode = UsbVolumeMode.AUTO,
+    val usbVolumeSteps: Int = 25,
+    val usbSafeVolumeCap: Float = 0.40f,
+    val usbRememberDeviceVolume: Boolean = true,
+    val usbDeviceVolumes: Map<String, Float> = emptyMap(),
+    val usbPauseOnDetach: Boolean = true,
+    val usbAsyncFeedback: Boolean = true,
+    val usbAntiPop: Boolean = true,
+    val usbPreferredDeviceKey: String = "",
+    val usbVolumeShowPercent: Boolean = true,
     val usbVolume: Float = 0.30f,
     val usbVolumeCollapseOnRepeat: Boolean = true,
     val usbVolumePosition: String = "right",
@@ -133,6 +150,7 @@ data class UsbVolumeHudEvent(
     val isBoundary: Boolean = false,
     val isUpper: Boolean = true,
     val isPreview: Boolean = false,
+    val isFixedMax: Boolean = false,
 )
 
 /** Application-owned immutable snapshots. No SharedPreferences access on ExoPlayer's audio thread. */
@@ -147,11 +165,14 @@ class EffectsStore(context: Context) {
         if (mutable.value.usbExclusive) UsbExclusiveStatus.NoDevice else UsbExclusiveStatus.Disabled,
     )
     val usbStatus = usbStatusMutable.asStateFlow()
+    private val usbTelemetryMutable = MutableStateFlow(UsbExclusiveTelemetry())
+    val usbTelemetry = usbTelemetryMutable.asStateFlow()
     private val usbVolumeHudEventMutable = MutableStateFlow(UsbVolumeHudEvent())
     val usbVolumeHudEvent = usbVolumeHudEventMutable.asStateFlow()
     private val nativeTelemetryMutable = MutableStateFlow(NativeEngineTelemetry())
     val nativeTelemetry = nativeTelemetryMutable.asStateFlow()
     private var hudEventSeq = 0L
+    @Volatile private var lastNonZeroUsbVolume: Float = mutable.value.usbVolume.takeIf { it > 0.001f } ?: 0.30f
     @Volatile var realtimeConfig: DspConfig = mutable.value.config; private set
     @Volatile var antiClippingEnabled: Boolean = mutable.value.antiClipping; private set
     @Volatile var audioEngineMode: AudioEngineMode = mutable.value.audioEngineMode; private set
@@ -167,6 +188,17 @@ class EffectsStore(context: Context) {
     @Volatile var usbExclusiveEnabled: Boolean = mutable.value.usbExclusive; private set
     @Volatile var usbBufferDurationMs: Int = normalizeUsbBufferMs(mutable.value.usbBufferMs); private set
     @Volatile var usbLockFixedFormatEnabled: Boolean = mutable.value.usbLockFixedFormat; private set
+    @Volatile var usbBitPerfectEnabled: Boolean = mutable.value.usbBitPerfect; private set
+    @Volatile var usbSampleRateMode: UsbSampleRateMode = mutable.value.usbSampleRateMode; private set
+    @Volatile var usbBitDepthMode: UsbBitDepthMode = mutable.value.usbBitDepthMode; private set
+    @Volatile var usbVolumeMode: UsbVolumeMode = mutable.value.usbVolumeMode; private set
+    @Volatile var usbVolumeSteps: Int = normalizeUsbVolumeSteps(mutable.value.usbVolumeSteps); private set
+    @Volatile var usbSafeVolumeCap: Float = normalizeUsbSafeVolumeCap(mutable.value.usbSafeVolumeCap); private set
+    @Volatile var usbRememberDeviceVolume: Boolean = mutable.value.usbRememberDeviceVolume; private set
+    @Volatile var usbPauseOnDetachEnabled: Boolean = mutable.value.usbPauseOnDetach; private set
+    @Volatile var usbAsyncFeedbackEnabled: Boolean = mutable.value.usbAsyncFeedback; private set
+    @Volatile var usbAntiPopEnabled: Boolean = mutable.value.usbAntiPop; private set
+    @Volatile var usbPreferredDeviceKey: String = mutable.value.usbPreferredDeviceKey; private set
     @Volatile var usbVolumeLevel: Float = mutable.value.usbVolume.coerceIn(0f, 1f); private set
     @Volatile var smartTuningEnabled: Boolean = mutable.value.selected == BuiltInPresets.SMART_ID; private set
     @Volatile private var usbMonitorRegistered = false
@@ -200,6 +232,7 @@ class EffectsStore(context: Context) {
     fun delete(id: String) = update { it.copy(imported = it.imported.filterNot { p -> p.id == id }, selected = if (it.selected == id) "reference" else it.selected,
         pendingSelection = if (it.pendingSelection == id) null else it.pendingSelection, counts = it.counts - id, recent = it.recent - id) }
     val isUsbExclusiveActive: Boolean get() = usbStatus.value is UsbExclusiveStatus.Active
+    val isUsbBitPerfectBypassActive: Boolean get() = isUsbExclusiveActive && usbBitPerfectEnabled
 
     fun audio(
         fade: Boolean = state.value.fade,
@@ -221,6 +254,18 @@ class EffectsStore(context: Context) {
         usbExclusive: Boolean = state.value.usbExclusive,
         usbBufferMs: Int = state.value.usbBufferMs,
         usbLockFixedFormat: Boolean = state.value.usbLockFixedFormat,
+        usbBitPerfect: Boolean = state.value.usbBitPerfect,
+        usbSampleRateMode: UsbSampleRateMode = state.value.usbSampleRateMode,
+        usbBitDepthMode: UsbBitDepthMode = state.value.usbBitDepthMode,
+        usbVolumeMode: UsbVolumeMode = state.value.usbVolumeMode,
+        usbVolumeSteps: Int = state.value.usbVolumeSteps,
+        usbSafeVolumeCap: Float = state.value.usbSafeVolumeCap,
+        usbRememberDeviceVolume: Boolean = state.value.usbRememberDeviceVolume,
+        usbPauseOnDetach: Boolean = state.value.usbPauseOnDetach,
+        usbAsyncFeedback: Boolean = state.value.usbAsyncFeedback,
+        usbAntiPop: Boolean = state.value.usbAntiPop,
+        usbPreferredDeviceKey: String = state.value.usbPreferredDeviceKey,
+        usbVolumeShowPercent: Boolean = state.value.usbVolumeShowPercent,
         usbVolumeCollapseOnRepeat: Boolean = state.value.usbVolumeCollapseOnRepeat,
         usbVolumePosition: String = state.value.usbVolumePosition,
         usbVolumeOffsetY: Int = state.value.usbVolumeOffsetY,
@@ -248,6 +293,18 @@ class EffectsStore(context: Context) {
             usbExclusive = usbExclusive,
             usbBufferMs = normalizeUsbBufferMs(usbBufferMs),
             usbLockFixedFormat = usbLockFixedFormat,
+            usbBitPerfect = usbBitPerfect,
+            usbSampleRateMode = usbSampleRateMode,
+            usbBitDepthMode = usbBitDepthMode,
+            usbVolumeMode = usbVolumeMode,
+            usbVolumeSteps = normalizeUsbVolumeSteps(usbVolumeSteps),
+            usbSafeVolumeCap = normalizeUsbSafeVolumeCap(usbSafeVolumeCap),
+            usbRememberDeviceVolume = usbRememberDeviceVolume,
+            usbPauseOnDetach = usbPauseOnDetach,
+            usbAsyncFeedback = usbAsyncFeedback,
+            usbAntiPop = usbAntiPop,
+            usbPreferredDeviceKey = usbPreferredDeviceKey.take(32),
+            usbVolumeShowPercent = usbVolumeShowPercent,
             usbVolumeCollapseOnRepeat = usbVolumeCollapseOnRepeat,
             usbVolumePosition = normalizeUsbVolumePosition(usbVolumePosition),
             usbVolumeOffsetY = usbVolumeOffsetY.coerceIn(-64, 96),
@@ -261,13 +318,88 @@ class EffectsStore(context: Context) {
         nativeTelemetryMutable.value = telemetry
     }
 
+    fun updateUsbTelemetry(telemetry: UsbExclusiveTelemetry) {
+        usbTelemetryMutable.value = telemetry
+    }
+
+    private fun activeDeviceKey(): String {
+        val st = usbStatus.value
+        if (st is UsbExclusiveStatus.Active && st.deviceKey.isNotBlank()) return st.deviceKey
+        val tel = usbTelemetry.value
+        if (tel.deviceKey.isNotBlank()) return tel.deviceKey
+        return ""
+    }
+
+    private fun withDeviceVolumeUpdated(map: Map<String, Float>, key: String, vol: Float): Map<String, Float> {
+        if (key.isBlank()) return map
+        val next = LinkedHashMap(map)
+        next.remove(key)
+        next[key] = vol
+        while (next.size > 32) {
+            val first = next.keys.firstOrNull() ?: break
+            next.remove(first)
+        }
+        return next
+    }
+
+    fun onUsbDeviceOpened(deviceKey: String): Float {
+        var resolved = state.value.usbVolume.coerceIn(0f, 1f)
+        update { s ->
+            val remembered = if (s.usbRememberDeviceVolume && deviceKey.isNotBlank()) s.usbDeviceVolumes[deviceKey] else null
+            var vol = (remembered ?: s.usbVolume).coerceIn(0f, 1f)
+            val cap = normalizeUsbSafeVolumeCap(s.usbSafeVolumeCap)
+            if (s.usbVolumeMode != UsbVolumeMode.FIXED_MAX && cap < 0.99f && vol > cap) {
+                vol = cap
+            }
+            resolved = vol
+            if (vol > 0.001f) lastNonZeroUsbVolume = vol
+            val updatedMap = if (s.usbRememberDeviceVolume && deviceKey.isNotBlank()) {
+                withDeviceVolumeUpdated(s.usbDeviceVolumes, deviceKey, vol)
+            } else s.usbDeviceVolumes
+            s.copy(usbVolume = vol, usbDeviceVolumes = updatedMap)
+        }
+        return resolved
+    }
+
     fun setUsbVolume(volume: Float, showHud: Boolean = false) {
+        if (usbVolumeMode == UsbVolumeMode.FIXED_MAX) {
+            if (showHud) {
+                hudEventSeq++
+                usbVolumeHudEventMutable.value = UsbVolumeHudEvent(
+                    seq = hudEventSeq,
+                    isBoundary = true,
+                    isUpper = true,
+                    isFixedMax = true,
+                )
+            }
+            return
+        }
         val clamped = volume.coerceIn(0f, 1f)
-        update { it.copy(usbVolume = clamped) }
+        if (clamped > 0.001f) lastNonZeroUsbVolume = clamped
+        val devKey = activeDeviceKey()
+        update { s ->
+            val updatedMap = if (s.usbRememberDeviceVolume && devKey.isNotBlank()) {
+                withDeviceVolumeUpdated(s.usbDeviceVolumes, devKey, clamped)
+            } else s.usbDeviceVolumes
+            s.copy(usbVolume = clamped, usbDeviceVolumes = updatedMap)
+        }
         if (showHud) {
             hudEventSeq++
             usbVolumeHudEventMutable.value = UsbVolumeHudEvent(seq = hudEventSeq, isBoundary = false, isUpper = true)
         }
+    }
+
+    fun toggleUsbMute(): Float {
+        if (usbVolumeMode == UsbVolumeMode.FIXED_MAX) return 1f
+        val cur = state.value.usbVolume.coerceIn(0f, 1f)
+        val target = if (cur > 0.001f) {
+            lastNonZeroUsbVolume = cur
+            0f
+        } else {
+            lastNonZeroUsbVolume.coerceIn(0.05f, 1f)
+        }
+        setUsbVolume(target, showHud = false)
+        return target
     }
 
     fun previewUsbVolumeHud() {
@@ -277,13 +409,33 @@ class EffectsStore(context: Context) {
     }
 
     fun stepUsbVolume(increase: Boolean, showHud: Boolean = true): Float {
-        val step = 1f / 25f
+        if (usbVolumeMode == UsbVolumeMode.FIXED_MAX) {
+            if (showHud) {
+                hudEventSeq++
+                usbVolumeHudEventMutable.value = UsbVolumeHudEvent(
+                    seq = hudEventSeq,
+                    isBoundary = true,
+                    isUpper = true,
+                    isFixedMax = true,
+                )
+            }
+            return 1f
+        }
+        val steps = normalizeUsbVolumeSteps(state.value.usbVolumeSteps)
+        val step = 1f / steps.toFloat()
         val current = state.value.usbVolume.coerceIn(0f, 1f)
         val atBoundary = (increase && current >= 0.999f) || (!increase && current <= 0.001f)
         val rawNext = if (increase) current + step else current - step
-        val snapped = ((rawNext.coerceIn(0f, 1f) * 25f).roundToInt() / 25f).coerceIn(0f, 1f)
+        val snapped = ((rawNext.coerceIn(0f, 1f) * steps).roundToInt() / steps.toFloat()).coerceIn(0f, 1f)
         if (!atBoundary) {
-            update { it.copy(usbVolume = snapped) }
+            if (snapped > 0.001f) lastNonZeroUsbVolume = snapped
+            val devKey = activeDeviceKey()
+            update { s ->
+                val updatedMap = if (s.usbRememberDeviceVolume && devKey.isNotBlank()) {
+                    withDeviceVolumeUpdated(s.usbDeviceVolumes, devKey, snapped)
+                } else s.usbDeviceVolumes
+                s.copy(usbVolume = snapped, usbDeviceVolumes = updatedMap)
+            }
         }
         if (showHud) {
             hudEventSeq++
@@ -305,7 +457,7 @@ class EffectsStore(context: Context) {
                     UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                         if (usbExclusiveEnabled) {
                             val usbDev = UsbAudioDevice.getInstance(appContext)
-                            val audioDev = usbDev.findUsbAudioDevice()
+                            val audioDev = usbDev.findUsbAudioDevice(usbPreferredDeviceKey)
                             if (audioDev != null && !usbDev.hasPermission(audioDev)) {
                                 usbDev.requestPermission(audioDev) { refreshUsbStatus() }
                             }
@@ -342,9 +494,10 @@ class EffectsStore(context: Context) {
             return
         }
         val usbDevice = UsbAudioDevice.getInstance(appContext)
-        val device = usbDevice.findUsbAudioDevice()
+        val device = usbDevice.findUsbAudioDevice(usbPreferredDeviceKey)
         if (device == null) {
             usbStatusMutable.value = UsbExclusiveStatus.NoDevice
+            usbTelemetryMutable.value = UsbExclusiveTelemetry()
             return
         }
         val name = device.productName?.takeIf { it.isNotBlank() } ?: "USB DAC"
@@ -357,9 +510,7 @@ class EffectsStore(context: Context) {
         }
     }
 
-    @Synchronized private fun update(block: (EffectsState) -> EffectsState) {
-        val previous = mutable.value
-        val next = block(previous)
+    private fun syncVolatileMirrors(next: EffectsState) {
         realtimeConfig = next.config
         antiClippingEnabled = next.antiClipping
         audioEngineMode = next.audioEngineMode
@@ -375,14 +526,42 @@ class EffectsStore(context: Context) {
         usbExclusiveEnabled = next.usbExclusive
         usbBufferDurationMs = normalizeUsbBufferMs(next.usbBufferMs)
         usbLockFixedFormatEnabled = next.usbLockFixedFormat
+        usbBitPerfectEnabled = next.usbBitPerfect
+        usbSampleRateMode = next.usbSampleRateMode
+        usbBitDepthMode = next.usbBitDepthMode
+        usbVolumeMode = next.usbVolumeMode
+        usbVolumeSteps = normalizeUsbVolumeSteps(next.usbVolumeSteps)
+        usbSafeVolumeCap = normalizeUsbSafeVolumeCap(next.usbSafeVolumeCap)
+        usbRememberDeviceVolume = next.usbRememberDeviceVolume
+        usbPauseOnDetachEnabled = next.usbPauseOnDetach
+        usbAsyncFeedbackEnabled = next.usbAsyncFeedback
+        usbAntiPopEnabled = next.usbAntiPop
+        usbPreferredDeviceKey = next.usbPreferredDeviceKey
         usbVolumeLevel = next.usbVolume.coerceIn(0f, 1f)
         smartTuningEnabled = next.selected == BuiltInPresets.SMART_ID
         activeStyle = next.style
         if (!smartTuningEnabled) liveSmartConfig = BuiltInPresets.smart.config
+    }
+
+    @Synchronized fun reload() {
+        val next = EffectsStateCodec.decode(prefs.getString("state", "{}")!!, prefs.getString("library", null))
+        syncVolatileMirrors(next)
         mutable.value = next
         if (!next.usbExclusive) {
             usbStatusMutable.value = UsbExclusiveStatus.Disabled
-        } else if (previous.usbExclusive != next.usbExclusive) {
+        } else {
+            refreshUsbStatus()
+        }
+    }
+
+    @Synchronized private fun update(block: (EffectsState) -> EffectsState) {
+        val previous = mutable.value
+        val next = block(previous)
+        syncVolatileMirrors(next)
+        mutable.value = next
+        if (!next.usbExclusive) {
+            usbStatusMutable.value = UsbExclusiveStatus.Disabled
+        } else if (previous.usbExclusive != next.usbExclusive || previous.usbPreferredDeviceKey != next.usbPreferredDeviceKey) {
             refreshUsbStatus()
         }
         prefs.edit().putString("state", EffectsStateCodec.encode(next)).apply {
@@ -392,9 +571,20 @@ class EffectsStore(context: Context) {
 
     companion object {
         fun normalizeUsbBufferMs(raw: Int): Int = when (raw) {
+            20 -> 20
             40 -> 40
             200 -> 200
             else -> 100
+        }
+
+        fun normalizeUsbVolumeSteps(raw: Int): Int = when (raw) {
+            15, 25, 50, 100 -> raw
+            else -> 25
+        }
+
+        fun normalizeUsbSafeVolumeCap(raw: Float): Float {
+            if (!raw.isFinite() || raw >= 0.99f) return 1.0f
+            return raw.coerceIn(0.20f, 0.60f)
         }
 
         fun normalizeUsbVolumePosition(raw: String?): String =

@@ -19,6 +19,7 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.util.Log
+import java.util.Locale
 
 class UsbAudioDevice private constructor(private val context: Context) {
 
@@ -32,13 +33,28 @@ class UsbAudioDevice private constructor(private val context: Context) {
     @Volatile
     private var permissionRequestPending = false
 
-    fun findUsbAudioDevice(): UsbDevice? {
-        for (device in usbManager.deviceList.values) {
-            if (hasPlaybackStreamingInterface(device)) {
-                return device
+    fun listUsbAudioDevices(): List<UsbAudioDeviceSummary> {
+        return usbManager.deviceList.values
+            .filter(::hasPlaybackStreamingInterface)
+            .map { device ->
+                UsbAudioDeviceSummary(
+                    deviceId = device.deviceId,
+                    deviceKey = deviceKeyOf(device),
+                    name = device.productName?.takeIf { it.isNotBlank() } ?: "USB DAC",
+                    manufacturer = runCatching { device.manufacturerName?.takeIf { it.isNotBlank() }.orEmpty() }.getOrDefault(""),
+                    hasPermission = usbManager.hasPermission(device),
+                )
             }
+            .sortedBy { it.name.lowercase(Locale.ROOT) }
+    }
+
+    fun findUsbAudioDevice(preferredDeviceKey: String? = null): UsbDevice? {
+        val playbackDevices = usbManager.deviceList.values.filter(::hasPlaybackStreamingInterface)
+        if (playbackDevices.isEmpty()) return null
+        if (!preferredDeviceKey.isNullOrBlank()) {
+            playbackDevices.firstOrNull { deviceKeyOf(it) == preferredDeviceKey }?.let { return it }
         }
-        return null
+        return playbackDevices.first()
     }
 
     fun hasPlaybackStreamingInterface(device: UsbDevice): Boolean {
@@ -171,6 +187,12 @@ class UsbAudioDevice private constructor(private val context: Context) {
         val volRange = parsed.playbackFeatureUnit?.let { fu ->
             queryVolumeRange(conn, ctrlId, fu, parsed.isUac1)
         }
+        val uac2Rates = if (!parsed.isUac1 && parsed.clockSourceId > 0) {
+            queryUac2SampleRates(conn, ctrlId, parsed.clockSourceId)
+        } else emptyList()
+        val supportedRates = (parsed.uac1SampleRates + uac2Rates).distinct().sorted()
+        val manufacturer = runCatching { device.manufacturerName?.takeIf { it.isNotBlank() }.orEmpty() }.getOrDefault("")
+        val devKey = deviceKeyOf(device)
 
         connection = conn
         currentDevice = device
@@ -195,12 +217,17 @@ class UsbAudioDevice private constructor(private val context: Context) {
             bestChannels = bestFormat.channels,
             featureUnit = parsed.playbackFeatureUnit,
             volumeRange = volRange,
+            vendorId = device.vendorId,
+            productId = device.productId,
+            deviceKey = devKey,
+            manufacturerName = manufacturer,
+            supportedSampleRates = supportedRates,
         )
         cachedDeviceInfo = info
         Log.i(
             TAG,
-            "Opened USB DAC=${info.deviceName} uac1=${info.isUac1} clock=${info.clockSourceId} " +
-                "fu=${info.featureUnit?.unitId ?: -1} volRange=$volRange iface=${info.interfaceId} " +
+            "Opened USB DAC=${info.deviceName} ($devKey) uac1=${info.isUac1} clock=${info.clockSourceId} " +
+                "rates=$supportedRates fu=${info.featureUnit?.unitId ?: -1} volRange=$volRange iface=${info.interfaceId} " +
                 "alt=${info.bestAltSetting} wireBits=${info.bestWireBitDepth} maxPkt=${info.maxPacketSize}",
         )
         return info
@@ -300,23 +327,28 @@ class UsbAudioDevice private constructor(private val context: Context) {
 
     /**
      * Adjusts the DAC's UAC Feature Unit (0x06) hardware gain via SET_CUR.
+     * When [forceMax] is true, unmutes and sets 0 dB (or maxDb256 if 0 dB is out of range).
      * Returns true if at least one volume control transfer succeeded.
      */
     @Synchronized
-    fun setHardwareVolume(info: UsbAudioDeviceInfo, normalizedVolume: Float): Boolean {
+    fun setHardwareVolume(info: UsbAudioDeviceInfo, normalizedVolume: Float, forceMax: Boolean = false): Boolean {
         val conn = connection ?: return false
         val fu = info.featureUnit ?: return false
         if (!fu.supportsAnyVolume) return false
         val range = info.volumeRange ?: UsbVolumeRange(-15360, 0, 256)
-        val vol = normalizedVolume.coerceIn(0f, 1f)
+        val vol = if (forceMax) 1f else normalizedVolume.coerceIn(0f, 1f)
         val wIndex = (fu.unitId shl 8) or (info.controlInterfaceId and 0xFF)
 
         if (fu.supportsMasterMute) {
-            val muteBytes = byteArrayOf(if (vol <= 0.001f) 1 else 0)
+            val muteBytes = byteArrayOf(if (!forceMax && vol <= 0.001f) 1 else 0)
             conn.controlTransfer(0x21, 0x01, 0x0100, wIndex, muteBytes, 1, 500)
         }
 
-        val db256: Short = if (vol <= 0.001f) Short.MIN_VALUE else range.toDb256(vol)
+        val db256: Short = when {
+            forceMax -> range.zeroDbOrMax()
+            vol <= 0.001f -> Short.MIN_VALUE
+            else -> range.toDb256(vol)
+        }
         val volBytes = byteArrayOf(
             (db256.toInt() and 0xFF).toByte(),
             ((db256.toInt() shr 8) and 0xFF).toByte(),
@@ -335,6 +367,88 @@ class UsbAudioDevice private constructor(private val context: Context) {
             }
         }
         return anySuccess
+    }
+
+    private fun queryUac2SampleRates(
+        conn: UsbDeviceConnection,
+        ctrlInterfaceId: Int,
+        clockSourceId: Int,
+    ): List<Int> {
+        val buf = ByteArray(256)
+        val wIndex = (clockSourceId shl 8) or (ctrlInterfaceId and 0xFF)
+        val ret = conn.controlTransfer(0xA1, 0x02 /* RANGE */, 0x0100 /* SAM_FREQ */, wIndex, buf, buf.size, 800)
+        if (ret < 2) return emptyList()
+        return UsbDescriptorParser.parseUac2ClockRange(buf, ret)
+    }
+
+    fun buildCapabilitiesTelemetry(
+        info: UsbAudioDeviceInfo,
+        active: Boolean = false,
+        bitPerfect: Boolean = false,
+        sampleRate: Int = 0,
+        sourceSampleRate: Int = 0,
+        bitDepth: Int = 0,
+        channels: Int = 0,
+        bufferMs: Int = 100,
+        volumeMode: UsbVolumeMode = UsbVolumeMode.AUTO,
+        hardwareVolumeActive: Boolean = false,
+        stats: UsbStreamStats? = null,
+        droppedBuffers: Long = 0L,
+        packetsPerSecond: Int = 8000,
+    ): UsbExclusiveTelemetry {
+        val measuredHz = if (stats != null && stats.calibratedFpmf > 0.0) {
+            stats.calibratedFpmf * packetsPerSecond
+        } else 0.0
+        val driftPpm = if (stats != null && stats.nominalFpmf > 0.0) {
+            ((stats.calibratedFpmf - stats.nominalFpmf) / stats.nominalFpmf) * 1_000_000.0
+        } else 0.0
+        val vr = info.volumeRange
+        return UsbExclusiveTelemetry(
+            connected = true,
+            active = active,
+            deviceKey = info.deviceKey,
+            deviceName = info.deviceName,
+            manufacturer = info.manufacturerName,
+            isUac1 = info.isUac1,
+            supportedSampleRates = info.supportedSampleRates,
+            altFormats = info.altFormats,
+            supportsHardwareVolume = info.featureUnit?.supportsAnyVolume == true,
+            volumeRangeMinDb = vr?.let { it.minDb256 / 256f } ?: 0f,
+            volumeRangeMaxDb = vr?.let { it.maxDb256 / 256f } ?: 0f,
+            volumeRangeResDb = vr?.let { it.resDb256 / 256f } ?: 0f,
+            supportsAsyncFeedback = info.endpointFeedbackAddress > 0,
+            bitPerfect = bitPerfect,
+            sampleRate = sampleRate,
+            sourceSampleRate = sourceSampleRate,
+            bitDepth = bitDepth,
+            channels = channels,
+            bufferMs = bufferMs,
+            volumeMode = volumeMode,
+            hardwareVolumeActive = hardwareVolumeActive,
+            feedbackActive = stats?.feedbackActive == true,
+            measuredClockHz = measuredHz,
+            clockDriftPpm = driftPpm,
+            urbsSubmitted = stats?.urbsSubmitted ?: 0L,
+            urbsInFlight = stats?.urbsInFlight ?: 0,
+            reapTimeouts = stats?.reapTimeouts ?: 0L,
+            droppedBuffers = droppedBuffers,
+        )
+    }
+
+    /**
+     * Probes currently connected preferred DAC (without claiming/interrupting an active stream)
+     * to populate static capability metadata in diagnostics UI.
+     */
+    @Synchronized
+    fun probeConnectedDeviceSummary(preferredDeviceKey: String? = null): UsbAudioDeviceSummary? {
+        val dev = findUsbAudioDevice(preferredDeviceKey) ?: return null
+        return UsbAudioDeviceSummary(
+            deviceId = dev.deviceId,
+            deviceKey = deviceKeyOf(dev),
+            name = dev.productName?.takeIf { it.isNotBlank() } ?: "USB DAC",
+            manufacturer = runCatching { dev.manufacturerName?.takeIf { it.isNotBlank() }.orEmpty() }.getOrDefault(""),
+            hasPermission = hasPermission(dev),
+        )
     }
 
     private fun queryVolumeRange(
@@ -443,6 +557,9 @@ class UsbAudioDevice private constructor(private val context: Context) {
     companion object {
         private const val TAG = "UsbAudioDevice"
         private const val ACTION_USB_PERMISSION_SUFFIX = ".USB_AUDIO_PERMISSION"
+
+        fun deviceKeyOf(device: UsbDevice): String =
+            String.format(Locale.US, "%04X:%04X", device.vendorId, device.productId)
 
         @Volatile
         private var instance: UsbAudioDevice? = null

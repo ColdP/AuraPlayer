@@ -222,6 +222,10 @@ class NowPlayingSettings(context: Context) {
     private val prefs = context.getSharedPreferences("aura.now-playing.v1", Context.MODE_PRIVATE)
     private val mutable = MutableStateFlow(NowPlayingCodec.decode(prefs.getString("config", "{}")!!))
     val state = mutable.asStateFlow()
+    fun reload() {
+        mutable.value = NowPlayingCodec.decode(prefs.getString("config", "{}")!!)
+        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
+    }
     fun update(change: (NowPlayingConfig) -> NowPlayingConfig) {
         val next = change(mutable.value).let {
             it.copy(

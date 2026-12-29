@@ -480,6 +480,32 @@ class LyricBookmarkStore(context: Context) {
     }
 
     @Synchronized
+    fun replaceJson(raw: String): Int {
+        val payload = decodePayload(raw)
+        ensureLoaded()
+        folderCache.clear()
+        val seenFolderIds = hashSetOf<String>()
+        for (folder in payload.folders) {
+            val cleanName = folder.name.trim()
+            if (cleanName.isEmpty()) continue
+            val id = if (folder.id.isBlank() || folder.id in seenFolderIds) UUID.randomUUID().toString() else folder.id
+            seenFolderIds += id
+            folderCache.add(folder.copy(id = id, name = cleanName))
+        }
+        val validFolderIds = folderCache.mapTo(hashSetOf()) { it.id }
+        cache.clear()
+        val seenIds = hashSetOf<String>()
+        for (item in payload.items) {
+            if (item.lines.isEmpty()) continue
+            val id = if (item.id.isBlank() || item.id in seenIds) UUID.randomUUID().toString() else item.id
+            seenIds += id
+            cache.add(item.copy(id = id, folderIds = item.folderIds.filter { it in validFolderIds }.distinct()))
+        }
+        persistLocked()
+        return cache.size
+    }
+
+    @Synchronized
     fun importJson(raw: String): Int {
         val payload = decodePayload(raw)
         if (payload.items.isEmpty() && payload.folders.isEmpty()) return 0

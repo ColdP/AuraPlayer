@@ -354,6 +354,7 @@ class AuraNativePlayer(
     override fun onUsbTuningChanged() = output.onSettingsChanged()
     override fun onUsbVolumeChanged(volume: Float) = output.onUsbVolumeChanged(volume)
     override fun onNativeSettingsChanged() = output.onSettingsChanged()
+    override fun outputLatencyMs(): Long = output.bufferedLatencyMs()
 
     override fun preloadNextForMix(index: Int, mediaId: String, startPositionMs: Long) {
         if (released || !workerRunning.get()) return
@@ -779,6 +780,7 @@ class AuraNativePlayer(
         var lastChunkFrames = 0
         var awaitingMixHandoffAlign = false
         var mixHandoffStartedMs = 0L
+        var mixHandoffSkippedUs = 0L
         var mixHoldStartedMs = 0L
 
         fun closeRegularDecoders() {
@@ -905,10 +907,20 @@ class AuraNativePlayer(
                     continue
                 }
                 is EngineCommand.LoadTrack -> {
+                    val staleActiveForMix: NativeTrackDecoder?
+                    val stalePreloadForMix: NativeTrackDecoder?
                     if (!cmd.mixHandoff) {
+                        staleActiveForMix = null
+                        stalePreloadForMix = null
                         closeAllDecoders()
                     } else {
-                        closeRegularDecoders()
+                        // Detach old decoders without blocking Track B handoff on close().
+                        staleActiveForMix = activeDecoder
+                        activeDecoder = null
+                        stalePreloadForMix = preloadedDecoder
+                        preloadedDecoder = null
+                        preloadedIndex = -1
+                        preloadingStarted = false
                     }
                     activeGen = cmd.generation
                     activeIndex = cmd.index
@@ -1053,8 +1065,21 @@ class AuraNativePlayer(
                         }
                         activeDecoder = dec
                         mixHoldStartedMs = 0L
+                        if (cmd.mixHandoff) {
+                            lastChunkTimeUs = effectivePosMs * 1000L
+                            lastChunkFrames = 0
+                            mixHandoffSkippedUs = 0L
+                            if (staleActiveForMix != null || stalePreloadForMix != null) {
+                                Thread({
+                                    runCatching { staleActiveForMix?.close() }
+                                    runCatching { stalePreloadForMix?.close() }
+                                }, "AuraNativeCloseOld").apply { isDaemon = true; start() }
+                            }
+                        }
                         applyTrackMetadata(cmd.index, dec, effectivePosMs, isAutoTransition = false)
                     } catch (t: Throwable) {
+                        runCatching { staleActiveForMix?.close() }
+                        runCatching { stalePreloadForMix?.close() }
                         Log.e(TAG, "Failed to load track ${entry.mediaId}: ${t.message}", t)
                         if (cmd.generation == loadGeneration.get()) {
                             mainHandler.post {
@@ -1254,12 +1279,22 @@ class AuraNativePlayer(
                 val elapsed = SystemClock.elapsedRealtime() - mixHandoffStartedMs
                 if (elapsed > MIX_HANDOFF_WATCHDOG_MS) {
                     awaitingMixHandoffAlign = false
+                    mixHandoffSkippedUs = 0L
                     auraMix?.onSinkReset()
                     output.flush()
                 } else if (!alignMixHandoffChunk(chunk, lastChunkTimeUs)) {
-                    continue
+                    val skippedUs = (lastChunkFrames.toLong() * 1_000_000L) / chunk.sampleRate.coerceAtLeast(1)
+                    mixHandoffSkippedUs += skippedUs
+                    if (mixHandoffSkippedUs > 1_500_000L) {
+                        auraMix?.forceStartSpliceAtCurrentPosition(chunk.sampleRate)
+                        awaitingMixHandoffAlign = false
+                        mixHandoffSkippedUs = 0L
+                    } else {
+                        continue
+                    }
                 } else {
                     awaitingMixHandoffAlign = false
+                    mixHandoffSkippedUs = 0L
                 }
             }
 

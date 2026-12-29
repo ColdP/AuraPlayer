@@ -173,6 +173,10 @@ class CutoutRingSettings(context: Context) {
     private val mutable = MutableStateFlow(CutoutRingCodec.decode(prefs.getString("config", null)))
     val state: StateFlow<CutoutRingConfig> = mutable.asStateFlow()
 
+    fun reload() {
+        mutable.value = CutoutRingCodec.decode(prefs.getString("config", null))
+    }
+
     private val mutablePreviewColor = MutableStateFlow<Int?>(null)
     val previewColor: StateFlow<Int?> = mutablePreviewColor.asStateFlow()
 

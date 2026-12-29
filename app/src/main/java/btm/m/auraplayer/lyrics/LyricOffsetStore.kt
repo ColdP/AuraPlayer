@@ -25,6 +25,15 @@ class LyricOffsetStore(context: Context) {
         return offsets[songKey] ?: 0
     }
 
+    fun count(): Int = offsets.size
+
+    fun reload() {
+        val loaded = load()
+        offsets.clear()
+        offsets.putAll(loaded)
+        revision++
+    }
+
     fun setOffsetMs(songKey: String?, offsetMs: Int) {
         if (songKey.isNullOrBlank()) return
         val clamped = offsetMs.coerceIn(LYRIC_OFFSET_RANGE_MS)

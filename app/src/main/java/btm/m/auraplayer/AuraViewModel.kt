@@ -1114,6 +1114,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun reloadAfterBackupRestore() {
+        blockedSongs = blockedSongsStore.load()
+        songSort.reload()
+        playlistSort.reload()
+        updateSortedSongs()
+        refreshLibrary(debounce = false)
+        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(app)
+    }
+
     fun resolveBlockedSongFileName(uri: String) {
         if (uri.isBlank()) return
         viewModelScope.launch {

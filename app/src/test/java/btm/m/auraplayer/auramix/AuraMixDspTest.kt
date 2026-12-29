@@ -209,4 +209,32 @@ class AuraMixDspTest {
         assertEquals(960, skip3)
         assertEquals(AuraMixAudioEngine.State.HANDOFF_SPLICING, engine.currentState)
     }
+
+    @Test fun beatSyncEchoTailProducesFiniteOutputAndTapersToZero() {
+        val echo = BeatSyncEchoTail(44_100, 2)
+        echo.reset(bpm = 120.0)
+        var lastL = 0.0
+        var lastR = 0.0
+        for (i in 0 until 44_100 * 2) {
+            val p = (i.toDouble() / (44_100 * 2)).coerceIn(0.0, 1.0)
+            val s = 0.5 * sin(2.0 * PI * 440.0 * i / 44_100.0)
+            lastL = echo.processAndFeed(s, 0, p, vocalOutEndProgress = 0.55)
+            lastR = echo.processAndFeed(s, 1, p, vocalOutEndProgress = 0.55)
+            assertTrue(lastL.isFinite() && lastR.isFinite())
+        }
+        assertEquals(0.0, lastL, 1e-6)
+        assertEquals(0.0, lastR, 1e-6)
+    }
+
+    @Test fun autoMixLoudnessLevelerKeepsUnityEndpointsAndBoundedGain() {
+        val leveler = AutoMixLoudnessLeveler(44_100)
+        leveler.reset(trackARms = 0.15, trackBRms = 0.15)
+        assertEquals(1.0, leveler.nextGain(0.02, 0.0), 1e-6)
+        var midGain = 1.0
+        for (i in 0 until 8_000) {
+            midGain = leveler.nextGain(0.005, 0.5)
+        }
+        assertTrue("Expected bounded positive boost, got $midGain", midGain in 1.0..1.42)
+        assertEquals(1.0, leveler.nextGain(0.02, 1.0), 1e-6)
+    }
 }

@@ -28,6 +28,8 @@ data class AuraMixVisualTransition(
     val toBpm: Double? = null,
     val beatMatched: Boolean = false,
     val harmonicMatch: Boolean = false,
+    val fromMediaId: String = "",
+    val toMediaId: String = "",
 )
 
 data class AuraMixUpcomingHint(
@@ -45,6 +47,10 @@ class AuraMixSettings(context: Context) {
     val visual = visualMutable.asStateFlow()
     private val upcomingMutable = MutableStateFlow<AuraMixUpcomingHint?>(null)
     val upcoming = upcomingMutable.asStateFlow()
+
+    fun reload() {
+        mutable.value = load()
+    }
 
     fun update(change: (AuraMixConfig) -> AuraMixConfig) {
         val changed = change(mutable.value)
